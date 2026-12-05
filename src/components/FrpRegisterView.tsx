@@ -1,0 +1,2842 @@
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { 
+  ShieldCheck, 
+  Search, 
+  Plus, 
+  Printer, 
+  Download, 
+  AlertTriangle, 
+  Smartphone, 
+  UserCheck, 
+  Building2, 
+  CheckCircle2, 
+  Clock, 
+  FileText, 
+  Copy, 
+  Trash2, 
+  Edit3, 
+  Eye, 
+  EyeOff,
+  X, 
+  Check, 
+  ArrowUpDown,
+  ArrowLeft,
+  Lock,
+  Unlock,
+  Phone,
+  FileCheck,
+  HelpCircle,
+  Hash,
+  ShieldAlert,
+  Key,
+  Timer,
+  Camera,
+  Upload,
+  Image as ImageIcon
+} from 'lucide-react';
+import { FrpRecord, CustomerType, FrpWorkType, BillStatus, IdProofType } from '../types';
+import { 
+  maskAadhaar, 
+  maskImei, 
+  maskMobile, 
+  maskIdNumber, 
+  AppUserRole, 
+  ROLE_PERMISSIONS, 
+  AUTO_HIDE_SECONDS 
+} from '../utils/security';
+
+interface FrpRegisterViewProps {
+  isAdmin?: boolean;
+  frpRecords: FrpRecord[];
+  addFrpRecord: (record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string }, addToLedger?: boolean) => FrpRecord;
+  updateFrpRecord: (id: string, updates: Partial<FrpRecord>) => void;
+  deleteFrpRecord: (id: string) => void;
+  formatCurrency?: (val: number) => string;
+}
+
+const COMMON_BRANDS = [
+  'Samsung', 'Redmi', 'Xiaomi', 'Vivo', 'Oppo', 'Realme', 
+  'OnePlus', 'Poco', 'Apple', 'Motorola', 'Tecno', 'Infinix', 'Itel', 'Other'
+];
+
+export const WORK_TYPES: FrpWorkType[] = [
+  'FRP Unlock',
+  'Google Account Bypass',
+  'Mi Account Unlock',
+  'Pattern / PIN / Password Unlock',
+  'Flashing / Bootloop Repair',
+  'Apple ID / iCloud Bypass',
+  'Network / Country Unlock',
+  'Hardware ISP Pinout',
+  'Other Software Work'
+];
+
+export const BILL_STATUS_OPTIONS: { value: BillStatus; label: string; shortLabel: string; badgeColor: string }[] = [
+  { 
+    value: 'bill_available', 
+    label: '✅ Original GST Purchase Bill Available (पक्का बिल उपलब्ध है)', 
+    shortLabel: 'GST Bill — Available',
+    badgeColor: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+  },
+  { 
+    value: 'original_box_available', 
+    label: '📦 Original Mobile Box Available (ओरिजिनल डिब्बा उपलब्ध है)', 
+    shortLabel: 'Original Box — Available',
+    badgeColor: 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
+  },
+  { 
+    value: 'aadhar_card_proof', 
+    label: '🆔 Aadhaar Card ID Proof (आधार कार्ड प्रमाण पत्र - बिल नहीं है)', 
+    shortLabel: 'Aadhaar Card — ID Proof',
+    badgeColor: 'bg-blue-500/15 border-blue-500/30 text-blue-300'
+  },
+  { 
+    value: 'voter_id_proof', 
+    label: '🗳️ Voter ID Card Proof (वोटर कार्ड पहचान प्रमाण - बिल नहीं है)', 
+    shortLabel: 'Voter ID — ID Proof',
+    badgeColor: 'bg-purple-500/15 border-purple-500/30 text-purple-300'
+  },
+  { 
+    value: 'driving_license_proof', 
+    label: '🪪 Driving License / Govt ID Proof (ड्राइविंग लाइसेंस प्रमाण)', 
+    shortLabel: 'Driving License — ID Proof',
+    badgeColor: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+  },
+  { 
+    value: 'no_bill_forgot_pattern', 
+    label: '⚠️ Forgot Password / Pattern - No Bill (पैटर्न भूल गए / बिल नहीं है)', 
+    shortLabel: 'No Bill — Self Declaration',
+    badgeColor: 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+  },
+  { 
+    value: 'second_hand_purchase', 
+    label: '🔄 Second-Hand Old Phone Purchase (पुरानी खरीद / पुराना फोन)', 
+    shortLabel: '2nd Hand Phone — Recorded',
+    badgeColor: 'bg-orange-500/15 border-orange-500/30 text-orange-300'
+  },
+  { 
+    value: 'other', 
+    label: '📝 Other Special Ownership Reason (अन्य कारण)', 
+    shortLabel: 'Other Proof — Recorded',
+    badgeColor: 'bg-gray-500/15 border-gray-500/30 text-gray-300'
+  }
+];
+
+export function getBillStatusInfo(status: BillStatus | string) {
+  const match = BILL_STATUS_OPTIONS.find(o => o.value === status);
+  if (match) return match;
+  return {
+    value: status as BillStatus,
+    label: String(status).replace(/_/g, ' ').toUpperCase(),
+    shortLabel: String(status).replace(/_/g, ' '),
+    badgeColor: 'bg-gray-500/15 border-gray-500/30 text-gray-300'
+  };
+}
+
+/**
+ * Clean & accurate separation between:
+ * 1. Ownership Proof (e.g. Original Mobile Box — Available, Original GST Bill — Available)
+ * 2. ID Proof (e.g. Aadhaar Card (XXXX) — Verified, or "Not Provided" - NEVER falsely marked Verified)
+ */
+export function getProofSummary(record: {
+  billStatus: BillStatus | string;
+  customerAadhar?: string;
+  idProofType?: string;
+  idProofNumber?: string;
+}, isMasked = true) {
+  // --- 1. OWNERSHIP PROOF ---
+  let ownershipProofName = 'No Bill (Forgot PIN / Pattern)';
+  let ownershipStatus = 'Self Declaration';
+  let ownershipBadgeColor = 'bg-amber-500/15 border-amber-500/30 text-amber-300';
+
+  switch (record.billStatus) {
+    case 'bill_available':
+      ownershipProofName = 'Original GST Purchase Bill';
+      ownershipStatus = 'Available';
+      ownershipBadgeColor = 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300';
+      break;
+    case 'original_box_available':
+      ownershipProofName = 'Original Mobile Box';
+      ownershipStatus = 'Available';
+      ownershipBadgeColor = 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300';
+      break;
+    case 'second_hand_purchase':
+      ownershipProofName = 'Second-Hand Purchase / Old Device';
+      ownershipStatus = 'Recorded';
+      ownershipBadgeColor = 'bg-orange-500/15 border-orange-500/30 text-orange-300';
+      break;
+    case 'aadhar_card_proof':
+      ownershipProofName = 'Aadhaar Card Undertaking (No Bill)';
+      ownershipStatus = 'ID Provided';
+      ownershipBadgeColor = 'bg-blue-500/15 border-blue-500/30 text-blue-300';
+      break;
+    case 'voter_id_proof':
+      ownershipProofName = 'Voter ID Undertaking (No Bill)';
+      ownershipStatus = 'ID Provided';
+      ownershipBadgeColor = 'bg-purple-500/15 border-purple-500/30 text-purple-300';
+      break;
+    case 'driving_license_proof':
+      ownershipProofName = 'Driving License Undertaking (No Bill)';
+      ownershipStatus = 'ID Provided';
+      ownershipBadgeColor = 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300';
+      break;
+    case 'no_bill_forgot_pattern':
+      ownershipProofName = 'No Bill (Forgot PIN / Pattern)';
+      ownershipStatus = 'Self Declaration';
+      ownershipBadgeColor = 'bg-amber-500/15 border-amber-500/30 text-amber-300';
+      break;
+    default:
+      ownershipProofName = 'Special Ownership Reason';
+      ownershipStatus = 'Recorded';
+      ownershipBadgeColor = 'bg-gray-500/15 border-gray-500/30 text-gray-300';
+      break;
+  }
+
+  // --- 2. ID PROOF (STRICT CHECK: NEVER FALSELY SHOW "VERIFIED") ---
+  const cleanAadhar = record.customerAadhar ? record.customerAadhar.trim() : '';
+  const cleanCustomId = record.idProofNumber ? record.idProofNumber.trim() : '';
+  
+  let idProofName = 'None';
+  let isIdProvided = false;
+  let idStatus = 'Not Provided (Declaration Only)';
+  let idBadgeColor = 'bg-gray-500/15 border-gray-500/30 text-gray-400';
+
+  if (cleanAadhar.length >= 8) {
+    idProofName = `Aadhaar (${isMasked ? maskAadhaar(cleanAadhar) : cleanAadhar})`;
+    isIdProvided = true;
+    idStatus = 'Verified';
+    idBadgeColor = 'bg-blue-500/15 border-blue-500/30 text-blue-300';
+  } else if (cleanCustomId.length >= 4) {
+    idProofName = `${record.idProofType || 'Govt ID'} (${isMasked ? maskIdNumber(cleanCustomId) : cleanCustomId})`;
+    isIdProvided = true;
+    idStatus = 'Verified';
+    idBadgeColor = 'bg-purple-500/15 border-purple-500/30 text-purple-300';
+  } else if (record.billStatus === 'aadhar_card_proof') {
+    idProofName = 'Aadhaar Card';
+    isIdProvided = cleanAadhar.length > 0;
+    idStatus = isIdProvided ? 'Verified' : 'Pending / Not Recorded';
+    idBadgeColor = isIdProvided ? 'bg-blue-500/15 border-blue-500/30 text-blue-300' : 'bg-amber-500/15 border-amber-500/30 text-amber-300';
+  } else if (record.billStatus === 'voter_id_proof') {
+    idProofName = 'Voter ID Card';
+    isIdProvided = true;
+    idStatus = 'Verified';
+    idBadgeColor = 'bg-purple-500/15 border-purple-500/30 text-purple-300';
+  } else if (record.billStatus === 'driving_license_proof') {
+    idProofName = 'Driving License';
+    isIdProvided = true;
+    idStatus = 'Verified';
+    idBadgeColor = 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300';
+  }
+
+  return {
+    ownershipProofName,
+    ownershipStatus,
+    ownershipDisplay: `Ownership Proof: ${ownershipProofName} — ${ownershipStatus}`,
+    ownershipBadgeColor,
+    idProofName,
+    isIdProvided,
+    idStatus,
+    idDisplay: isIdProvided ? `ID Proof: ${idProofName} — ${idStatus}` : `ID Proof: Not Provided (Declaration Only)`,
+    idBadgeColor
+  };
+}
+
+export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
+  isAdmin = false,
+  frpRecords,
+  addFrpRecord,
+  updateFrpRecord,
+  deleteFrpRecord,
+  formatCurrency = (val) => `₹${val.toLocaleString('en-IN')}`
+}) => {
+  // --- 3-LAYER SECURITY & RBAC STATES (Bound to Authenticated App Session) ---
+  const [currentUserRole, setCurrentUserRole] = useState<AppUserRole>(() => {
+    if (!isAdmin) return 'SALES_STAFF';
+    const saved = localStorage.getItem('shivaji_app_role') as AppUserRole;
+    return saved || 'ADMIN';
+  });
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setCurrentUserRole('SALES_STAFF');
+      setMasterRevealExpiry(null);
+      setFieldRevealExpiries({});
+    } else {
+      const saved = localStorage.getItem('shivaji_app_role') as AppUserRole;
+      setCurrentUserRole(saved || 'ADMIN');
+    }
+  }, [isAdmin]);
+
+  // Master reveal state & auto-lock timestamp
+  const [masterRevealExpiry, setMasterRevealExpiry] = useState<number | null>(null);
+  
+  // Specific field reveals: key -> expiry timestamp
+  const [fieldRevealExpiries, setFieldRevealExpiries] = useState<Record<string, number>>({});
+  const [currentTimeMs, setCurrentTimeMs] = useState<number>(Date.now());
+
+  // Search & Filter
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedBrand, setSelectedBrand] = useState<string>('all');
+  const [selectedSource, setSelectedSource] = useState<string>('all');
+  const [selectedStatus, setSelectedStatus] = useState<string>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'week' | 'month'>('all');
+
+  // Modals
+  const [isNewEntryOpen, setIsNewEntryOpen] = useState(false);
+  const [selectedRecordForView, setSelectedRecordForView] = useState<FrpRecord | null>(null);
+  const [selectedRecordForPrint, setSelectedRecordForPrint] = useState<FrpRecord | null>(null);
+  const [isLegalHelpOpen, setIsLegalHelpOpen] = useState(false);
+  const [isPrintAllOpen, setIsPrintAllOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Print Slip Mode: 'safe_masked' or 'full_audit'
+  const [printSlipMode, setPrintSlipMode] = useState<'safe_masked' | 'full_audit'>('full_audit');
+  const [printAllMasked, setPrintAllMasked] = useState<boolean>(true);
+
+  // Status & Feedback States
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [recordToDelete, setRecordToDelete] = useState<FrpRecord | null>(null);
+  const [justSavedRecord, setJustSavedRecord] = useState<FrpRecord | null>(null);
+
+  // Form State
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [photoProcessing, setPhotoProcessing] = useState<boolean>(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraFallbackInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [formData, setFormData] = useState({
+    customerType: 'direct_customer' as CustomerType,
+    customerName: '',
+    customerMobile: '',
+    customerAadhar: '',
+    customerAddress: '',
+    idProofType: 'Aadhaar Card' as IdProofType,
+    idProofNumber: '',
+    customerPhotoUrl: '',
+    shopName: '',
+    shopkeeperName: '',
+    shopkeeperMobile: '',
+    mobileBrand: 'Samsung',
+    modelName: '',
+    basebandVersion: '',
+    androidVersion: '',
+    imei1: '',
+    imei2: '',
+    serialNumber: '',
+    billStatus: 'original_box_available' as BillStatus,
+    workType: 'FRP Unlock' as FrpWorkType | string,
+    charge: 350,
+    paymentMode: 'Cash' as 'Cash' | 'UPI' | 'Card' | 'Pending',
+    status: 'Completed' as 'Completed' | 'In-Progress' | 'Suspicious / Rejected',
+    technicianNotes: '',
+    declarationAccepted: true,
+    verifiedBy: 'Rahul (Owner)',
+    addToLedger: true
+  });
+
+  // --- DOCUMENT PHOTO COMPRESSION & CAMERA HELPERS ---
+  const MAX_PHOTO_DATAURL_CHARS = 220000;
+
+  const compressSourceToJpeg = (
+    source: HTMLImageElement | HTMLVideoElement,
+    naturalW: number,
+    naturalH: number
+  ): string => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas context unavailable');
+
+    let maxDim = 960;
+    const qualities = [0.74, 0.62, 0.5, 0.4];
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH, 1));
+      canvas.width = Math.max(1, Math.round(naturalW * scale));
+      canvas.height = Math.max(1, Math.round(naturalH * scale));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+      for (const q of qualities) {
+        const dataUrl = canvas.toDataURL('image/jpeg', q);
+        if (dataUrl.length <= MAX_PHOTO_DATAURL_CHARS) {
+          return dataUrl;
+        }
+      }
+      maxDim = 680;
+    }
+
+    return canvas.toDataURL('image/jpeg', 0.35);
+  };
+
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+    };
+  }, []);
+
+  const handleOpenCamera = async () => {
+    setPhotoError(null);
+    setCameraError(null);
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      // Fallback to native mobile camera file picker
+      cameraFallbackInputRef.current?.click();
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false
+      });
+      cameraStreamRef.current = stream;
+      setIsCameraOpen(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      }, 60);
+    } catch {
+      // If browser/iframe denies live webcam or no webcam, fall back to native device camera input
+      cameraFallbackInputRef.current?.click();
+    }
+  };
+
+  const handleCaptureCameraFrame = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('Camera is still loading, please wait a moment and tap Capture again.');
+      return;
+    }
+    try {
+      setPhotoProcessing(true);
+      const jpegDataUrl = compressSourceToJpeg(video, video.videoWidth, video.videoHeight);
+      setFormData((prev) => ({ ...prev, customerPhotoUrl: jpegDataUrl }));
+      stopCameraStream();
+      setIsCameraOpen(false);
+    } catch {
+      setCameraError('Failed to capture photo. Please try uploading a JPEG instead.');
+    } finally {
+      setPhotoProcessing(false);
+    }
+  };
+
+  const handleCloseCamera = () => {
+    stopCameraStream();
+    setIsCameraOpen(false);
+    setCameraError(null);
+  };
+
+  const handleDocumentFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPhotoError(null);
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type.toLowerCase())) {
+      setPhotoError('⚠️ Only JPEG, PNG, or WebP photo files are supported.');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setPhotoError('⚠️ Image is too large (max 15 MB). Please choose a smaller photo.');
+      return;
+    }
+
+    setPhotoProcessing(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const compressed = compressSourceToJpeg(img, img.naturalWidth, img.naturalHeight);
+          setFormData((prev) => ({ ...prev, customerPhotoUrl: compressed }));
+        } catch {
+          setPhotoError('⚠️ Could not process image. Please try another JPEG photo.');
+        } finally {
+          setPhotoProcessing(false);
+        }
+      };
+      img.onerror = () => {
+        setPhotoError('⚠️ Invalid or corrupted image file.');
+        setPhotoProcessing(false);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => {
+      setPhotoError('⚠️ Failed to read selected file.');
+      setPhotoProcessing(false);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDownloadDocumentPhoto = (record: FrpRecord) => {
+    if (!record.customerPhotoUrl) return;
+    if (!ROLE_PERMISSIONS[currentUserRole].canViewFullAadhaar) {
+      setStatusMessage('⚠️ Only Owner / Manager can download customer ID document photos.');
+      setTimeout(() => setStatusMessage(null), 3500);
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = record.customerPhotoUrl;
+    link.download = `${record.tokenNo}_Document.jpg`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const getEstimatedKb = (dataUrl?: string) => {
+    if (!dataUrl) return 0;
+    const base64Part = dataUrl.split(',')[1] || '';
+    return Math.max(1, Math.round((base64Part.length * 3) / 4 / 1024));
+  };
+
+  // --- AUTO-HIDE TIMER TICKER ---
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTimeMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Save role preference (Admin may preview lower roles; Staff cannot self-promote)
+  const handleRoleChange = (newRole: AppUserRole) => {
+    if (!isAdmin && (newRole === 'ADMIN' || newRole === 'OWNER' || newRole === 'MANAGER')) {
+      return;
+    }
+    setCurrentUserRole(newRole);
+    if (isAdmin) {
+      localStorage.setItem('shivaji_app_role', newRole);
+    }
+    // When switching to staff or viewer, clear active reveals
+    if (newRole === 'SALES_STAFF' || newRole === 'VIEWER') {
+      setMasterRevealExpiry(null);
+      setFieldRevealExpiries({});
+    }
+  };
+
+  const isMasterRevealed = masterRevealExpiry !== null && masterRevealExpiry > currentTimeMs;
+  const masterRemainingSec = masterRevealExpiry ? Math.max(0, Math.ceil((masterRevealExpiry - currentTimeMs) / 1000)) : 0;
+
+  // Check if a specific field is revealed
+  const isFieldRevealed = (fieldKey: string): boolean => {
+    if (isMasterRevealed) return true;
+    const exp = fieldRevealExpiries[fieldKey];
+    return exp !== undefined && exp > currentTimeMs;
+  };
+
+  const getFieldRemainingSec = (fieldKey: string): number => {
+    if (isMasterRevealed) return masterRemainingSec;
+    const exp = fieldRevealExpiries[fieldKey];
+    return exp ? Math.max(0, Math.ceil((exp - currentTimeMs) / 1000)) : 0;
+  };
+
+  // Toggle single field reveal
+  const toggleFieldReveal = (fieldKey: string, fieldType: 'aadhaar' | 'imei' | 'mobile') => {
+    const perms = ROLE_PERMISSIONS[currentUserRole];
+
+    if (fieldType === 'aadhaar' && !perms.canViewFullAadhaar) {
+      alert('⚠️ Role Restriction: Sales Staff & Viewer roles cannot reveal full 12-digit Aadhaar. Please switch to Manager or Admin role.');
+      return;
+    }
+    if (fieldType === 'imei' && !perms.canViewFullImei) {
+      alert('⚠️ Role Restriction: Viewing full 15-digit IMEI is restricted for this role. Only last 4 digits are shown.');
+      return;
+    }
+
+    if (isFieldRevealed(fieldKey)) {
+      // Hide immediately
+      setFieldRevealExpiries(prev => {
+        const next = { ...prev };
+        delete next[fieldKey];
+        return next;
+      });
+    } else {
+      // Reveal for AUTO_HIDE_SECONDS
+      const expiry = Date.now() + AUTO_HIDE_SECONDS * 1000;
+      setFieldRevealExpiries(prev => ({
+        ...prev,
+        [fieldKey]: expiry
+      }));
+    }
+  };
+
+  // Master reveal all toggle
+  const toggleMasterReveal = () => {
+    const perms = ROLE_PERMISSIONS[currentUserRole];
+    if (!perms.canViewFullAadhaar && !perms.canViewFullImei) {
+      alert('⚠️ Role Restriction: Full unmasking is only available for Admin and Manager roles.');
+      return;
+    }
+
+    if (isMasterRevealed) {
+      setMasterRevealExpiry(null);
+      setFieldRevealExpiries({});
+    } else {
+      setMasterRevealExpiry(Date.now() + AUTO_HIDE_SECONDS * 1000);
+    }
+  };
+
+  // --- FORM HANDLERS ---
+  const resetForm = () => {
+    setEditingRecordId(null);
+    setFormError(null);
+    setPhotoError(null);
+    stopCameraStream();
+    setIsCameraOpen(false);
+    setFormData({
+      customerType: 'direct_customer',
+      customerName: '',
+      customerMobile: '',
+      customerAadhar: '',
+      customerAddress: '',
+      idProofType: 'Aadhaar Card',
+      idProofNumber: '',
+      customerPhotoUrl: '',
+      shopName: '',
+      shopkeeperName: '',
+      shopkeeperMobile: '',
+      mobileBrand: 'Samsung',
+      modelName: '',
+      basebandVersion: '',
+      androidVersion: '',
+      imei1: '',
+      imei2: '',
+      serialNumber: '',
+      billStatus: 'original_box_available',
+      workType: 'FRP Unlock',
+      charge: 350,
+      paymentMode: 'Cash',
+      status: 'Completed',
+      technicianNotes: '',
+      declarationAccepted: true,
+      verifiedBy: 'Rahul (Owner)',
+      addToLedger: true
+    });
+  };
+
+  const handleOpenNewEntry = () => {
+    resetForm();
+    setIsNewEntryOpen(true);
+  };
+
+  const handleEditRecord = (record: FrpRecord) => {
+    const perms = ROLE_PERMISSIONS[currentUserRole];
+    if (!perms.canEditFrp) {
+      setStatusMessage('⚠️ Role Restriction: Viewer role cannot edit records.');
+      setTimeout(() => setStatusMessage(null), 3000);
+      return;
+    }
+
+    setFormError(null);
+    setPhotoError(null);
+    setEditingRecordId(record.id);
+    setFormData({
+      customerType: record.customerType,
+      customerName: record.customerName,
+      customerMobile: record.customerMobile,
+      customerAadhar: record.customerAadhar || '',
+      customerAddress: record.customerAddress || '',
+      idProofType: record.idProofType || 'Aadhaar Card',
+      idProofNumber: record.idProofNumber || '',
+      customerPhotoUrl: record.customerPhotoUrl || '',
+      shopName: record.shopName || '',
+      shopkeeperName: record.shopkeeperName || '',
+      shopkeeperMobile: record.shopkeeperMobile || '',
+      mobileBrand: record.mobileBrand,
+      modelName: record.modelName,
+      basebandVersion: record.basebandVersion || '',
+      androidVersion: record.androidVersion || '',
+      imei1: record.imei1 || '',
+      imei2: record.imei2 || '',
+      serialNumber: record.serialNumber || '',
+      billStatus: record.billStatus,
+      workType: record.workType,
+      charge: record.charge,
+      paymentMode: record.paymentMode as any,
+      status: record.status as any,
+      technicianNotes: record.technicianNotes || '',
+      declarationAccepted: record.declarationAccepted,
+      verifiedBy: record.verifiedBy || 'Rahul (Owner)',
+      addToLedger: false
+    });
+    setIsNewEntryOpen(true);
+  };
+
+  const handleSaveEntry = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const cName = formData.customerName.trim();
+    if (!cName) {
+      setFormError('⚠️ Please enter Customer / Bringer Name (ग्राहक का नाम दर्ज करें)');
+      return;
+    }
+    const cMobile = formData.customerMobile.trim();
+    if (!cMobile || cMobile.replace(/\D/g, '').length < 10) {
+      setFormError('⚠️ Please enter a valid 10-digit Mobile Number (10 अंकों का वैध मोबाइल नंबर दर्ज करें)');
+      return;
+    }
+    const mModel = formData.modelName.trim();
+    if (!mModel) {
+      setFormError('⚠️ Please enter Mobile Model Name (मोबाइल का मॉडल नाम दर्ज करें)');
+      return;
+    }
+
+    const payload = {
+      customerType: formData.customerType,
+      customerName: cName,
+      customerMobile: cMobile,
+      customerAadhar: formData.customerAadhar.trim(),
+      customerAddress: formData.customerAddress.trim(),
+      idProofType: formData.idProofType,
+      idProofNumber: formData.idProofNumber.trim() || formData.customerAadhar.trim(),
+      customerPhotoUrl: formData.customerPhotoUrl || undefined,
+      shopName: formData.customerType === 'other_shop' ? formData.shopName.trim() : '',
+      shopkeeperName: formData.customerType === 'other_shop' ? formData.shopkeeperName.trim() : '',
+      shopkeeperMobile: formData.customerType === 'other_shop' ? formData.shopkeeperMobile.trim() : '',
+      mobileBrand: formData.mobileBrand,
+      modelName: mModel,
+      basebandVersion: formData.basebandVersion.trim(),
+      androidVersion: formData.androidVersion.trim(),
+      imei1: formData.imei1.trim() || 'N/A',
+      imei2: formData.imei2.trim() || '',
+      serialNumber: formData.serialNumber.trim() || '',
+      billStatus: formData.billStatus,
+      workType: formData.workType,
+      charge: Number(formData.charge) || 0,
+      paymentMode: formData.paymentMode,
+      status: formData.status,
+      technicianNotes: formData.technicianNotes.trim(),
+      declarationAccepted: formData.declarationAccepted,
+      verifiedBy: formData.verifiedBy.trim() || 'Rahul (Owner)'
+    };
+
+    if (editingRecordId) {
+      updateFrpRecord(editingRecordId, payload);
+      setIsNewEntryOpen(false);
+      resetForm();
+      setStatusMessage(`✅ Software entry for "${payload.customerName}" (${payload.modelName}) successfully updated!`);
+      setTimeout(() => setStatusMessage(null), 5000);
+    } else {
+      const newRec = addFrpRecord(payload, formData.addToLedger);
+      setIsNewEntryOpen(false);
+      resetForm();
+      if (newRec) {
+        setJustSavedRecord(newRec);
+        setStatusMessage(`✅ New Software / FRP Entry saved! Token: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`);
+      }
+      setTimeout(() => setStatusMessage(null), 6000);
+    }
+  };
+
+  // --- FILTERED RECORDS (SEARCH INCLUDES ACTUAL AND MASKED VALUES) ---
+  const filteredRecords = useMemo(() => {
+    return frpRecords.filter(rec => {
+      // 1. Search across raw numbers AND masked strings
+      if (searchTerm.trim()) {
+        const term = searchTerm.trim().toLowerCase();
+        const matchesCustomer = rec.customerName?.toLowerCase().includes(term);
+        const matchesMobile = rec.customerMobile?.toLowerCase().includes(term);
+        const matchesAadhar = rec.customerAadhar?.toLowerCase().includes(term);
+        const matchesIdProof = rec.idProofNumber?.toLowerCase().includes(term);
+        const matchesImei1 = rec.imei1?.toLowerCase().includes(term);
+        const matchesImei2 = rec.imei2?.toLowerCase().includes(term);
+        const matchesModel = rec.modelName?.toLowerCase().includes(term);
+        const matchesBrand = rec.mobileBrand?.toLowerCase().includes(term);
+        const matchesToken = rec.tokenNo?.toLowerCase().includes(term);
+        const matchesShop = rec.shopName?.toLowerCase().includes(term);
+
+        if (!matchesCustomer && !matchesMobile && !matchesAadhar && !matchesIdProof && 
+            !matchesImei1 && !matchesImei2 && !matchesModel && !matchesBrand && 
+            !matchesToken && !matchesShop) {
+          return false;
+        }
+      }
+
+      // 2. Brand Filter
+      if (selectedBrand !== 'all' && rec.mobileBrand !== selectedBrand) {
+        return false;
+      }
+
+      // 3. Source Filter
+      if (selectedSource !== 'all' && rec.customerType !== selectedSource) {
+        return false;
+      }
+
+      // 4. Status Filter
+      if (selectedStatus !== 'all' && rec.status !== selectedStatus) {
+        return false;
+      }
+
+      // 5. Date Filter
+      if (dateFilter !== 'all') {
+        const recDate = new Date(rec.date);
+        const now = new Date();
+        if (dateFilter === 'today') {
+          const isToday = recDate.getDate() === now.getDate() && recDate.getMonth() === now.getMonth() && recDate.getFullYear() === now.getFullYear();
+          if (!isToday) return false;
+        } else if (dateFilter === 'week') {
+          const diffDays = (now.getTime() - recDate.getTime()) / (1000 * 3600 * 24);
+          if (diffDays > 7) return false;
+        } else if (dateFilter === 'month') {
+          const diffDays = (now.getTime() - recDate.getTime()) / (1000 * 3600 * 24);
+          if (diffDays > 30) return false;
+        }
+      }
+
+      return true;
+    });
+  }, [frpRecords, searchTerm, selectedBrand, selectedSource, selectedStatus, dateFilter]);
+
+  // --- STATS ---
+  const stats = useMemo(() => {
+    const totalCount = frpRecords.length;
+    const directCount = frpRecords.filter(r => r.customerType === 'direct_customer').length;
+    const shopCount = frpRecords.filter(r => r.customerType === 'other_shop').length;
+    const totalRev = frpRecords.reduce((acc, r) => acc + (r.charge || 0), 0);
+    const suspiciousCount = frpRecords.filter(r => r.status === 'Suspicious / Rejected').length;
+
+    const now = new Date();
+    const todayCount = frpRecords.filter(r => {
+      const d = new Date(r.date);
+      return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+    }).length;
+
+    return { totalCount, directCount, shopCount, totalRev, suspiciousCount, todayCount };
+  }, [frpRecords]);
+
+  // --- 1-CLICK CLIPBOARD COPY FOR WHATSAPP / RECORD ---
+  const copyPoliceText = (record: FrpRecord) => {
+    const isRevealed = isMasterRevealed || isFieldRevealed(`${record.id}_aadhar`);
+    const proof = getProofSummary(record, !isRevealed);
+    
+    const formatted = `📱 SHIVAJI MOBILE - SOFTWARE SERVICE & OWNERSHIP RECORD
+----------------------------------------
+Token No: ${record.tokenNo}
+Date/Time: ${new Date(record.date).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+Source: ${record.customerType === 'other_shop' ? `Other Shop: ${record.shopName} (${record.shopkeeperName})` : 'Direct Walk-in Customer'}
+
+[CUSTOMER / OWNER IDENTITY]
+Name: ${record.customerName}
+Mobile: ${isRevealed ? record.customerMobile : maskMobile(record.customerMobile)}
+Aadhaar / ID No: ${record.customerAadhar ? (isRevealed ? record.customerAadhar : maskAadhaar(record.customerAadhar)) : (record.idProofNumber ? (isRevealed ? record.idProofNumber : maskIdNumber(record.idProofNumber)) : 'Not Provided (Self Undertaking)')}
+Address: ${record.customerAddress || 'Local Resident'}
+
+[OWNERSHIP & IDENTITY PROOF VERIFICATION]
+${proof.ownershipDisplay}
+${proof.idDisplay}
+
+[DEVICE TECHNICAL IDENTITY]
+Brand & Model: ${record.mobileBrand} ${record.modelName}
+Baseband / Software: ${record.basebandVersion || 'N/A'}
+IMEI 1: ${isRevealed ? record.imei1 : maskImei(record.imei1)}
+IMEI 2: ${record.imei2 ? (isRevealed ? record.imei2 : maskImei(record.imei2)) : 'N/A'}
+
+[WORK & LEGAL VERIFICATION]
+Work Done: ${record.workType}
+Charges: ₹${record.charge} (${record.paymentMode})
+Status: ${record.status}
+Declaration: Undertaking Signed (Original Owner)
+Verified By: ${record.verifiedBy || 'Shivaji Mobile Team'}
+----------------------------------------`;
+
+    navigator.clipboard.writeText(formatted);
+    setCopiedId(record.id);
+    setTimeout(() => setCopiedId(null), 2500);
+  };
+
+  // --- EXPORT TO CSV / EXCEL ---
+  const handleExportCSV = (isMasked: boolean) => {
+    if (frpRecords.length === 0) {
+      alert('No records to export!');
+      return;
+    }
+
+    const perms = ROLE_PERMISSIONS[currentUserRole];
+    if (!isMasked && !perms.canExportFullCsv) {
+      alert('⚠️ Role Restriction: Only Owner/Admin can export full unmasked master CSV.');
+      return;
+    }
+
+    const headers = [
+      'Token No',
+      'Date & Time',
+      'Customer Type',
+      'Customer Name',
+      'Mobile Number',
+      'Aadhaar Number',
+      'Address',
+      'Shop Name (If Dealer)',
+      'Brand',
+      'Model Name',
+      'Baseband Version',
+      'IMEI 1',
+      'IMEI 2',
+      'Ownership Proof',
+      'Ownership Status',
+      'ID Proof Detail',
+      'ID Verification Status',
+      'Work Type',
+      'Charge ₹',
+      'Payment Mode',
+      'Status',
+      'Technician Notes',
+      'Verified By'
+    ];
+
+    const rows = frpRecords.map(r => {
+      const p = getProofSummary(r, isMasked);
+      const mob = isMasked ? maskMobile(r.customerMobile) : r.customerMobile;
+      const aadhar = isMasked ? maskAadhaar(r.customerAadhar) : (r.customerAadhar || '');
+      const imei1 = isMasked ? maskImei(r.imei1) : r.imei1;
+      const imei2 = isMasked ? (r.imei2 ? maskImei(r.imei2) : '') : (r.imei2 || '');
+
+      return [
+        `"${r.tokenNo}"`,
+        `"${new Date(r.date).toLocaleString('en-IN')}"`,
+        `"${r.customerType === 'other_shop' ? 'Shop / Dealer' : 'Direct Customer'}"`,
+        `"${r.customerName.replace(/"/g, '""')}"`,
+        `"${mob}"`,
+        `"${aadhar}"`,
+        `"${(r.customerAddress || '').replace(/"/g, '""')}"`,
+        `"${(r.shopName || '').replace(/"/g, '""')}"`,
+        `"${r.mobileBrand}"`,
+        `"${r.modelName.replace(/"/g, '""')}"`,
+        `"${r.basebandVersion || ''}"`,
+        `"${imei1}"`,
+        `"${imei2}"`,
+        `"${p.ownershipProofName}"`,
+        `"${p.ownershipStatus}"`,
+        `"${p.idProofName}"`,
+        `"${p.idStatus}"`,
+        `"${r.workType}"`,
+        `"${r.charge}"`,
+        `"${r.paymentMode}"`,
+        `"${r.status}"`,
+        `"${(r.technicianNotes || '').replace(/"/g, '""')}"`,
+        `"${r.verifiedBy || ''}"`
+      ];
+    });
+
+    const prefix = isMasked ? 'Masked_Safe' : 'Master_Full';
+    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `Shivaji_Mobile_FRP_${prefix}_${new Date().toISOString().slice(0,10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setIsExportModalOpen(false);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* ========================================================================= */}
+      {/* TOP HERO & POLICE REGISTER HEADER BANNER */}
+      {/* ========================================================================= */}
+      <div className="bg-gradient-to-r from-[#171A24] via-[#1C2230] to-[#171A24] border border-[#2DD4BF]/30 p-5 rounded-3xl shadow-xl relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-96 h-96 bg-[#2DD4BF]/5 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
+
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 relative z-10">
+          <div>
+            <div className="flex items-center gap-2.5 mb-1.5">
+              <div className="p-2 bg-[#2DD4BF]/15 border border-[#2DD4BF]/40 rounded-xl text-[#2DD4BF] shadow-sm">
+                <ShieldCheck size={24} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-xl font-extrabold text-white tracking-wide">
+                    Software & FRP Register
+                  </h1>
+                  <span className="bg-[#2DD4BF]/15 border border-[#2DD4BF]/40 text-[#2DD4BF] text-[10px] font-mono px-2 py-0.5 rounded-full font-bold uppercase">
+                    POLICE RECORD READY
+                  </span>
+                </div>
+                <p className="text-xs text-gray-400 font-medium">
+                  सॉफ्टवेयर अनलॉकिंग, IMEI रिकॉर्ड, आधार सत्यापन एवं ग्राहक सुरक्षा शपथ-पत्र रजिस्टर
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={() => setIsLegalHelpOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+              title="Police rules and legal guidelines"
+            >
+              <HelpCircle size={14} className="text-[#5B8DEF]" />
+              <span>LEGAL RULES</span>
+            </button>
+
+            <button
+              onClick={() => setIsExportModalOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+              title="Export complete register to CSV/Excel"
+            >
+              <Download size={14} className="text-emerald-400" />
+              <span>EXCEL EXPORT</span>
+            </button>
+
+            <button
+              onClick={() => setIsPrintAllOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+              title="Print register book"
+            >
+              <Printer size={14} className="text-[#5B8DEF]" />
+              <span>PRINT REGISTER</span>
+            </button>
+
+            <button
+              onClick={handleOpenNewEntry}
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] hover:from-[#2DD4BF]/90 hover:to-[#0ea5e9]/90 text-[#0F1117] font-bold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/20 transition-all active:scale-95 cursor-pointer"
+            >
+              <Plus size={16} className="stroke-[3]" />
+              <span>+ NEW FRP / UNLOCK ENTRY</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 3-LAYER SECURITY CONTROLS BAR */}
+        <div className="mt-4 pt-3 border-t border-[#202533] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-[#0B0E17]/80 p-3 rounded-2xl border">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Active User Role Selector */}
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono uppercase text-gray-400 font-bold flex items-center gap-1">
+                <Key size={12} className="text-[#2DD4BF]" />
+                Role:
+              </span>
+              {isAdmin ? (
+                <select
+                  value={currentUserRole}
+                  onChange={(e) => handleRoleChange(e.target.value as AppUserRole)}
+                  className="bg-[#171A24] border border-[#2DD4BF]/40 text-xs font-mono text-white px-2.5 py-1 rounded-lg focus:outline-none focus:border-[#2DD4BF] cursor-pointer"
+                >
+                  <option value="ADMIN">👑 Owner / Admin (Full Access)</option>
+                  <option value="MANAGER">👔 Manager (Show on Click)</option>
+                  <option value="SALES_STAFF">👷 Staff (Masked Only)</option>
+                  <option value="VIEWER">👁️ Viewer (Read Only Masked)</option>
+                </select>
+              ) : (
+                <span className="bg-[#171A24] border border-[#202533] text-xs font-mono text-sky-300 px-2.5 py-1 rounded-lg">
+                  👷 Staff (Masked Only • Owner PIN Required to Elevate)
+                </span>
+              )}
+            </div>
+
+            {/* Privacy Protection Badge */}
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-lg text-[10px] font-mono">
+              <Lock size={11} />
+              <span>Layer 1: Visual Masking Active (Aadhaar & IMEI Protected)</span>
+            </div>
+          </div>
+
+          {/* Master Show / Hide Toggle with Auto-Hide Countdown */}
+          <div className="flex items-center gap-2">
+            {isMasterRevealed ? (
+              <button
+                onClick={toggleMasterReveal}
+                className="flex items-center gap-2 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-xs font-mono font-bold rounded-lg transition-all cursor-pointer shadow-sm animate-pulse"
+                title="Click to re-lock sensitive numbers immediately"
+              >
+                <Timer size={13} />
+                <span>UNLOCKED ({masterRemainingSec}s) — CLICK TO LOCK</span>
+              </button>
+            ) : (
+              <button
+                onClick={toggleMasterReveal}
+                className="flex items-center gap-1.5 px-3 py-1 bg-[#171A24] hover:bg-[#202533] border border-[#202533] hover:border-[#2DD4BF]/50 text-gray-300 hover:text-white text-xs font-mono rounded-lg transition-all cursor-pointer"
+                title="Temporarily show full Aadhaar and IMEI for 10 seconds"
+              >
+                <Eye size={13} className="text-[#2DD4BF]" />
+                <span>👁 Reveal All (10s Auto-Lock)</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 4 Highlight Metric Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">
+          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-gray-500 uppercase">Total Unlocks (कुल कार्य)</span>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-lg font-black text-white font-mono">{stats.totalCount}</span>
+              <span className="text-[10px] font-mono text-[#2DD4BF] font-semibold">({stats.todayCount} Today)</span>
+            </div>
+          </div>
+
+          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-gray-500 uppercase">Direct Customers / Shops</span>
+            <div className="flex items-baseline gap-1.5 mt-0.5">
+              <span className="text-lg font-black text-[#5B8DEF] font-mono">{stats.directCount}</span>
+              <span className="text-xs text-gray-500">cust</span>
+              <span className="text-gray-600">/</span>
+              <span className="text-lg font-black text-purple-400 font-mono">{stats.shopCount}</span>
+              <span className="text-xs text-gray-500">shops</span>
+            </div>
+          </div>
+
+          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-gray-500 uppercase">Total Software Rev (कमाई)</span>
+            <div className="mt-0.5">
+              <span className="text-lg font-black text-emerald-400 font-mono">{formatCurrency(stats.totalRev)}</span>
+            </div>
+          </div>
+
+          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-gray-500 uppercase">Suspicious / Flagged</span>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <span className={`text-lg font-black font-mono ${stats.suspiciousCount > 0 ? 'text-rose-400' : 'text-gray-400'}`}>
+                {stats.suspiciousCount}
+              </span>
+              <span className="text-[10px] font-mono text-gray-500">({stats.suspiciousCount === 0 ? 'All Safe' : 'Alert'})</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* STATUS & FEEDBACK NOTIFICATION BANNER */}
+      {statusMessage && (
+        <div className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 shadow-lg animate-in fade-in duration-150">
+          <div className="flex items-center gap-2.5 text-xs font-mono font-semibold">
+            <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
+            <span>{statusMessage}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {justSavedRecord && (
+              <button
+                onClick={() => setSelectedRecordForPrint(justSavedRecord)}
+                className="px-3 py-1 bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-500/50 text-emerald-200 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
+              >
+                <Printer size={13} />
+                <span>Print Slip</span>
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setStatusMessage(null);
+                setJustSavedRecord(null);
+              }}
+              className="p-1 hover:bg-emerald-500/20 text-emerald-400 rounded-lg"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* SEARCH & FILTER BAR */}
+      {/* ========================================================================= */}
+      <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl space-y-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+          {/* Main Police Query Search Input */}
+          <div className="relative flex-1">
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#2DD4BF]" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="🔍 Search by full/last-4 IMEI, Customer Name, Mobile, Aadhaar, Model, Shop Name, Token..."
+              className="w-full bg-[#0F1117] border border-[#2DD4BF]/40 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#2DD4BF] focus:ring-1 focus:ring-[#2DD4BF]/50"
+            />
+            {searchTerm && (
+              <button
+                onClick={() => setSearchTerm('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          {/* Quick Filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Source */}
+            <select
+              value={selectedSource}
+              onChange={(e) => setSelectedSource(e.target.value)}
+              className="bg-[#0F1117] border border-[#202533] text-gray-300 text-xs px-3 py-2.5 rounded-xl font-mono focus:outline-none focus:border-[#5B8DEF]"
+            >
+              <option value="all">All Sources (सभी ग्राहक/दुकानदार)</option>
+              <option value="direct_customer">Direct Customer (सीधा ग्राहक)</option>
+              <option value="other_shop">Other Mobile Shop (दुकानदार)</option>
+            </select>
+
+            {/* Brand */}
+            <select
+              value={selectedBrand}
+              onChange={(e) => setSelectedBrand(e.target.value)}
+              className="bg-[#0F1117] border border-[#202533] text-gray-300 text-xs px-3 py-2.5 rounded-xl font-mono focus:outline-none focus:border-[#5B8DEF]"
+            >
+              <option value="all">All Brands (सभी ब्रांड)</option>
+              {COMMON_BRANDS.map(b => (
+                <option key={b} value={b}>{b}</option>
+              ))}
+            </select>
+
+            {/* Date filter */}
+            <div className="flex bg-[#0F1117] border border-[#202533] p-1 rounded-xl">
+              {(['all', 'today', 'week', 'month'] as const).map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setDateFilter(d)}
+                  className={`px-2.5 py-1 text-[10px] font-mono uppercase rounded-lg transition-colors cursor-pointer ${
+                    dateFilter === d ? 'bg-[#2DD4BF] text-[#0F1117] font-bold' : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Result Counter */}
+        <div className="flex items-center justify-between text-[11px] text-gray-400 font-mono px-1">
+          <span>
+            Showing <strong className="text-white">{filteredRecords.length}</strong> of {frpRecords.length} Police Verification Records
+          </span>
+          {searchTerm && (
+            <span className="text-[#2DD4BF]">
+              Filter active: "{searchTerm}" (Matches raw database and masked values)
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* RECORD LIST & POLICE TABLE */}
+      {/* ========================================================================= */}
+      {filteredRecords.length === 0 ? (
+        <div className="bg-[#171A24] border border-[#202533] p-12 rounded-2xl text-center space-y-3">
+          <div className="w-14 h-14 mx-auto bg-[#2DD4BF]/10 text-[#2DD4BF] rounded-full flex items-center justify-center">
+            <ShieldCheck size={28} />
+          </div>
+          <h3 className="text-base font-bold text-white">No FRP / Unlocking Records Found</h3>
+          <p className="text-xs text-gray-400 max-w-md mx-auto">
+            {searchTerm ? `No matching records found for "${searchTerm}". Try searching by customer name, last 4 IMEI digits, or phone.` : 'Click "+ NEW FRP / UNLOCK ENTRY" above to create your first secure unlocking record!'}
+          </p>
+          {!searchTerm && (
+            <button
+              onClick={handleOpenNewEntry}
+              className="mt-2 px-4 py-2 bg-[#2DD4BF] text-[#0F1117] text-xs font-mono font-bold rounded-xl hover:bg-[#2DD4BF]/90 cursor-pointer"
+            >
+              + Create First Entry
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filteredRecords.map((record) => {
+            const aadharKey = `${record.id}_aadhar`;
+            const imei1Key = `${record.id}_imei1`;
+            const imei2Key = `${record.id}_imei2`;
+            const mobileKey = `${record.id}_mobile`;
+
+            const isAadharRevealed = isFieldRevealed(aadharKey);
+            const isImei1Revealed = isFieldRevealed(imei1Key);
+            const isImei2Revealed = isFieldRevealed(imei2Key);
+            const isMobileRevealed = isFieldRevealed(mobileKey);
+
+            const aadharRemaining = getFieldRemainingSec(aadharKey);
+            const imei1Remaining = getFieldRemainingSec(imei1Key);
+            const imei2Remaining = getFieldRemainingSec(imei2Key);
+
+            const displayedAadhar = record.customerAadhar
+              ? (isAadharRevealed ? record.customerAadhar : maskAadhaar(record.customerAadhar))
+              : null;
+
+            const displayedMobile = isMobileRevealed ? record.customerMobile : maskMobile(record.customerMobile);
+            const displayedImei1 = isImei1Revealed ? record.imei1 : maskImei(record.imei1);
+            const displayedImei2 = record.imei2 ? (isImei2Revealed ? record.imei2 : maskImei(record.imei2)) : null;
+
+            const proof = getProofSummary(record, !isAadharRevealed);
+
+            return (
+              <div
+                key={record.id}
+                className="bg-[#171A24] hover:bg-[#1A1E2B] border border-[#202533] hover:border-[#2DD4BF]/40 p-4 rounded-2xl transition-all shadow-md group"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  {/* Left Identity Details */}
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                    {/* Token Badge */}
+                    <div className="shrink-0 flex flex-col items-center justify-center w-16 bg-[#0F1117] border border-[#202533] p-2 rounded-xl text-center">
+                      <span className="text-[9px] font-mono text-gray-500 uppercase">TOKEN</span>
+                      <span className="text-xs font-black font-mono text-[#2DD4BF]">{record.tokenNo}</span>
+                      <span className="text-[8px] font-mono text-gray-600 mt-1">
+                        {new Date(record.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                      </span>
+                    </div>
+
+                    {/* Customer & Device Information */}
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      {/* Line 1: Customer Name & Source */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-white truncate">{record.customerName}</span>
+                        
+                        {record.customerType === 'other_shop' ? (
+                          <span className="flex items-center gap-1 bg-purple-500/15 border border-purple-500/40 text-purple-300 text-[9px] font-mono px-2 py-0.5 rounded-md font-bold">
+                            <Building2 size={10} />
+                            {record.shopName || 'Shop / Dealer'}
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1 bg-[#5B8DEF]/15 border border-[#5B8DEF]/40 text-[#5B8DEF] text-[9px] font-mono px-2 py-0.5 rounded-md font-bold">
+                            <UserCheck size={10} />
+                            Direct Customer
+                          </span>
+                        )}
+
+                        {/* Customer Mobile with Show/Hide Control */}
+                        <div className="flex items-center gap-1 bg-[#0F1117] px-2 py-0.5 rounded border border-[#202533] text-xs font-mono">
+                          <Phone size={11} className="text-gray-500" />
+                          <span className="text-gray-300">{displayedMobile}</span>
+                          <button
+                            onClick={() => toggleFieldReveal(mobileKey, 'mobile')}
+                            className="text-gray-500 hover:text-[#2DD4BF] ml-1 cursor-pointer"
+                            title={isMobileRevealed ? 'Hide mobile' : 'Show full mobile (10s)'}
+                          >
+                            {isMobileRevealed ? <EyeOff size={11} /> : <Eye size={11} />}
+                          </button>
+                        </div>
+
+                        {/* Aadhaar Number with Layer 2 Show/Hide Control */}
+                        {displayedAadhar && (
+                          <div className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono transition-all ${
+                            isAadharRevealed 
+                              ? 'bg-blue-500/20 border-blue-500/50 text-blue-200' 
+                              : 'bg-[#0F1117] border-[#202533] text-gray-400'
+                          }`}>
+                            <span>🆔 Aadhaar:</span>
+                            <strong className="text-gray-200 tracking-wider">{displayedAadhar}</strong>
+                            <button
+                              onClick={() => toggleFieldReveal(aadharKey, 'aadhaar')}
+                              className="text-gray-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
+                              title={isAadharRevealed ? 'Hide Aadhaar' : 'Show full Aadhaar (10s)'}
+                            >
+                              {isAadharRevealed ? (
+                                <>
+                                  <EyeOff size={11} />
+                                  <span className="text-[8px] text-amber-400 font-bold">{aadharRemaining}s</span>
+                                </>
+                              ) : (
+                                <Eye size={11} />
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Line 2: Device Model, Baseband & Work Type */}
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bold text-[#2DD4BF] flex items-center gap-1">
+                          <Smartphone size={13} />
+                          {record.mobileBrand} {record.modelName}
+                        </span>
+
+                        <span className="bg-[#0F1117] text-gray-300 font-mono text-[10px] px-2 py-0.5 rounded border border-[#202533]">
+                          🔧 {record.workType}
+                        </span>
+
+                        {record.basebandVersion && (
+                          <span className="text-[10px] font-mono text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                            Baseband: {record.basebandVersion}
+                          </span>
+                        )}
+
+                        {/* Ownership Proof Badge */}
+                        <span className={`text-[9px] font-mono px-2 py-0.5 rounded border ${proof.ownershipBadgeColor}`}>
+                          📦 {proof.ownershipProofName} — {proof.ownershipStatus}
+                        </span>
+
+                        {/* ID Proof Badge */}
+                        <span className={`text-[9px] font-mono px-2 py-0.5 rounded border ${proof.idBadgeColor}`}>
+                          {proof.isIdProvided ? `🆔 ${proof.idProofName} (Verified)` : '⚠️ No ID Attached'}
+                        </span>
+
+                        {/* Attached Document Photo Badge */}
+                        {record.customerPhotoUrl && (
+                          <span className="text-[9px] font-mono px-2 py-0.5 rounded border bg-cyan-500/15 border-cyan-500/35 text-cyan-300 flex items-center gap-1">
+                            <ImageIcon size={10} />
+                            <span>Doc JPEG Attached</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Line 3: IMEI Numbers with Layer 2 Show/Hide Controls */}
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono pt-0.5">
+                        <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded border transition-all ${
+                          isImei1Revealed 
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold' 
+                            : 'bg-[#0F1117] text-gray-300 border-[#202533]'
+                        }`}>
+                          <Hash size={10} className="text-gray-500" />
+                          <span>IMEI 1:</span>
+                          <strong className="text-white tracking-wider">{displayedImei1}</strong>
+                          <button
+                            onClick={() => toggleFieldReveal(imei1Key, 'imei')}
+                            className="text-gray-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
+                            title={isImei1Revealed ? 'Hide IMEI' : 'Show full 15-digit IMEI (10s)'}
+                          >
+                            {isImei1Revealed ? (
+                              <>
+                                <EyeOff size={11} />
+                                <span className="text-[8px] text-amber-400 font-bold">{imei1Remaining}s</span>
+                              </>
+                            ) : (
+                              <Eye size={11} />
+                            )}
+                          </button>
+                        </div>
+
+                        {displayedImei2 && (
+                          <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded border transition-all ${
+                            isImei2Revealed 
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold' 
+                              : 'bg-[#0F1117] text-gray-300 border-[#202533]'
+                          }`}>
+                            <Hash size={10} className="text-gray-500" />
+                            <span>IMEI 2:</span>
+                            <strong className="text-white tracking-wider">{displayedImei2}</strong>
+                            <button
+                              onClick={() => toggleFieldReveal(imei2Key, 'imei')}
+                              className="text-gray-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
+                              title={isImei2Revealed ? 'Hide IMEI 2' : 'Show full IMEI 2 (10s)'}
+                            >
+                              {isImei2Revealed ? (
+                                <>
+                                  <EyeOff size={11} />
+                                  <span className="text-[8px] text-amber-400 font-bold">{imei2Remaining}s</span>
+                                </>
+                              ) : (
+                                <Eye size={11} />
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {record.declarationAccepted && (
+                          <span className="text-[9px] text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 size={11} /> Declaration Signed
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right Actions & Amount */}
+                  <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#202533]">
+                    <div className="text-right">
+                      <span className="text-sm font-black font-mono text-emerald-400">
+                        {formatCurrency(record.charge)}
+                      </span>
+                      <span className="block text-[9px] font-mono text-gray-500 uppercase">
+                        {record.paymentMode} • {record.status}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {/* Copy WhatsApp / Police Text */}
+                      <button
+                        onClick={() => copyPoliceText(record)}
+                        className={`p-2 rounded-xl border transition-all cursor-pointer ${
+                          copiedId === record.id
+                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
+                            : 'bg-[#0F1117] hover:bg-[#202533] border-[#202533] text-gray-400 hover:text-white'
+                        }`}
+                        title="Copy formatted police/customer text"
+                      >
+                        {copiedId === record.id ? <Check size={14} /> : <Copy size={14} />}
+                      </button>
+
+                      {/* View Dossier Details */}
+                      <button
+                        onClick={() => setSelectedRecordForView(record)}
+                        className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-xl text-gray-400 hover:text-white transition-all cursor-pointer"
+                        title="View Full Police Dossier"
+                      >
+                        <Eye size={14} />
+                      </button>
+
+                      {/* Print Service & Ownership Undertaking Slip */}
+                      <button
+                        onClick={() => setSelectedRecordForPrint(record)}
+                        className="flex items-center gap-1 px-3 py-2 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 rounded-xl text-[#2DD4BF] text-xs font-mono font-bold transition-all cursor-pointer"
+                        title="Print Service & Ownership Undertaking Slip"
+                      >
+                        <Printer size={14} />
+                        <span className="hidden sm:inline">PRINT SLIP</span>
+                      </button>
+
+                      {/* Edit Record */}
+                      {ROLE_PERMISSIONS[currentUserRole].canEditFrp && (
+                        <button
+                          onClick={() => handleEditRecord(record)}
+                          className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-xl text-gray-400 hover:text-white transition-all cursor-pointer"
+                          title="Edit record"
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                      )}
+
+                      {/* Delete Record (Admin Only) */}
+                      {ROLE_PERMISSIONS[currentUserRole].canDeleteFrp && (
+                        <button
+                          onClick={() => setRecordToDelete(record)}
+                          className="p-2 bg-[#0F1117] hover:bg-rose-500/20 border border-[#202533] hover:border-rose-500/50 rounded-xl text-gray-400 hover:text-rose-400 transition-all cursor-pointer"
+                          title="Delete record"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: NEW / EDIT FRP ENTRY (Full Screen Friendly & Expansive) */}
+      {/* ========================================================================= */}
+      {isNewEntryOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/85 backdrop-blur-md">
+          <div className="bg-[#171A24] border border-[#2DD4BF]/40 rounded-2xl sm:rounded-3xl w-full max-w-6xl h-full max-h-[96vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-[#202533] px-5 sm:px-7 py-4 bg-[#171A24]">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-[#2DD4BF]/15 text-[#2DD4BF] rounded-xl border border-[#2DD4BF]/30">
+                  <ShieldCheck size={20} />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-white font-mono">
+                    {editingRecordId ? `Edit Software Record: ${formData.modelName}` : '🛡️ New Software & FRP Service Entry'}
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-gray-400">
+                    पुलिस दिशानिर्देशानुसार ग्राहक पहचान, बिल/डिब्बा प्रमाण एवं IMEI विवरण भरें
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsNewEntryOpen(false)}
+                className="p-2 bg-[#0F1117] text-gray-400 hover:text-white rounded-xl border border-[#202533] hover:border-gray-500 transition-colors cursor-pointer"
+                title="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Form Scroll Body */}
+            <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-6">
+              {formError && (
+                <div className="bg-rose-500/15 border border-rose-500/40 text-rose-300 p-3.5 rounded-xl text-xs font-mono flex items-center gap-2.5 shadow-md animate-shake">
+                  <AlertTriangle size={18} className="text-rose-400 shrink-0" />
+                  <span className="font-semibold">{formError}</span>
+                </div>
+              )}
+
+              <form id="frp-entry-form" onSubmit={handleSaveEntry} className="space-y-6">
+                
+                {/* SECTION 1: CUSTOMER & SOURCE TYPE */}
+                <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#202533] pb-2">
+                    <span className="text-xs font-bold font-mono text-[#5B8DEF] uppercase flex items-center gap-1.5">
+                      <UserCheck size={14} /> 1. Customer & Bringer Identity (ग्राहक / दुकानदार पहचान)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, customerType: 'direct_customer' }))}
+                        className={`px-3 py-1 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
+                          formData.customerType === 'direct_customer'
+                            ? 'bg-[#5B8DEF] text-white font-bold border-[#5B8DEF]'
+                            : 'bg-[#171A24] text-gray-400 border-[#202533] hover:text-white'
+                        }`}
+                      >
+                        Direct Customer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, customerType: 'other_shop' }))}
+                        className={`px-3 py-1 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
+                          formData.customerType === 'other_shop'
+                            ? 'bg-purple-600 text-white font-bold border-purple-500'
+                            : 'bg-[#171A24] text-gray-400 border-[#202533] hover:text-white'
+                        }`}
+                      >
+                        Other Mobile Shop
+                      </button>
+                    </div>
+                  </div>
+
+                  {formData.customerType === 'other_shop' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-purple-500/10 border border-purple-500/30 p-3.5 rounded-xl">
+                      <div>
+                        <label className="block text-[11px] font-mono text-purple-300 font-bold mb-1">Shop / Dealer Name *</label>
+                        <input
+                          type="text"
+                          value={formData.shopName}
+                          onChange={(e) => setFormData(prev => ({ ...prev, shopName: e.target.value }))}
+                          placeholder="e.g. Balaji Telecom"
+                          className="w-full bg-[#0F1117] border border-purple-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-mono text-purple-300 font-bold mb-1">Shopkeeper / Tech Name</label>
+                        <input
+                          type="text"
+                          value={formData.shopkeeperName}
+                          onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperName: e.target.value }))}
+                          placeholder="e.g. Mukesh Bhai"
+                          className="w-full bg-[#0F1117] border border-purple-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-mono text-purple-300 font-bold mb-1">Shopkeeper Mobile</label>
+                        <input
+                          type="tel"
+                          value={formData.shopkeeperMobile}
+                          onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperMobile: e.target.value }))}
+                          placeholder="10-digit mobile"
+                          className="w-full bg-[#0F1117] border border-purple-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        Customer / Owner Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.customerName}
+                        onChange={(e) => setFormData(prev => ({ ...prev, customerName: e.target.value }))}
+                        placeholder="e.g. Ramesh Kumar"
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        Mobile Number (10 Digits) *
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={formData.customerMobile}
+                        onChange={(e) => setFormData(prev => ({ ...prev, customerMobile: e.target.value }))}
+                        placeholder="98XXXXXXXX"
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        12-Digit Aadhaar Card Number
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.customerAadhar}
+                        onChange={(e) => setFormData(prev => ({ ...prev, customerAadhar: e.target.value }))}
+                        placeholder="1234 5678 9012"
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        Customer Residential Address (पता)
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.customerAddress}
+                        onChange={(e) => setFormData(prev => ({ ...prev, customerAddress: e.target.value }))}
+                        placeholder="e.g. Ward No. 4, Shivaji Chowk, City"
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        Secondary ID Proof (Voter ID / DL / PAN)
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.idProofNumber}
+                        onChange={(e) => setFormData(prev => ({ ...prev, idProofNumber: e.target.value }))}
+                        placeholder="ID number if not Aadhaar"
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* DOCUMENT PHOTO CAPTURE / JPEG UPLOAD */}
+                  <div className="pt-3 border-t border-[#202533]/80 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="text-[11px] font-mono text-[#2DD4BF] font-bold flex items-center gap-1.5">
+                          <Camera size={13} />
+                          <span>Customer Document / ID Proof Photo (दस्तावेज़ की फोटो या JPEG अपलोड करें)</span>
+                        </label>
+                        <p className="text-[10px] text-gray-400 mt-0.5">
+                          Capture Aadhaar / Govt ID / Purchase Bill directly with camera or upload JPEG (auto-compressed & encrypted).
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleOpenCamera}
+                          disabled={photoProcessing}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          <Camera size={13} />
+                          <span>Take Photo</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => uploadInputRef.current?.click()}
+                          disabled={photoProcessing}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 text-[#5B8DEF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          <Upload size={13} />
+                          <span>Upload JPEG</span>
+                        </button>
+
+                        <input
+                          ref={uploadInputRef}
+                          type="file"
+                          accept="image/jpeg,image/jpg,image/png,image/webp"
+                          onChange={handleDocumentFileChange}
+                          className="hidden"
+                        />
+                        <input
+                          ref={cameraFallbackInputRef}
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={handleDocumentFileChange}
+                          className="hidden"
+                        />
+                      </div>
+                    </div>
+
+                    {photoProcessing && (
+                      <div className="text-[11px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">
+                        Compressing & optimizing JPEG photo...
+                      </div>
+                    )}
+
+                    {photoError && (
+                      <div className="text-[11px] font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-3 py-2 rounded-xl">
+                        {photoError}
+                      </div>
+                    )}
+
+                    {formData.customerPhotoUrl && (
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-[#171A24] border border-[#2DD4BF]/35 p-3 rounded-xl">
+                        <img
+                          src={formData.customerPhotoUrl}
+                          alt="Attached Document Proof"
+                          className="w-full sm:w-36 h-24 object-cover rounded-lg border border-[#202533] bg-black"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-white flex items-center gap-1">
+                              <CheckCircle2 size={13} className="text-emerald-400" />
+                              Document Photo Ready
+                            </span>
+                            <span className="text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">
+                              {getEstimatedKb(formData.customerPhotoUrl)} KB JPEG
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-gray-400">
+                            Stored encrypted in local database and synced securely with this FRP token.
+                          </p>
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={handleOpenCamera}
+                              className="text-[10px] font-mono text-[#2DD4BF] hover:underline cursor-pointer"
+                            >
+                              Retake Photo
+                            </button>
+                            <span className="text-gray-600">•</span>
+                            <button
+                              type="button"
+                              onClick={() => uploadInputRef.current?.click()}
+                              className="text-[10px] font-mono text-[#5B8DEF] hover:underline cursor-pointer"
+                            >
+                              Replace JPEG
+                            </button>
+                            <span className="text-gray-600">•</span>
+                            <button
+                              type="button"
+                              onClick={() => setFormData((prev) => ({ ...prev, customerPhotoUrl: '' }))}
+                              className="text-[10px] font-mono text-rose-400 hover:underline cursor-pointer"
+                            >
+                              Remove Photo
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* SECTION 2: DEVICE & HARDWARE TECHNICAL DETAILS */}
+                <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
+                  <div className="border-b border-[#202533] pb-2">
+                    <span className="text-xs font-bold font-mono text-[#2DD4BF] uppercase flex items-center gap-1.5">
+                      <Smartphone size={14} /> 2. Device Technical & Hardware Identity (मोबाइल विवरण)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Brand *</label>
+                      <select
+                        value={formData.mobileBrand}
+                        onChange={(e) => setFormData(prev => ({ ...prev, mobileBrand: e.target.value }))}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                      >
+                        {COMMON_BRANDS.map(b => (
+                          <option key={b} value={b}>{b}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Model Name / Number *</label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.modelName}
+                        onChange={(e) => setFormData(prev => ({ ...prev, modelName: e.target.value }))}
+                        placeholder="e.g. Galaxy A52 (SM-A525F)"
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Baseband / Android Ver</label>
+                      <input
+                        type="text"
+                        value={formData.basebandVersion}
+                        onChange={(e) => setFormData(prev => ({ ...prev, basebandVersion: e.target.value }))}
+                        placeholder="e.g. A525FXXU4DVI3 / Android 13"
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-mono text-amber-300 font-bold mb-1">
+                        15-Digit Primary IMEI 1 *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.imei1}
+                        onChange={(e) => setFormData(prev => ({ ...prev, imei1: e.target.value.replace(/[^0-9]/g, '') }))}
+                        placeholder="86542105XXXXXXXX"
+                        maxLength={15}
+                        className="w-full bg-[#171A24] border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white font-mono font-bold tracking-wider focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        IMEI 2 (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.imei2}
+                        onChange={(e) => setFormData(prev => ({ ...prev, imei2: e.target.value.replace(/[^0-9]/g, '') }))}
+                        placeholder="86542105XXXXXXXX"
+                        maxLength={15}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono tracking-wider focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECTION 3: OWNERSHIP PROOF & SERVICE TYPE */}
+                <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
+                  <div className="border-b border-[#202533] pb-2">
+                    <span className="text-xs font-bold font-mono text-emerald-400 uppercase flex items-center gap-1.5">
+                      <FileCheck size={14} /> 3. Ownership Proof & Service Details (स्वामित्व प्रमाण एवं कार्य)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        Device Ownership Proof Status *
+                      </label>
+                      <select
+                        value={formData.billStatus}
+                        onChange={(e) => setFormData(prev => ({ ...prev, billStatus: e.target.value as BillStatus }))}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                      >
+                        {BILL_STATUS_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        Service / Work Type *
+                      </label>
+                      <select
+                        value={formData.workType}
+                        onChange={(e) => setFormData(prev => ({ ...prev, workType: e.target.value }))}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                      >
+                        {WORK_TYPES.map(w => (
+                          <option key={w} value={w}>{w}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        Service Charge (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={formData.charge}
+                        onChange={(e) => setFormData(prev => ({ ...prev, charge: Number(e.target.value) }))}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-emerald-400 font-mono font-bold focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Payment Mode</label>
+                      <select
+                        value={formData.paymentMode}
+                        onChange={(e) => setFormData(prev => ({ ...prev, paymentMode: e.target.value as any }))}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                      >
+                        <option value="Cash">Cash (नकद)</option>
+                        <option value="UPI">UPI / GPay / PhonePe</option>
+                        <option value="Card">Card Swipe</option>
+                        <option value="Pending">Pending (उधार / बाद में)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Job Status</label>
+                      <select
+                        value={formData.status}
+                        onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value as any }))}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                      >
+                        <option value="Completed">Completed (सफल)</option>
+                        <option value="In-Progress">In-Progress (प्रक्रिया में)</option>
+                        <option value="Suspicious / Rejected">Suspicious / Rejected (संदिग्ध)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                      Technician Notes / Phone Physical Condition (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.technicianNotes}
+                      onChange={(e) => setFormData(prev => ({ ...prev, technicianNotes: e.target.value }))}
+                      placeholder="e.g. Screen cracked, FRP successfully bypassed via test point"
+                      className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                </div>
+
+                {/* STATUTORY POLICE UNDERTAKING CLAUSE */}
+                <div className="bg-[#121622] border border-[#2DD4BF]/40 p-4 rounded-2xl space-y-3 shadow-lg">
+                  <div className="flex items-center gap-2 text-amber-400 border-b border-[#202533] pb-2">
+                    <AlertTriangle size={16} />
+                    <span className="text-xs font-bold font-mono uppercase">
+                      Customer Ownership Declaration & Police Undertaking (ग्राहक कानूनी घोषणा-पत्र)
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-gray-300 bg-[#0B0E17] p-3 rounded-xl border border-[#202533] leading-relaxed">
+                    "मैं प्रमाणित करता हूँ कि मैं इस मोबाइल का वास्तविक एवं वैध स्वामी हूँ। यह फोन किसी भी प्रकार की चोरी, डकैती, या गैरकानूनी गतिविधि का नहीं है। मैंने अपना पैटर्न/पासवर्ड भूल जाने के कारण इसे अनलॉकिंग हेतु दिया है। इस संबंध में भविष्य में किसी भी पुलिस या कानूनी विवाद की पूरी जिम्मेदारी मेरी स्वयं की होगी।"
+                  </p>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                    <label className="flex items-center gap-2 text-xs text-emerald-400 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formData.declarationAccepted}
+                        onChange={(e) => setFormData(prev => ({ ...prev, declarationAccepted: e.target.checked }))}
+                        className="rounded border-[#202533] text-emerald-500 focus:ring-emerald-500"
+                      />
+                      <span>Customer ID verified & Declaration signed (स्वीकृत)</span>
+                    </label>
+
+                    <div className="flex items-center gap-2 text-xs font-mono text-gray-400">
+                      <span>Verified By:</span>
+                      <input
+                        type="text"
+                        value={formData.verifiedBy}
+                        onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
+                        className="bg-[#0B0E17] border border-[#202533] rounded-lg px-2.5 py-1 text-xs text-white w-36 focus:outline-none focus:border-[#2DD4BF]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+              </form>
+            </div>
+
+            {/* Bottom Modal Actions */}
+            <div className="flex-shrink-0 bg-[#121622] border-t border-[#202533] px-5 sm:px-7 py-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xl">
+              <div className="flex items-center gap-3 text-xs font-mono">
+                <span className="text-gray-400">Total Charge:</span>
+                <span className="text-emerald-400 font-bold text-base">₹{formData.charge || 0}</span>
+                {formData.mobileBrand && (
+                  <span className="text-amber-300 font-bold border-l border-[#202533] pl-3">
+                    {formData.mobileBrand} {formData.modelName}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setIsNewEntryOpen(false)}
+                  className="px-4 py-2 bg-[#171A24] hover:bg-[#202533] border border-[#202533] text-gray-300 rounded-xl text-xs font-mono cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="frp-entry-form"
+                  className="px-6 py-2.5 bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer flex items-center gap-2"
+                >
+                  <ShieldCheck size={16} />
+                  <span>{editingRecordId ? '💾 UPDATE RECORD' : '🛡️ SAVE & PRINT SLIP'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: VIEW DOSSIER (Full Details with Role-Aware Reveal) */}
+      {/* ========================================================================= */}
+      {selectedRecordForView && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
+          <div className="bg-[#171A24] border border-[#202533] rounded-2xl sm:rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-[#202533] px-5 py-4 bg-[#171A24]">
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck size={20} className="text-[#2DD4BF]" />
+                <h3 className="text-base font-bold text-white font-mono">
+                  Verification Dossier: {selectedRecordForView.tokenNo}
+                </h3>
+              </div>
+              <button
+                onClick={() => setSelectedRecordForView(null)}
+                className="p-1.5 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0F1117] p-3.5 rounded-2xl border border-[#202533]">
+                <div>
+                  <span className="text-gray-500 font-mono text-[10px] uppercase block">Customer / Brought By</span>
+                  <span className="font-bold text-white text-sm">{selectedRecordForView.customerName}</span>
+                  <p className="text-gray-400 font-mono mt-0.5">
+                    Mob: {isMasterRevealed ? selectedRecordForView.customerMobile : maskMobile(selectedRecordForView.customerMobile)}
+                  </p>
+                  {selectedRecordForView.customerAadhar && (
+                    <p className="text-gray-400 font-mono">
+                      Aadhaar: {isMasterRevealed ? selectedRecordForView.customerAadhar : maskAadhaar(selectedRecordForView.customerAadhar)}
+                    </p>
+                  )}
+                  {selectedRecordForView.customerAddress && (
+                    <p className="text-gray-400 mt-1">Address: {selectedRecordForView.customerAddress}</p>
+                  )}
+                </div>
+
+                <div>
+                  <span className="text-gray-500 font-mono text-[10px] uppercase block">Device Information</span>
+                  <span className="font-bold text-[#2DD4BF] text-sm">
+                    {selectedRecordForView.mobileBrand} {selectedRecordForView.modelName}
+                  </span>
+                  <p className="text-gray-300 font-mono mt-0.5 font-semibold">
+                    IMEI 1: {isMasterRevealed ? selectedRecordForView.imei1 : maskImei(selectedRecordForView.imei1)}
+                  </p>
+                  {selectedRecordForView.imei2 && (
+                    <p className="text-gray-300 font-mono">
+                      IMEI 2: {isMasterRevealed ? selectedRecordForView.imei2 : maskImei(selectedRecordForView.imei2)}
+                    </p>
+                  )}
+                  {selectedRecordForView.basebandVersion && (
+                    <p className="text-amber-400 font-mono">Baseband: {selectedRecordForView.basebandVersion}</p>
+                  )}
+                </div>
+              </div>
+
+              {selectedRecordForView.customerType === 'other_shop' && (
+                <div className="bg-purple-500/10 border border-purple-500/30 p-3 rounded-2xl text-purple-200">
+                  <span className="text-[10px] font-mono uppercase font-bold text-purple-300 block">Dealer / Shop Details</span>
+                  <p className="font-bold text-white">{selectedRecordForView.shopName}</p>
+                  <p className="text-xs">Technician: {selectedRecordForView.shopkeeperName || 'N/A'}</p>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-center">
+                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
+                  <span className="text-[10px] text-gray-500 font-mono block uppercase">Work Done</span>
+                  <span className="font-bold text-white text-xs">{selectedRecordForView.workType}</span>
+                </div>
+                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
+                  <span className="text-[10px] text-gray-500 font-mono block uppercase">Service Charge</span>
+                  <span className="font-bold text-emerald-400 font-mono text-sm">{formatCurrency(selectedRecordForView.charge)}</span>
+                  <span className="text-[9px] text-gray-400 font-mono block">({selectedRecordForView.paymentMode})</span>
+                </div>
+                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
+                  <span className="text-[10px] text-gray-500 font-mono block uppercase">Ownership Proof</span>
+                  <span className={`font-bold font-mono text-[11px] px-2 py-0.5 rounded inline-block mt-0.5 border ${getProofSummary(selectedRecordForView).ownershipBadgeColor}`}>
+                    {getProofSummary(selectedRecordForView).ownershipProofName} — {getProofSummary(selectedRecordForView).ownershipStatus}
+                  </span>
+                </div>
+                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
+                  <span className="text-[10px] text-gray-500 font-mono block uppercase">ID Proof Status</span>
+                  <span className={`font-bold font-mono text-[11px] px-2 py-0.5 rounded inline-block mt-0.5 border ${getProofSummary(selectedRecordForView).idBadgeColor}`}>
+                    {getProofSummary(selectedRecordForView).isIdProvided 
+                      ? `${getProofSummary(selectedRecordForView).idProofName} — Verified` 
+                      : 'Not Provided (Declaration Only)'}
+                  </span>
+                </div>
+              </div>
+
+              {selectedRecordForView.technicianNotes && (
+                <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
+                  <span className="text-[10px] text-gray-500 font-mono uppercase block">Technician Notes & Phone Condition</span>
+                  <p className="text-gray-300 mt-0.5">{selectedRecordForView.technicianNotes}</p>
+                </div>
+              )}
+
+              {/* ATTACHED DOCUMENT / ID PROOF PHOTO (Privacy-Gated) */}
+              {selectedRecordForView.customerPhotoUrl && (() => {
+                const photoRevealKey = `docphoto_${selectedRecordForView.id}`;
+                const canSeePhoto = ROLE_PERMISSIONS[currentUserRole].canViewFullAadhaar;
+                const isPhotoVisible = canSeePhoto && isFieldRevealed(photoRevealKey);
+                const photoSecLeft = getFieldRemainingSec(photoRevealKey);
+
+                return (
+                  <div className="bg-[#0F1117] p-3.5 rounded-2xl border border-[#2DD4BF]/30 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] text-[#2DD4BF] font-mono uppercase font-bold flex items-center gap-1.5">
+                        <ImageIcon size={13} />
+                        Attached Document / ID Proof Photo ({getEstimatedKb(selectedRecordForView.customerPhotoUrl)} KB JPEG)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {canSeePhoto && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
+                              className="px-2.5 py-1 bg-[#171A24] hover:bg-[#202533] border border-[#202533] rounded-lg text-[10px] font-mono text-gray-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              {isPhotoVisible ? <EyeOff size={11} /> : <Eye size={11} />}
+                              <span>{isPhotoVisible ? `Hide (${photoSecLeft}s)` : 'Reveal Photo (10s)'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadDocumentPhoto(selectedRecordForView)}
+                              className="px-2.5 py-1 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 rounded-lg text-[10px] font-mono text-[#2DD4BF] font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Download size={11} />
+                              <span>Save JPEG</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="relative rounded-xl overflow-hidden border border-[#202533] bg-black flex items-center justify-center min-h-[160px]">
+                      <img
+                        src={selectedRecordForView.customerPhotoUrl}
+                        alt="Customer Document Proof"
+                        className={`max-h-72 w-auto object-contain transition-all duration-200 ${
+                          isPhotoVisible ? 'blur-0' : 'blur-md opacity-40 scale-105 select-none pointer-events-none'
+                        }`}
+                      />
+                      {!isPhotoVisible && (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 p-4 text-center">
+                          <Lock size={20} className="text-amber-400" />
+                          <p className="text-xs font-mono text-gray-200 font-semibold">
+                            {canSeePhoto
+                              ? 'Document Photo Masked for Privacy'
+                              : 'Restricted to Owner / Manager Role'}
+                          </p>
+                          {canSeePhoto && (
+                            <button
+                              type="button"
+                              onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
+                              className="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 rounded-lg text-[11px] font-mono font-bold cursor-pointer"
+                            >
+                              Click to Reveal (10s Auto-Hide)
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="flex-shrink-0 flex items-center justify-between gap-2.5 px-5 py-3.5 border-t border-[#202533] bg-[#12151E]">
+              <div>
+                <button
+                  onClick={toggleMasterReveal}
+                  className="px-3 py-1.5 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-xl text-xs font-mono text-gray-300 cursor-pointer flex items-center gap-1.5"
+                >
+                  {isMasterRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                  <span>{isMasterRevealed ? 'Re-Mask Details' : 'Reveal Full Details (10s)'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => copyPoliceText(selectedRecordForView)}
+                  className="px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 rounded-xl font-mono text-xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <Copy size={13} /> <span>Copy Text</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const r = selectedRecordForView;
+                    setSelectedRecordForView(null);
+                    setSelectedRecordForPrint(r);
+                  }}
+                  className="px-4 py-2 bg-[#2DD4BF] text-[#0F1117] font-bold rounded-xl font-mono text-xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <Printer size={13} /> <span>Print Undertaking Slip</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: PRINTABLE POLICE UNDERTAKING SLIP (With Masked / Full Toggle) */}
+      {/* ========================================================================= */}
+      {selectedRecordForPrint && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
+          <div className="bg-white text-black max-w-2xl w-full max-h-[94vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            {/* Top Toolbar (Do not print) */}
+            <div className="flex-shrink-0 flex items-center justify-between px-5 py-3 border-b border-gray-300 bg-gray-50 print:hidden">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono font-bold text-gray-700">
+                  📄 Print Slip: {selectedRecordForPrint.tokenNo}
+                </span>
+
+                {/* Masked vs Full Verification Switch */}
+                <div className="flex bg-gray-200 p-0.5 rounded-lg text-[10px] font-mono">
+                  <button
+                    onClick={() => setPrintSlipMode('safe_masked')}
+                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                      printSlipMode === 'safe_masked'
+                        ? 'bg-[#0F1117] text-white font-bold'
+                        : 'text-gray-600 hover:text-black'
+                    }`}
+                  >
+                    🔒 Masked (Customer Copy)
+                  </button>
+                  <button
+                    onClick={() => setPrintSlipMode('full_audit')}
+                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                      printSlipMode === 'full_audit'
+                        ? 'bg-[#0F1117] text-white font-bold'
+                        : 'text-gray-600 hover:text-black'
+                    }`}
+                  >
+                    🛡️ Full (Shop Audit Copy)
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.print()}
+                  className="px-4 py-1.5 bg-[#0F1117] text-white hover:bg-black rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer size={14} /> <span>PRINT SLIP</span>
+                </button>
+                <button
+                  onClick={() => setSelectedRecordForPrint(null)}
+                  className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-xs font-mono cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {/* PRINTABLE SLIP CONTENT */}
+            <div id="printable-service-slip" className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-4 text-xs font-sans">
+              {/* Slip Header */}
+              <div className="flex items-center gap-4 border-b-2 border-black pb-3">
+                <div className="w-16 h-16 shrink-0 flex items-center justify-center p-0.5">
+                  <img 
+                    src="/logo.png" 
+                    alt="Shivaji Mobile Logo" 
+                    className="w-full h-full object-contain" 
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+                <div className="flex-1 text-center pr-12">
+                  <h1 className="text-xl font-black tracking-wide uppercase text-black">SHIVAJI MOBILE</h1>
+                  <p className="text-[11px] font-bold text-gray-800 uppercase">
+                    Mobile Sales, Accessories & Hardware/Software Service Center
+                  </p>
+                  <p className="text-[10px] text-gray-600">
+                    Main Market Road, Near City Center • Contact: +91 98765 43210
+                  </p>
+                </div>
+              </div>
+              <div className="text-center mt-2">
+                <div className="inline-block px-3 py-0.5 border border-black rounded font-mono font-bold text-[11px] uppercase bg-gray-100 text-black">
+                  📱 Mobile Software Service & Ownership Undertaking Slip
+                </div>
+              </div>
+
+              {/* Token & Date */}
+              <div className="flex items-center justify-between font-mono text-[11px] border-b border-gray-300 pb-2">
+                <span>
+                  <strong>Token No:</strong> {selectedRecordForPrint.tokenNo}
+                </span>
+                <span>
+                  <strong>Date:</strong> {new Date(selectedRecordForPrint.date).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                </span>
+                <span>
+                  <strong>Source:</strong> {selectedRecordForPrint.customerType === 'other_shop' ? `Dealer: ${selectedRecordForPrint.shopName || 'Shop'}` : 'Direct Customer'}
+                </span>
+              </div>
+
+              {/* 2-Column Table of Details */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border border-black p-3 rounded">
+                <div className="space-y-1">
+                  <p className="font-bold uppercase text-[10px] text-gray-600 border-b border-gray-300 pb-0.5">
+                    1. Customer / Owner Details (ग्राहक विवरण)
+                  </p>
+                  <p><strong>Name:</strong> {selectedRecordForPrint.customerName}</p>
+                  <p>
+                    <strong>Mobile:</strong>{' '}
+                    {printSlipMode === 'safe_masked' ? maskMobile(selectedRecordForPrint.customerMobile) : selectedRecordForPrint.customerMobile}
+                  </p>
+                  <p>
+                    <strong>Aadhaar / ID No:</strong>{' '}
+                    {selectedRecordForPrint.customerAadhar ? (
+                      <span className="font-mono">
+                        {printSlipMode === 'safe_masked' ? maskAadhaar(selectedRecordForPrint.customerAadhar) : selectedRecordForPrint.customerAadhar} (Recorded)
+                      </span>
+                    ) : selectedRecordForPrint.idProofNumber ? (
+                      <span className="font-mono">
+                        {selectedRecordForPrint.idProofType || 'Govt ID'}: {printSlipMode === 'safe_masked' ? maskIdNumber(selectedRecordForPrint.idProofNumber) : selectedRecordForPrint.idProofNumber}
+                      </span>
+                    ) : (
+                      <span className="text-gray-500 italic">Not Provided (Declaration Undertaking Only)</span>
+                    )}
+                  </p>
+                  <p><strong>Address:</strong> {selectedRecordForPrint.customerAddress || 'Local Resident'}</p>
+                  {selectedRecordForPrint.customerType === 'other_shop' && (
+                    <p className="text-purple-900">
+                      <strong>Brought by Shop:</strong> {selectedRecordForPrint.shopName} ({selectedRecordForPrint.shopkeeperName})
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <p className="font-bold uppercase text-[10px] text-gray-600 border-b border-gray-300 pb-0.5">
+                    2. Device & Hardware Details (मोबाइल विवरण)
+                  </p>
+                  <p><strong>Brand & Model:</strong> {selectedRecordForPrint.mobileBrand} {selectedRecordForPrint.modelName}</p>
+                  <p className="font-mono">
+                    <strong>IMEI 1:</strong>{' '}
+                    {printSlipMode === 'safe_masked' ? maskImei(selectedRecordForPrint.imei1) : selectedRecordForPrint.imei1}
+                  </p>
+                  {selectedRecordForPrint.imei2 && (
+                    <p className="font-mono">
+                      <strong>IMEI 2:</strong>{' '}
+                      {printSlipMode === 'safe_masked' ? maskImei(selectedRecordForPrint.imei2) : selectedRecordForPrint.imei2}
+                    </p>
+                  )}
+                  {selectedRecordForPrint.basebandVersion && (
+                    <p className="font-mono text-[10px]"><strong>Baseband:</strong> {selectedRecordForPrint.basebandVersion}</p>
+                  )}
+                  <p>
+                    <strong>Ownership Proof:</strong> {getProofSummary(selectedRecordForPrint).ownershipProofName} —{' '}
+                    <span className="font-semibold text-gray-800">{getProofSummary(selectedRecordForPrint).ownershipStatus}</span>
+                  </p>
+                  <p>
+                    <strong>ID Proof:</strong>{' '}
+                    {getProofSummary(selectedRecordForPrint, printSlipMode === 'safe_masked').isIdProvided ? (
+                      <span className="font-semibold text-emerald-800">
+                        {getProofSummary(selectedRecordForPrint, printSlipMode === 'safe_masked').idProofName} — Verified
+                      </span>
+                    ) : (
+                      <span className="text-gray-500 italic">
+                        Not Provided (Self Undertaking Only)
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {/* Service & Charge Row */}
+              <div className="flex items-center justify-between border border-black bg-gray-50 px-4 py-2 font-mono">
+                <div>
+                  <span className="text-[10px] text-gray-600 block uppercase">Work Performed</span>
+                  <strong className="text-xs">{selectedRecordForPrint.workType}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-gray-600 block uppercase">Service Charges</span>
+                  <strong className="text-sm">₹{selectedRecordForPrint.charge} ({selectedRecordForPrint.paymentMode})</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-gray-600 block uppercase">Verified By</span>
+                  <strong className="text-xs">{selectedRecordForPrint.verifiedBy || 'Shivaji Mobile'}</strong>
+                </div>
+              </div>
+
+              {/* Attached Document / ID Proof Photo (Printed ONLY on Full Shop Audit Copy) */}
+              {selectedRecordForPrint.customerPhotoUrl && printSlipMode === 'full_audit' && (
+                <div className="border border-black p-2.5 rounded space-y-1.5">
+                  <p className="font-bold uppercase text-[10px] text-gray-700 border-b border-gray-300 pb-0.5">
+                    3. Attached Customer ID / Ownership Document Photo (संलग्न दस्तावेज़ फोटो)
+                  </p>
+                  <div className="flex justify-center bg-gray-50 p-1.5 rounded border border-gray-200">
+                    <img
+                      src={selectedRecordForPrint.customerPhotoUrl}
+                      alt="Attached Document Proof"
+                      className="max-h-44 w-auto object-contain rounded"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Statutory Legal Undertaking Clause */}
+              <div className="border border-gray-400 p-3 rounded text-[10px] space-y-1.5 bg-gray-50/50">
+                <p className="font-bold uppercase text-center text-[10px] text-gray-800">
+                  ⚖️ ग्राहक स्व-घोषणा एवं स्वामित्व शपथ-पत्र (CUSTOMER OWNERSHIP DECLARATION & UNDERTAKING)
+                </p>
+                <p className="leading-relaxed">
+                  "मैं प्रमाणित करता हूँ कि मैं इस मोबाइल का वास्तविक एवं वैध स्वामी हूँ। यह फोन किसी भी प्रकार की चोरी अथवा गैरकानूनी गतिविधि का नहीं है। मैंने अपना पैटर्न/पासवर्ड भूल जाने के कारण इसे अनलॉकिंग / सॉफ्टवेयर कार्य हेतु दिया है। इस संबंध में किसी भी कानूनी अथवा स्वामित्व विवाद की सम्पूर्ण जिम्मेदारी मेरी स्वयं की होगी।"
+                </p>
+                <p className="text-[9px] text-gray-600 italic">
+                  * Note: The service center has recorded customer identity proof and device IMEI in good faith as per customer declaration.
+                </p>
+              </div>
+
+              {/* Signature Boxes */}
+              <div className="grid grid-cols-2 gap-8 pt-8 text-center text-[11px]">
+                <div>
+                  <div className="border-t border-black w-44 mx-auto pt-1 font-bold">
+                    ग्राहक के हस्ताक्षर (Customer Signature)
+                  </div>
+                </div>
+
+                <div>
+                  <div className="border-t border-black w-44 mx-auto pt-1 font-bold">
+                    दुकानदार सील व हस्ताक्षर (Authorized Seal)
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: CSV EXPORT OPTIONS (Masked vs Master) */}
+      {/* ========================================================================= */}
+      {isExportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/85 backdrop-blur-md">
+          <div className="bg-[#171A24] border border-[#202533] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-[#202533] pb-3">
+              <div className="flex items-center gap-2">
+                <Download size={18} className="text-emerald-400" />
+                <h3 className="text-sm font-bold text-white font-mono">Export Register to CSV / Excel</h3>
+              </div>
+              <button
+                onClick={() => setIsExportModalOpen(false)}
+                className="p-1 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-300">
+              Select the privacy level for this export. Masked CSV hides sensitive Aadhaar and IMEI numbers to prevent data leakage.
+            </p>
+
+            <div className="space-y-2.5">
+              <button
+                onClick={() => handleExportCSV(true)}
+                className="w-full p-3 bg-[#0F1117] hover:bg-[#202533] border border-emerald-500/40 rounded-xl text-left transition-all cursor-pointer flex items-center justify-between group"
+              >
+                <div>
+                  <span className="font-bold text-emerald-400 text-xs block">🛡️ Masked CSV (Safe Copy)</span>
+                  <span className="text-[10px] text-gray-400">Aadhaar (XXXX XXXX 1234), IMEI masked. Suitable for staff & accounting.</span>
+                </div>
+                <Download size={16} className="text-emerald-400 group-hover:translate-y-0.5 transition-transform" />
+              </button>
+
+              <button
+                onClick={() => handleExportCSV(false)}
+                disabled={!ROLE_PERMISSIONS[currentUserRole].canExportFullCsv}
+                className={`w-full p-3 border rounded-xl text-left transition-all flex items-center justify-between group ${
+                  ROLE_PERMISSIONS[currentUserRole].canExportFullCsv
+                    ? 'bg-[#0F1117] hover:bg-[#202533] border-amber-500/40 cursor-pointer'
+                    : 'bg-[#0F1117]/50 border-gray-700/50 opacity-50 cursor-not-allowed'
+                }`}
+              >
+                <div>
+                  <span className="font-bold text-amber-400 text-xs block">👑 Master Full CSV (Admin Only)</span>
+                  <span className="text-[10px] text-gray-400">Includes raw 12-digit Aadhaar and full 15-digit IMEI for legal / police audits.</span>
+                </div>
+                <Key size={16} className="text-amber-400" />
+              </button>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                onClick={() => setIsExportModalOpen(false)}
+                className="px-4 py-1.5 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg text-xs font-mono cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: PRINT ALL / POLICE REGISTER BOOK */}
+      {/* ========================================================================= */}
+      {isPrintAllOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
+          <div className="bg-white text-black max-w-4xl w-full max-h-[94vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex-shrink-0 flex items-center justify-between px-5 py-3 border-b border-gray-300 bg-gray-50 print:hidden">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-mono font-bold text-gray-700">
+                  📄 Police Register Book (कुल {frpRecords.length} रिकॉर्ड्स)
+                </span>
+                <label className="flex items-center gap-1.5 text-xs text-gray-700 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={printAllMasked}
+                    onChange={(e) => setPrintAllMasked(e.target.checked)}
+                    className="rounded border-gray-400"
+                  />
+                  <span>Mask Sensitive Aadhaar & IMEI on print</span>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.print()}
+                  className="px-4 py-1.5 bg-[#0F1117] text-white hover:bg-black rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer size={14} /> <span>PRINT REGISTER</span>
+                </button>
+                <button
+                  onClick={() => setIsPrintAllOpen(false)}
+                  className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-xs font-mono cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+              <div className="text-center border-b-2 border-black pb-2">
+                <h1 className="text-lg font-black uppercase">SHIVAJI MOBILE - FRP & SOFTWARE UNLOCKING POLICE REGISTER</h1>
+                <p className="text-[10px] text-gray-600">Complete Register Dossier for Official Verification • Generated on {new Date().toLocaleDateString('en-IN')}</p>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-[10px] border-collapse border border-black">
+                  <thead>
+                    <tr className="bg-gray-100 border-b border-black text-left">
+                      <th className="p-1.5 border border-black font-bold">Token</th>
+                      <th className="p-1.5 border border-black font-bold">Date</th>
+                      <th className="p-1.5 border border-black font-bold">Customer Name & Phone</th>
+                      <th className="p-1.5 border border-black font-bold">Device Model</th>
+                      <th className="p-1.5 border border-black font-bold">IMEI 1</th>
+                      <th className="p-1.5 border border-black font-bold">Ownership Proof</th>
+                      <th className="p-1.5 border border-black font-bold">ID Proof (Verified)</th>
+                      <th className="p-1.5 border border-black font-bold">Work</th>
+                      <th className="p-1.5 border border-black font-bold">Charge ₹</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {frpRecords.map((r) => {
+                      const p = getProofSummary(r, printAllMasked);
+                      const mob = printAllMasked ? maskMobile(r.customerMobile) : r.customerMobile;
+                      const imei1 = printAllMasked ? maskImei(r.imei1) : r.imei1;
+
+                      return (
+                        <tr key={r.id} className="border-b border-gray-300 hover:bg-gray-50">
+                          <td className="p-1.5 border border-black font-mono font-bold">{r.tokenNo}</td>
+                          <td className="p-1.5 border border-black font-mono">{new Date(r.date).toLocaleDateString('en-IN')}</td>
+                          <td className="p-1.5 border border-black">
+                            <strong>{r.customerName}</strong>
+                            <br />
+                            {mob}
+                          </td>
+                          <td className="p-1.5 border border-black font-bold">{r.mobileBrand} {r.modelName}</td>
+                          <td className="p-1.5 border border-black font-mono font-semibold">{imei1}</td>
+                          <td className="p-1.5 border border-black font-mono">{p.ownershipProofName} — {p.ownershipStatus}</td>
+                          <td className="p-1.5 border border-black font-mono">{p.isIdProvided ? `${p.idProofName} (Verified)` : 'Not Provided'}</td>
+                          <td className="p-1.5 border border-black">{r.workType}</td>
+                          <td className="p-1.5 border border-black font-mono font-bold">₹{r.charge}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: POLICE GUIDELINES & LEGAL DEFENSE RULES */}
+      {/* ========================================================================= */}
+      {isLegalHelpOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
+          <div className="bg-[#171A24] border border-[#202533] rounded-2xl sm:rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-[#202533] px-5 py-4 bg-[#171A24]">
+              <div className="flex items-center gap-2">
+                <ShieldCheck size={20} className="text-[#2DD4BF]" />
+                <h3 className="text-base font-bold text-white font-mono">
+                  दुकानदार कानूनी सुरक्षा एवं पुलिस दिशानिर्देश
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsLegalHelpOpen(false)}
+                className="p-1.5 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs text-gray-300 leading-relaxed">
+              <div className="p-3.5 bg-[#0F1117] rounded-xl border border-[#202533] space-y-2">
+                <h4 className="font-bold text-[#2DD4BF] uppercase font-mono">
+                  1. अनलॉकिंग करते समय इन 4 बातों का हमेशा ध्यान रखें:
+                </h4>
+                <ul className="list-disc list-inside space-y-1 text-gray-400">
+                  <li><strong>ग्राहक का 12-अंकों का आधार कार्ड</strong> और चालू मोबाइल नंबर हमेशा दर्ज करें।</li>
+                  <li><strong>फोन का 15-अंकों का IMEI 1 और IMEI 2</strong> सही-सही भरें।</li>
+                  <li>ग्राहक से शपथ-पत्र (Self-Declaration) पर हस्ताक्षर लें।</li>
+                  <li>अगर कोई अज्ञात या संदिग्ध व्यक्ति बिना सिम, बिना बिल वाला फोन लेकर आए तो विशेष सावधानी बरतें।</li>
+                </ul>
+              </div>
+
+              <div className="p-3.5 bg-[#0F1117] rounded-xl border border-[#202533] space-y-2">
+                <h4 className="font-bold text-amber-400 uppercase font-mono">
+                  2. अगर कभी पुलिस जांच के लिए दुकान पर आए तो क्या करें?
+                </h4>
+                <p className="text-gray-400">
+                  आप बेफिक्र रहें! ऐप के सर्च बार में पुलिस द्वारा दिया गया <strong>IMEI नंबर</strong> डालें। 1 सेकंड में उस फोन को लाने वाले ग्राहक का नाम, आधार, मोबाइल नंबर और तारीख सामने आ जाएगी। आप तुरंत उसका प्रिंट निकाल कर पुलिस को दे सकते हैं। इससे आप (दुकानदार) पूरी तरह सुरक्षित रहेंगे।
+                </p>
+              </div>
+
+              <div className="p-3.5 bg-[#0F1117] rounded-xl border border-[#202533] space-y-2">
+                <h4 className="font-bold text-emerald-400 uppercase font-mono">
+                  3. 3-लेयर डेटा प्राइवेसी एवं सुरक्षा:
+                </h4>
+                <p className="text-gray-400">
+                  स्क्रीन पर आधार नंबर (`XXXX XXXX 1234`) और IMEI नंबर (`XXXXXXXXXXXX1234`) हमेशा मास्क रहता है। किसी भी ग्राहक का निजी डेटा सामने खुली स्क्रीन पर नहीं दिखेगा। आवश्यकता पड़ने पर ऑथराइज्ड ऑपरेटर 👁 बटन दबाकर 10 सेकंड के लिए देख सकते हैं।
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-shrink-0 flex justify-end px-5 py-3.5 border-t border-[#202533] bg-[#12151E]">
+              <button
+                onClick={() => setIsLegalHelpOpen(false)}
+                className="px-4 py-2 bg-[#2DD4BF] text-[#0F1117] font-bold rounded-xl text-xs font-mono cursor-pointer"
+              >
+                समझ गया (OK)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: IN-APP DELETE CONFIRMATION */}
+      {/* ========================================================================= */}
+      {recordToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="bg-[#171A24] border border-rose-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-400">
+              <div className="p-3 bg-rose-500/15 rounded-xl border border-rose-500/30">
+                <Trash2 size={24} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white font-mono">Delete Software Record?</h3>
+                <p className="text-xs text-gray-400">यह रिकॉर्ड हमेशा के लिए हटा दिया जाएगा।</p>
+              </div>
+            </div>
+
+            <div className="bg-[#0F1117] border border-[#202533] p-3.5 rounded-xl text-xs font-mono space-y-1.5">
+              <div className="flex justify-between text-gray-400">
+                <span>Token No:</span>
+                <span className="text-[#2DD4BF] font-bold">{recordToDelete.tokenNo}</span>
+              </div>
+              <div className="flex justify-between text-gray-400">
+                <span>Customer:</span>
+                <span className="text-white font-semibold">{recordToDelete.customerName}</span>
+              </div>
+              <div className="flex justify-between text-gray-400">
+                <span>Device Model:</span>
+                <span className="text-gray-300">{recordToDelete.mobileBrand} {recordToDelete.modelName}</span>
+              </div>
+              <div className="flex justify-between text-gray-400">
+                <span>Work Type:</span>
+                <span className="text-purple-400">{recordToDelete.workType}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                onClick={() => setRecordToDelete(null)}
+                className="px-4 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+              >
+                Cancel (रद्द करें)
+              </button>
+              <button
+                onClick={() => {
+                  deleteFrpRecord(recordToDelete.id);
+                  setStatusMessage(`🗑️ Record for ${recordToDelete.customerName} (${recordToDelete.modelName}) deleted.`);
+                  setTimeout(() => setStatusMessage(null), 4000);
+                  setRecordToDelete(null);
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs font-mono shadow-lg shadow-rose-600/30 transition-all cursor-pointer"
+              >
+                Yes, Delete (हटाएं)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: LIVE CAMERA DOCUMENT CAPTURE */}
+      {/* ========================================================================= */}
+      {isCameraOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md">
+          <div className="bg-[#171A24] border border-[#2DD4BF]/40 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533]">
+              <div className="flex items-center gap-2 text-[#2DD4BF]">
+                <Camera size={18} />
+                <h4 className="text-sm font-bold font-mono uppercase">Capture Document Photo</h4>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseCamera}
+                className="p-1.5 text-gray-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="relative rounded-2xl overflow-hidden bg-black border border-[#202533] aspect-[4/3] flex items-center justify-center">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover"
+                />
+                <div className="pointer-events-none absolute inset-4 border-2 border-dashed border-[#2DD4BF]/50 rounded-xl" />
+              </div>
+
+              <p className="text-[11px] text-gray-400 text-center">
+                Align the Aadhaar Card / ID Proof / Purchase Bill clearly inside the frame and click Capture.
+              </p>
+
+              {cameraError && (
+                <div className="text-xs font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-xl text-center">
+                  {cameraError}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCloseCamera}
+                  className="flex-1 py-2.5 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 rounded-xl text-xs font-mono cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCaptureCameraFrame}
+                  disabled={photoProcessing}
+                  className="flex-1 py-2.5 bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-bold rounded-xl text-xs font-mono flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Camera size={14} />
+                  <span>{photoProcessing ? 'Saving...' : 'Capture Photo'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

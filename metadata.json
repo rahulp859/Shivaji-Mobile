@@ -1,0 +1,8 @@
+{
+  "name": "Shivaji_mobile Stock_app",
+  "description": "An ultra-dark cockpit style Mobile Accessories Stock Manager and POS application featuring quick sales, inventory health, and procurement logs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

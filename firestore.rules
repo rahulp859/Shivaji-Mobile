@@ -1,0 +1,261 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ----------------------------------------------------
+    // GLOBAL DEFAULT DENY
+    // ----------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ----------------------------------------------------
+    // REUSABLE AUTHENTICATION, IDENTITY & TYPE HELPERS
+    // ----------------------------------------------------
+    function isVerifiedUser() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email == 'nrahul.pawar@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() > 0 &&
+        id.size() <= 160 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'permissions', 'createdAt']) &&
+        data.uid == userId &&
+        isNonEmptyString(data.email, 254) &&
+        isNonEmptyString(data.displayName, 120) &&
+        data.role in ['ADMIN', 'OWNER', 'MANAGER', 'SALES_STAFF', 'VIEWER'] &&
+        (!('permissions' in data) || data.permissions is map) &&
+        isOptionalString(data, 'createdAt', 64);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasOnly(['key', 'name', 'icon', 'gradientFrom', 'gradientTo', 'userId']) &&
+        isNonEmptyString(data.key, 80) &&
+        isNonEmptyString(data.name, 100) &&
+        isNonEmptyString(data.icon, 60) &&
+        isNonEmptyString(data.gradientFrom, 32) &&
+        isNonEmptyString(data.gradientTo, 32) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasOnly([
+        'id', 'name', 'sku', 'categoryKey', 'quantity', 'purchaseCost',
+        'minSellPrice', 'recommendedSellPrice', 'lastUpdated', 'warrantyMonths',
+        'defectiveQuantity', 'userId', 'isFolder', 'brand', 'primaryModel',
+        'variants', 'compatibility'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        isNonEmptyString(data.name, 200) &&
+        isOptionalString(data, 'sku', 80) &&
+        isNonEmptyString(data.categoryKey, 80) &&
+        data.quantity is number && data.quantity >= -100000 && data.quantity <= 1000000 &&
+        data.purchaseCost is number && data.purchaseCost >= 0 && data.purchaseCost <= 100000000 &&
+        isOptionalNumber(data, 'minSellPrice') &&
+        data.recommendedSellPrice is number && data.recommendedSellPrice >= 0 && data.recommendedSellPrice <= 100000000 &&
+        isOptionalString(data, 'lastUpdated', 64) &&
+        isOptionalNumber(data, 'warrantyMonths') &&
+        isOptionalNumber(data, 'defectiveQuantity') &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalBool(data, 'isFolder') &&
+        isOptionalString(data, 'brand', 80) &&
+        isOptionalString(data, 'primaryModel', 120) &&
+        (!('variants' in data) || (data.variants is list && data.variants.size() <= 50)) &&
+        (!('compatibility' in data) || (data.compatibility is list && data.compatibility.size() <= 100));
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasOnly([
+        'id', 'type', 'productId', 'productName', 'categoryKey', 'quantity',
+        'unitPrice', 'date', 'notes', 'paymentMode', 'customerPhone',
+        'customerName', 'warrantyExpiry', 'frpRecordId', 'frpTokenNo', 'userId'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        data.type in ['procurement', 'sale', 'warranty_claim'] &&
+        isNonEmptyString(data.productId, 100) &&
+        isNonEmptyString(data.productName, 250) &&
+        isNonEmptyString(data.categoryKey, 80) &&
+        data.quantity is number && data.quantity > 0 && data.quantity <= 100000 &&
+        data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000000 &&
+        isNonEmptyString(data.date, 64) &&
+        isOptionalString(data, 'notes', 1000) &&
+        isOptionalString(data, 'paymentMode', 64) &&
+        isOptionalString(data, 'customerPhone', 40) &&
+        isOptionalString(data, 'customerName', 150) &&
+        isOptionalString(data, 'warrantyExpiry', 64) &&
+        isOptionalString(data, 'frpRecordId', 100) &&
+        isOptionalString(data, 'frpTokenNo', 64) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    function isValidFrpRecord(data) {
+      return data.keys().hasOnly([
+        'id', 'tokenNo', 'date', 'customerType', 'customerName', 'customerMobile',
+        'customerAadhar', 'customerAddress', 'idProofType', 'idProofNumber',
+        'customerPhotoUrl', 'shopName', 'shopkeeperName', 'shopkeeperMobile',
+        'mobileBrand', 'modelName', 'basebandVersion', 'androidVersion',
+        'imei1', 'imei2', 'serialNumber', 'billStatus', 'workType', 'charge',
+        'paymentMode', 'status', 'technicianNotes', 'declarationAccepted',
+        'verifiedBy', 'userId'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        isNonEmptyString(data.tokenNo, 64) &&
+        isNonEmptyString(data.date, 64) &&
+        data.customerType in ['direct_customer', 'other_shop'] &&
+        isNonEmptyString(data.customerName, 150) &&
+        isOptionalString(data, 'customerMobile', 40) &&
+        isOptionalString(data, 'customerAadhar', 128) &&
+        isOptionalString(data, 'customerAddress', 400) &&
+        isOptionalString(data, 'idProofType', 64) &&
+        isOptionalString(data, 'idProofNumber', 128) &&
+        (!('customerPhotoUrl' in data) || data.customerPhotoUrl == null || data.customerPhotoUrl == '' || (
+          data.customerPhotoUrl is string &&
+          data.customerPhotoUrl.size() <= 250000 &&
+          data.customerPhotoUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        )) &&
+        isOptionalString(data, 'shopName', 150) &&
+        isOptionalString(data, 'shopkeeperName', 150) &&
+        isOptionalString(data, 'shopkeeperMobile', 40) &&
+        isNonEmptyString(data.mobileBrand, 80) &&
+        isNonEmptyString(data.modelName, 120) &&
+        isOptionalString(data, 'basebandVersion', 120) &&
+        isOptionalString(data, 'androidVersion', 64) &&
+        isOptionalString(data, 'imei1', 128) &&
+        isOptionalString(data, 'imei2', 128) &&
+        isOptionalString(data, 'serialNumber', 120) &&
+        isNonEmptyString(data.billStatus, 64) &&
+        isNonEmptyString(data.workType, 120) &&
+        data.charge is number && data.charge >= 0 && data.charge <= 10000000 &&
+        data.paymentMode in ['Cash', 'UPI', 'Card', 'Pending'] &&
+        data.status in ['Completed', 'In-Progress', 'Suspicious / Rejected'] &&
+        isOptionalString(data, 'technicianNotes', 1000) &&
+        data.declarationAccepted is bool &&
+        isOptionalString(data, 'verifiedBy', 120) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    // ----------------------------------------------------
+    // USERS COLLECTION (Strict RBAC — Prevents Self-Escalation)
+    // ----------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUser(request.resource.data, userId) && (
+          isSuperAdmin() ||
+          (request.auth.uid == userId && request.resource.data.role in ['SALES_STAFF', 'VIEWER'])
+        );
+      allow update: if isValidId(userId) &&
+        isVerifiedUser() &&
+        isValidUser(request.resource.data, userId) && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == userId &&
+            request.resource.data.uid == resource.data.uid &&
+            request.resource.data.role == resource.data.role
+          )
+        );
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // ----------------------------------------------------
+    // FRP & POLICE VERIFICATION RECORDS (SENSITIVE DATA)
+    // ----------------------------------------------------
+    match /frp_records/{recordId} {
+      allow get: if isValidId(recordId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(recordId) &&
+        isVerifiedUser() &&
+        isValidFrpRecord(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(recordId) &&
+        isVerifiedUser() &&
+        isValidFrpRecord(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(recordId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // INVENTORY PRODUCTS
+    // ----------------------------------------------------
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(productId) &&
+        isVerifiedUser() &&
+        isValidProduct(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(productId) &&
+        isVerifiedUser() &&
+        isValidProduct(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(productId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // TRANSACTIONS & SALES LEDGER
+    // ----------------------------------------------------
+    match /transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(transactionId) &&
+        isVerifiedUser() &&
+        isValidTransaction(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(transactionId) &&
+        isVerifiedUser() &&
+        isValidTransaction(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(transactionId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // PRODUCT CATEGORIES
+    // ----------------------------------------------------
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(categoryId) &&
+        isVerifiedUser() &&
+        isValidCategory(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(categoryId) &&
+        isVerifiedUser() &&
+        isValidCategory(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(categoryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+  }
+}

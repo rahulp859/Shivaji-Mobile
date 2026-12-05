@@ -1,0 +1,569 @@
+/**
+ * AccessoryPro - SQLite Core Database Engine
+ * Dual-Mode Engine:
+ * 1. Electron Desktop Native Mode (shop.db file at %APPDATA%/AccessoryPro/data/shop.db via secure IPC bridge)
+ * 2. In-Browser / WebAssembly SQLite Mode (sql.js with IndexedDB persistent binary mirror)
+ */
+
+import initSqlJs, { Database } from 'sql.js';
+import { getIndexedDBItem, setIndexedDBItem } from '../lib/localDb';
+
+export interface SqlQueryResult<T = any> {
+  columns: string[];
+  values: any[][];
+  rows: T[];
+}
+
+export interface DatabaseStats {
+  storageType: string;
+  dbPath?: string;
+  databaseSizeKb: number;
+  productsCount: number;
+  categoriesCount: number;
+  salesCount: number;
+  purchasesCount: number;
+  customersCount: number;
+  frpRecordsCount: number;
+  ledgerCount: number;
+  isIntegrityOk: boolean;
+}
+
+const SQLITE_BINARY_STORAGE_KEY = 'ap_sqlite_shop_db_bin';
+
+// Migration scripts in sequential order
+export const MIGRATIONS = [
+  {
+    version: 1,
+    name: '001_initial_schema',
+    sql: `
+      PRAGMA foreign_keys = ON;
+
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at TEXT NOT NULL,
+        name TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS categories (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        icon TEXT,
+        gradient_from TEXT,
+        gradient_to TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS products (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sku TEXT,
+        category_id TEXT,
+        purchase_price REAL NOT NULL DEFAULT 0,
+        selling_price REAL NOT NULL DEFAULT 0,
+        stock_quantity INTEGER NOT NULL DEFAULT 0,
+        minimum_stock INTEGER NOT NULL DEFAULT 5,
+        supplier TEXT,
+        description TEXT,
+        warranty_months INTEGER DEFAULT 0,
+        defective_quantity INTEGER DEFAULT 0,
+        is_folder INTEGER DEFAULT 0,
+        brand TEXT,
+        primary_model TEXT,
+        compatibility TEXT,
+        variants TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY(category_id) REFERENCES categories(id) ON DELETE SET NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        mobile TEXT,
+        address TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS customers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        mobile TEXT,
+        address TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS purchases (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        purchase_price REAL NOT NULL,
+        supplier TEXT,
+        invoice_number TEXT,
+        purchase_date TEXT NOT NULL,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS sales (
+        id TEXT PRIMARY KEY,
+        invoice_number TEXT,
+        customer_id TEXT,
+        customer_name TEXT,
+        customer_mobile TEXT,
+        subtotal REAL NOT NULL DEFAULT 0,
+        discount REAL NOT NULL DEFAULT 0,
+        total REAL NOT NULL DEFAULT 0,
+        payment_method TEXT NOT NULL DEFAULT 'Cash',
+        sale_date TEXT NOT NULL,
+        notes TEXT,
+        warranty_expiry TEXT,
+        frp_record_id TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sale_items (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        product_name TEXT NOT NULL,
+        category_id TEXT,
+        quantity INTEGER NOT NULL,
+        selling_price REAL NOT NULL,
+        purchase_price REAL NOT NULL DEFAULT 0,
+        subtotal REAL NOT NULL,
+        warranty_months INTEGER DEFAULT 0,
+        is_repair INTEGER DEFAULT 0,
+        FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS ledger (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT,
+        customer_name TEXT,
+        type TEXT NOT NULL, -- 'SALE', 'PAYMENT', 'PROCUREMENT', 'WARRANTY', 'DEBIT', 'CREDIT'
+        amount REAL NOT NULL,
+        reference_id TEXT,
+        notes TEXT,
+        date TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS payments (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT,
+        customer_name TEXT,
+        amount REAL NOT NULL,
+        payment_method TEXT NOT NULL,
+        reference TEXT,
+        date TEXT NOT NULL,
+        notes TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS frp_records (
+        id TEXT PRIMARY KEY,
+        token_no TEXT UNIQUE NOT NULL,
+        date TEXT NOT NULL,
+        customer_type TEXT NOT NULL DEFAULT 'direct_customer',
+        customer_name TEXT NOT NULL,
+        customer_mobile TEXT NOT NULL,
+        customer_aadhaar_encrypted TEXT,
+        customer_address TEXT,
+        id_proof_type TEXT,
+        id_proof_number TEXT,
+        shop_name TEXT,
+        shopkeeper_name TEXT,
+        shopkeeper_mobile TEXT,
+        mobile_brand TEXT NOT NULL,
+        model_name TEXT NOT NULL,
+        baseband_version TEXT,
+        android_version TEXT,
+        imei1_encrypted TEXT NOT NULL,
+        imei2_encrypted TEXT,
+        serial_number TEXT,
+        bill_status TEXT NOT NULL,
+        work_type TEXT NOT NULL,
+        service_charge REAL NOT NULL DEFAULT 0,
+        payment_mode TEXT NOT NULL DEFAULT 'Cash',
+        service_status TEXT NOT NULL DEFAULT 'Completed',
+        technician_notes TEXT,
+        declaration_accepted INTEGER NOT NULL DEFAULT 1,
+        verified_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      -- High-Performance Search Indexes
+      CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
+      CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
+      CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
+      CREATE INDEX IF NOT EXISTS idx_sales_invoice ON sales(invoice_number);
+      CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date);
+      CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);
+      CREATE INDEX IF NOT EXISTS idx_sale_items_product ON sale_items(product_id);
+      CREATE INDEX IF NOT EXISTS idx_customers_mobile ON customers(mobile);
+      CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
+      CREATE INDEX IF NOT EXISTS idx_frp_token ON frp_records(token_no);
+      CREATE INDEX IF NOT EXISTS idx_frp_date ON frp_records(date);
+      CREATE INDEX IF NOT EXISTS idx_frp_customer_name ON frp_records(customer_name);
+      CREATE INDEX IF NOT EXISTS idx_frp_customer_mobile ON frp_records(customer_mobile);
+      CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date);
+      CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(purchase_date);
+    `
+  },
+  {
+    version: 2,
+    name: '002_add_min_sell_price_column',
+    sql: `ALTER TABLE products ADD COLUMN min_sell_price REAL DEFAULT NULL;`
+  },
+  {
+    version: 3,
+    name: '003_add_frp_document_photo',
+    sql: `ALTER TABLE frp_records ADD COLUMN document_photo_encrypted TEXT DEFAULT '';`
+  }
+];
+
+class SqliteEngine {
+  private db: Database | null = null;
+  private initPromise: Promise<void> | null = null;
+  private isElectron: boolean = false;
+  private isFallbackMode: boolean = false;
+
+  constructor() {
+    this.isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
+  }
+
+  public async init(): Promise<void> {
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      if (this.isElectron) {
+        console.log('⚡ Connected to Electron Native SQLite Bridge (%APPDATA%/AccessoryPro/data/shop.db)');
+        try {
+          await (window as any).electronAPI.dbInit();
+          return;
+        } catch (e) {
+          console.warn('Electron dbInit failed, falling back to in-browser storage:', e);
+        }
+      }
+
+      console.log('🔄 Initializing SQLite Engine (sql.js)...');
+      let SQL: any = null;
+
+      // Strategy 1: Load local /sql-wasm.wasm with fetch arrayBuffer
+      try {
+        const resp = await fetch('/sql-wasm.wasm');
+        if (resp.ok) {
+          const wasmBinary = await resp.arrayBuffer();
+          SQL = await initSqlJs({ wasmBinary });
+        }
+      } catch (err1) {
+        console.warn('WASM local binary fetch attempt 1 skipped:', err1);
+      }
+
+      // Strategy 2: Load with relative locateFile
+      if (!SQL) {
+        try {
+          SQL = await initSqlJs({
+            locateFile: (file) => `/${file}`
+          });
+        } catch (err2) {
+          console.warn('WASM locateFile attempt 2 skipped:', err2);
+        }
+      }
+
+      // Strategy 3: CDN locateFile
+      if (!SQL) {
+        try {
+          SQL = await initSqlJs({
+            locateFile: (file) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.12.0/${file}`
+          });
+        } catch (err3) {
+          console.warn('WASM CDN locateFile attempt 3 skipped:', err3);
+        }
+      }
+
+      if (SQL) {
+        try {
+          // Try to load existing binary snapshot from IndexedDB
+          let binaryData: Uint8Array | null = null;
+          try {
+            const storedBin = await getIndexedDBItem<Uint8Array | number[]>(SQLITE_BINARY_STORAGE_KEY);
+            if (storedBin) {
+              binaryData = storedBin instanceof Uint8Array ? storedBin : new Uint8Array(storedBin);
+            }
+          } catch (err) {
+            console.warn('Could not read binary SQLite database from IndexedDB:', err);
+          }
+
+          if (binaryData && binaryData.length > 0) {
+            this.db = new SQL.Database(binaryData);
+            console.log(`✅ Loaded existing SQLite shop.db from persistent IndexedDB (${Math.round(binaryData.length / 1024)} KB)`);
+          } else {
+            this.db = new SQL.Database();
+            console.log('✨ Created fresh SQLite shop.db database instance');
+          }
+
+          // Run migrations
+          await this.runMigrations();
+          await this.persist();
+          return;
+        } catch (dbErr) {
+          console.warn('Failed to initialize SQLite Database instance, falling back to local store:', dbErr);
+        }
+      }
+
+      // Fallback mode if WASM is unavailable in current sandbox/browser
+      console.log('🛡️ WebAssembly SQLite unavailable in current runtime. Activating high-performance IndexedDB/LocalStorage storage layer.');
+      this.isFallbackMode = true;
+    })();
+
+    return this.initPromise;
+  }
+
+  private async runMigrations(): Promise<void> {
+    if (!this.db) return;
+    
+    // Create migrations table if not exists
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at TEXT NOT NULL,
+        name TEXT NOT NULL
+      );
+    `);
+
+    // Get current applied versions
+    const res = this.db.exec("SELECT version FROM schema_migrations ORDER BY version ASC");
+    const appliedVersions = new Set<number>();
+    if (res.length > 0 && res[0].values) {
+      res[0].values.forEach(val => appliedVersions.add(val[0] as number));
+    }
+
+    for (const mig of MIGRATIONS) {
+      if (!appliedVersions.has(mig.version)) {
+        console.log(`Applying SQLite Migration ${mig.version}: ${mig.name}...`);
+        try {
+          this.db.run(mig.sql);
+        } catch (migErr: any) {
+          // Ignore duplicate column error if schema already contains the column
+          const msg = String(migErr?.message || migErr || '').toLowerCase();
+          if (!msg.includes('duplicate column name')) {
+            throw migErr;
+          }
+        }
+        this.db.run(
+          "INSERT INTO schema_migrations (version, applied_at, name) VALUES (?, ?, ?)",
+          [mig.version, new Date().toISOString(), mig.name]
+        );
+      }
+    }
+  }
+
+  public async persist(): Promise<void> {
+    if (this.isElectron) {
+      // In electron, file is synced automatically on disk
+      return;
+    }
+    if (!this.db) return;
+
+    try {
+      const data = this.db.export();
+      await setIndexedDBItem(SQLITE_BINARY_STORAGE_KEY, data);
+    } catch (err) {
+      console.warn('Failed to save SQLite binary snapshot to IndexedDB:', err);
+    }
+  }
+
+  /**
+   * Execute raw SQL statements (DDL / DML)
+   */
+  public async run(sql: string, params?: any[]): Promise<void> {
+    await this.init();
+
+    if (this.isElectron) {
+      return (window as any).electronAPI.dbRun(sql, params);
+    }
+
+    if (!this.db) throw new Error('Database not initialized');
+    this.db.run(sql, params);
+    await this.persist();
+  }
+
+  /**
+   * Execute a SELECT query and return strongly-typed rows
+   */
+  public async query<T = any>(sql: string, params?: any[]): Promise<T[]> {
+    await this.init();
+
+    if (this.isElectron) {
+      return (window as any).electronAPI.dbQuery(sql, params);
+    }
+
+    if (!this.db) throw new Error('Database not initialized');
+    
+    const stmt = this.db.prepare(sql);
+    if (params) {
+      stmt.bind(params);
+    }
+
+    const rows: T[] = [];
+    while (stmt.step()) {
+      rows.push(stmt.getAsObject() as T);
+    }
+    stmt.free();
+    return rows;
+  }
+
+  /**
+   * Execute a batch of SQL queries inside a single atomic SQLite Transaction
+   * If any statement fails, the entire transaction is rolled back.
+   */
+  public async transaction(operations: { sql: string; params?: any[] }[]): Promise<boolean> {
+    await this.init();
+
+    if (this.isElectron) {
+      return (window as any).electronAPI.dbTransaction(operations);
+    }
+
+    if (!this.db) throw new Error('Database not initialized');
+
+    try {
+      this.db.run('BEGIN TRANSACTION;');
+      for (const op of operations) {
+        this.db.run(op.sql, op.params);
+      }
+      this.db.run('COMMIT;');
+      await this.persist();
+      return true;
+    } catch (error) {
+      console.error('Transaction failed, rolling back:', error);
+      try {
+        this.db.run('ROLLBACK;');
+      } catch (rollbackErr) {
+        console.error('Rollback error:', rollbackErr);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Check SQLite database health using PRAGMA integrity_check
+   */
+  public async checkIntegrity(): Promise<{ ok: boolean; message: string }> {
+    await this.init();
+
+    if (this.isElectron) {
+      return (window as any).electronAPI.dbIntegrityCheck();
+    }
+
+    if (!this.db) throw new Error('Database not initialized');
+    
+    try {
+      const res = this.db.exec('PRAGMA integrity_check;');
+      if (res.length > 0 && res[0].values && res[0].values[0]) {
+        const val = res[0].values[0][0];
+        const ok = val === 'ok';
+        return { ok, message: ok ? 'SQLite integrity verified: 100% OK' : String(val) };
+      }
+      return { ok: true, message: 'Integrity check passed' };
+    } catch (e: any) {
+      return { ok: false, message: e?.message || 'Integrity check error' };
+    }
+  }
+
+  /**
+   * Return real-time database statistics
+   */
+  public async getStats(): Promise<DatabaseStats> {
+    await this.init();
+
+    if (this.isElectron) {
+      return (window as any).electronAPI.dbStats();
+    }
+
+    const integrity = await this.checkIntegrity();
+    
+    const [pCount] = await this.query<{ count: number }>('SELECT COUNT(*) as count FROM products');
+    const [cCount] = await this.query<{ count: number }>('SELECT COUNT(*) as count FROM categories');
+    const [sCount] = await this.query<{ count: number }>('SELECT COUNT(*) as count FROM sales');
+    const [puCount] = await this.query<{ count: number }>('SELECT COUNT(*) as count FROM purchases');
+    const [cuCount] = await this.query<{ count: number }>('SELECT COUNT(*) as count FROM customers');
+    const [fCount] = await this.query<{ count: number }>('SELECT COUNT(*) as count FROM frp_records');
+    const [lCount] = await this.query<{ count: number }>('SELECT COUNT(*) as count FROM ledger');
+
+    let sizeKb = 15;
+    if (this.db) {
+      try {
+        const binary = this.db.export();
+        sizeKb = Math.round(binary.length / 1024);
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    return {
+      storageType: 'SQLite (WebAssembly / shop.db)',
+      dbPath: 'shop.db (IndexedDB Persistent Mirror)',
+      databaseSizeKb: sizeKb,
+      productsCount: pCount?.count || 0,
+      categoriesCount: cCount?.count || 0,
+      salesCount: sCount?.count || 0,
+      purchasesCount: puCount?.count || 0,
+      customersCount: cuCount?.count || 0,
+      frpRecordsCount: fCount?.count || 0,
+      ledgerCount: lCount?.count || 0,
+      isIntegrityOk: integrity.ok
+    };
+  }
+
+  /**
+   * Exports raw binary SQLite database bytes for .db backup
+   */
+  public async exportDatabaseBinary(): Promise<Uint8Array> {
+    await this.init();
+    if (!this.db) throw new Error('Database not initialized');
+    return this.db.export();
+  }
+
+  /**
+   * Restores database from binary SQLite Uint8Array
+   */
+  public async importDatabaseBinary(data: Uint8Array): Promise<boolean> {
+    await this.init();
+    if (this.db) {
+      // Re-create db from provided binary
+      try {
+        const SQL = await initSqlJs({
+          locateFile: () => '/sql-wasm.wasm'
+        });
+        const tempDb = new SQL.Database(data);
+        const check = tempDb.exec('PRAGMA integrity_check;');
+        if (check.length === 0 || check[0].values[0][0] !== 'ok') {
+          throw new Error('Corrupted SQLite binary database file');
+        }
+        this.db = tempDb;
+        await this.runMigrations();
+        await this.persist();
+        return true;
+      } catch (err) {
+        console.error('Failed to import database binary:', err);
+        throw err;
+      }
+    }
+    return false;
+  }
+}
+
+export const sqliteDb = new SqliteEngine();

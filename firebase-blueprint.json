@@ -1,0 +1,128 @@
+{
+  "entities": {
+    "User": {
+      "title": "UserProfile",
+      "description": "System users and their role-based access permissions",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Auth UID" },
+        "email": { "type": "string", "description": "User email address" },
+        "displayName": { "type": "string", "description": "Full name" },
+        "role": { "type": "string", "enum": ["ADMIN", "OWNER", "MANAGER", "SALES_STAFF", "VIEWER"] },
+        "permissions": { "type": "object" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "FrpRecord": {
+      "title": "FrpRecord",
+      "description": "FRP and Mobile Unlocking Police Verification Records with sensitive Aadhaar & IMEI identifiers",
+      "type": "object",
+      "properties": {
+        "tokenNo": { "type": "string" },
+        "date": { "type": "string" },
+        "customerType": { "type": "string", "enum": ["direct_customer", "other_shop"] },
+        "customerName": { "type": "string" },
+        "customerMobile": { "type": "string" },
+        "customerAadhar": { "type": "string", "description": "12-digit Aadhaar number (Masked in UI, protected in DB)" },
+        "customerAddress": { "type": "string" },
+        "idProofType": { "type": "string" },
+        "idProofNumber": { "type": "string" },
+        "customerPhotoUrl": { "type": "string", "description": "Compressed JPEG data URL of customer ID / ownership document photo" },
+        "shopName": { "type": "string" },
+        "shopkeeperName": { "type": "string" },
+        "shopkeeperMobile": { "type": "string" },
+        "mobileBrand": { "type": "string" },
+        "modelName": { "type": "string" },
+        "basebandVersion": { "type": "string" },
+        "imei1": { "type": "string", "description": "15-digit IMEI 1" },
+        "imei2": { "type": "string", "description": "15-digit IMEI 2" },
+        "billStatus": { "type": "string" },
+        "workType": { "type": "string" },
+        "charge": { "type": "number" },
+        "paymentMode": { "type": "string" },
+        "status": { "type": "string" },
+        "declarationAccepted": { "type": "boolean" },
+        "verifiedBy": { "type": "string" },
+        "userId": { "type": "string", "description": "Owner user UID for tenant isolation" }
+      },
+      "required": ["tokenNo", "customerName", "customerMobile", "mobileBrand", "modelName", "imei1", "workType"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory product item",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "sku": { "type": "string" },
+        "categoryKey": { "type": "string" },
+        "quantity": { "type": "number" },
+        "purchaseCost": { "type": "number" },
+        "recommendedSellPrice": { "type": "number" },
+        "minSellPrice": { "type": "number" },
+        "isFolder": { "type": "boolean" },
+        "brand": { "type": "string" },
+        "primaryModel": { "type": "string" },
+        "compatibility": { "type": "array" },
+        "variants": { "type": "array" },
+        "lastUpdated": { "type": "string" },
+        "userId": { "type": "string" }
+      },
+      "required": ["name", "sku", "categoryKey", "quantity"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Sales and stock log",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "type": { "type": "string", "enum": ["procurement", "sale", "warranty_claim"] },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "categoryKey": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "userId": { "type": "string" }
+      },
+      "required": ["productId", "quantity", "unitPrice", "type"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product categories",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "name": { "type": "string" },
+        "icon": { "type": "string" },
+        "gradientFrom": { "type": "string" },
+        "gradientTo": { "type": "string" },
+        "userId": { "type": "string" }
+      },
+      "required": ["key", "name"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "#/entities/User",
+      "description": "User security profiles and RBAC permissions"
+    },
+    "/frp_records/{recordId}": {
+      "schema": "#/entities/FrpRecord",
+      "description": "FRP & Police Legal Verification Register records"
+    },
+    "/products/{productId}": {
+      "schema": "#/entities/Product",
+      "description": "Inventory product catalogue"
+    },
+    "/transactions/{transactionId}": {
+      "schema": "#/entities/Transaction",
+      "description": "Inventory transactions & sales ledger"
+    },
+    "/categories/{categoryId}": {
+      "schema": "#/entities/Category",
+      "description": "Product categories"
+    }
+  }
+}

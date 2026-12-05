@@ -1,0 +1,954 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Users, 
+  UserPlus, 
+  ShieldCheck, 
+  Key, 
+  Lock, 
+  Unlock, 
+  Trash2, 
+  Edit3, 
+  CheckCircle2, 
+  AlertTriangle, 
+  X, 
+  HelpCircle, 
+  Copy, 
+  Eye, 
+  EyeOff, 
+  Save, 
+  Clock, 
+  Smartphone,
+  Check,
+  Shield,
+  FileText,
+  RefreshCw
+} from 'lucide-react';
+import { 
+  AppUser, 
+  SecurityConfig, 
+  UserRole, 
+  getStoredUsers, 
+  getStoredSecurityConfig, 
+  saveStoredSecurityConfig, 
+  regenerateDeviceRecoveryKey,
+  verifyMasterKey,
+  verifySecurityAnswer,
+  addUser, 
+  updateUser, 
+  deleteUser, 
+  getActiveSessionUser, 
+  setActiveSessionUser,
+  resetPinWithVerification
+} from '../services/userService';
+
+interface UserManagementModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onUserSwitched: (user: AppUser) => void;
+  onRequestPinUnlock?: () => void;
+}
+
+export const UserManagementModal: React.FC<UserManagementModalProps> = ({
+  isOpen,
+  onClose,
+  onUserSwitched,
+  onRequestPinUnlock
+}) => {
+  const [activeTab, setActiveTab] = useState<'users' | 'security' | 'permissions'>('users');
+  const [users, setUsers] = useState<AppUser[]>([]);
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
+  const [securityConfig, setSecurityConfig] = useState<SecurityConfig>(getStoredSecurityConfig());
+  const [showRecoveryKey, setShowRecoveryKey] = useState<boolean>(false);
+  const [actionFeedback, setActionFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+
+  // Add user form state
+  const [showAddForm, setShowAddForm] = useState<boolean>(false);
+  const [newUserName, setNewUserName] = useState<string>('');
+  const [newUserRole, setNewUserRole] = useState<UserRole>('staff');
+  const [newUserPin, setNewUserPin] = useState<string>('');
+  const [newUserPhone, setNewUserPhone] = useState<string>('');
+  const [addError, setAddError] = useState<string>('');
+  const [addSuccess, setAddSuccess] = useState<string>('');
+
+  // Edit user state
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editName, setEditName] = useState<string>('');
+  const [editPin, setEditPin] = useState<string>('');
+  const [editPhone, setEditPhone] = useState<string>('');
+  const [editRole, setEditRole] = useState<UserRole>('staff');
+
+  // Security config form state
+  const [secQuestion, setSecQuestion] = useState<string>('');
+  const [secAnswer, setSecAnswer] = useState<string>('');
+  const [autoLockMin, setAutoLockMin] = useState<number>(0);
+  const [requireOnStart, setRequireOnStart] = useState<boolean>(false);
+  const [secSavedMessage, setSecSavedMessage] = useState<string>('');
+  const [copiedKey, setCopiedKey] = useState<boolean>(false);
+
+  // Quick reset tool inside modal
+  const [showQuickResetModal, setShowQuickResetModal] = useState<boolean>(false);
+  const [resetTargetUser, setResetTargetUser] = useState<AppUser | null>(null);
+  const [resetKeyOrAnswer, setResetKeyOrAnswer] = useState<string>('');
+  const [resetNewPin, setResetNewPin] = useState<string>('');
+  const [resetStatus, setResetStatus] = useState<{ type: 'err' | 'ok'; msg: string } | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      refreshData();
+    }
+  }, [isOpen]);
+
+  const refreshData = () => {
+    const uList = getStoredUsers();
+    setUsers(uList);
+    const active = getActiveSessionUser();
+    setCurrentUser(active);
+    const sec = getStoredSecurityConfig();
+    setSecurityConfig(sec);
+    setSecQuestion(sec.securityQuestion || 'What is the shop name or your favorite city?');
+    setSecAnswer('');
+    setAutoLockMin(sec.autoLockMinutes || 0);
+    setRequireOnStart(!!sec.requirePinOnStartup);
+    setShowRecoveryKey(false);
+    setAddError('');
+    setAddSuccess('');
+    setSecSavedMessage('');
+    setActionFeedback(null);
+  };
+
+  if (!isOpen) return null;
+
+  const isCurrentAdmin = currentUser?.role === 'admin';
+
+  if (!isCurrentAdmin) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+        <div className="w-full max-w-md bg-[#0F1117] border border-orange-500/40 rounded-3xl p-6 shadow-2xl text-center space-y-4">
+          <div className="w-12 h-12 mx-auto bg-orange-500/15 border border-orange-500/40 rounded-2xl flex items-center justify-center text-orange-400">
+            <Lock size={22} />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">Owner / Admin Verification Required</h3>
+            <p className="text-xs text-gray-400 mt-1">
+              Staff sessions cannot modify accounts, view recovery keys, or switch to Admin without entering the Owner PIN.
+            </p>
+          </div>
+          <div className="flex gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-2 bg-[#171A24] hover:bg-[#202533] text-gray-300 text-xs font-mono rounded-xl cursor-pointer"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onRequestPinUnlock?.();
+              }}
+              className="flex-1 py-2 bg-orange-500 hover:bg-orange-600 text-black font-bold text-xs rounded-xl cursor-pointer"
+            >
+              Enter Owner PIN
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const handleCreateUser = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddError('');
+    setAddSuccess('');
+
+    const res = addUser(newUserName, newUserRole, newUserPin, newUserPhone);
+    if (res.success) {
+      setAddSuccess('🎉 User added successfully!');
+      refreshData();
+      setTimeout(() => {
+        setShowAddForm(false);
+        setNewUserName('');
+        setNewUserPin('');
+        setNewUserPhone('');
+        setNewUserRole('staff');
+        setAddSuccess('');
+      }, 1000);
+    } else {
+      setAddError(res.message);
+    }
+  };
+
+  const handleStartEdit = (user: AppUser) => {
+    setEditingUserId(user.id);
+    setEditName(user.name);
+    setEditPin('');
+    setEditPhone(user.phone || '');
+    setEditRole(user.role);
+    setActionFeedback(null);
+  };
+
+  const handleSaveEdit = (userId: string) => {
+    const updates: Partial<Omit<AppUser, 'id' | 'createdAt'>> = {
+      name: editName.trim(),
+      phone: editPhone.trim(),
+      role: editRole,
+    };
+    if (editPin.trim().length > 0) {
+      updates.pin = editPin.trim();
+    }
+    const res = updateUser(userId, updates);
+    if (res.success) {
+      setEditingUserId(null);
+      refreshData();
+      setActionFeedback({ type: 'ok', msg: 'User updated successfully.' });
+    } else {
+      setActionFeedback({ type: 'err', msg: res.message });
+    }
+  };
+
+  const handleDelete = (userId: string, userName: string) => {
+    if (window.confirm(`Are you sure you want to delete "${userName}"?`)) {
+      const res = deleteUser(userId);
+      if (res.success) {
+        refreshData();
+        setActionFeedback({ type: 'ok', msg: `Deleted "${userName}".` });
+      } else {
+        setActionFeedback({ type: 'err', msg: res.message });
+      }
+    }
+  };
+
+  const handleSwitchUser = (user: AppUser) => {
+    // Only an already-authenticated Admin may switch sessions directly from inside this modal
+    if (!isCurrentAdmin) {
+      onClose();
+      onRequestPinUnlock?.();
+      return;
+    }
+    setActiveSessionUser(user);
+    setCurrentUser(user);
+    onUserSwitched(user);
+    onClose();
+  };
+
+  const handleSaveSecurity = (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated = saveStoredSecurityConfig({
+      securityQuestion: secQuestion.trim(),
+      newSecurityAnswer: secAnswer.trim() || undefined,
+      autoLockMinutes: autoLockMin,
+      requirePinOnStartup: requireOnStart,
+    });
+    setSecurityConfig(updated);
+    setSecAnswer('');
+    setSecSavedMessage('✅ Security settings saved & encrypted successfully!');
+    setTimeout(() => setSecSavedMessage(''), 3000);
+  };
+
+  const handleCopyMasterKey = () => {
+    const keyVal = securityConfig.deviceRecoveryKeyPreview;
+    if (!keyVal) return;
+    navigator.clipboard.writeText(keyVal);
+    setCopiedKey(true);
+    setTimeout(() => setCopiedKey(false), 2000);
+  };
+
+  const handleRegenerateRecoveryKey = () => {
+    if (!window.confirm('Generate a new Device Recovery Key? The old key will immediately stop working.')) return;
+    regenerateDeviceRecoveryKey();
+    setSecurityConfig(getStoredSecurityConfig());
+    setShowRecoveryKey(true);
+    setSecSavedMessage('✅ New Device Recovery Key generated! Save it safely.');
+    setTimeout(() => setSecSavedMessage(''), 3500);
+  };
+
+  const handleExecuteQuickReset = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTargetUser) return;
+    setResetStatus(null);
+
+    const isMaster = verifyMasterKey(resetKeyOrAnswer);
+    const isAnswer = verifySecurityAnswer(resetKeyOrAnswer);
+
+    if (!isMaster && !isAnswer) {
+      setResetStatus({ type: 'err', msg: 'Invalid Device Recovery Key or Security Answer!' });
+      return;
+    }
+
+    if (resetNewPin.length < 4) {
+      setResetStatus({ type: 'err', msg: 'PIN must be at least 4 digits!' });
+      return;
+    }
+
+    const type = isMaster ? 'master_key' : 'security_question';
+    const res = resetPinWithVerification(resetTargetUser.id, type, resetKeyOrAnswer, resetNewPin);
+
+    if (res.success) {
+      setResetStatus({ type: 'ok', msg: '🎉 PIN updated successfully!' });
+      refreshData();
+      setTimeout(() => {
+        setShowQuickResetModal(false);
+        setResetTargetUser(null);
+        setResetKeyOrAnswer('');
+        setResetNewPin('');
+        setResetStatus(null);
+      }, 1200);
+    } else {
+      setResetStatus({ type: 'err', msg: res.message });
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="w-full max-w-4xl max-h-[90vh] bg-[#0F1117] border border-[#202533] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+        
+        {/* Header */}
+        <div className="px-6 py-4 bg-[#171A24]/70 border-b border-[#202533] flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-orange-500/10 border border-orange-500/30 rounded-2xl flex items-center justify-center text-orange-400">
+              <Users size={20} />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span>User & Security Management</span>
+                <span className="text-xs font-mono font-normal text-gray-400">(User & Security Cockpit)</span>
+              </h2>
+              <p className="text-xs font-mono text-gray-400">
+                Active User: <span className="text-white font-bold">{currentUser?.name}</span> ({currentUser?.role === 'admin' ? '👑 Admin' : '👤 Staff'})
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={onClose}
+            className="p-2 text-gray-400 hover:text-white hover:bg-[#202533] rounded-full transition-colors cursor-pointer"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Tab Navigation */}
+        <div className="px-6 pt-3 bg-[#0F1117] border-b border-[#202533] flex gap-2">
+          <button
+            onClick={() => setActiveTab('users')}
+            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+              activeTab === 'users'
+                ? 'border-orange-500 text-orange-400'
+                : 'border-transparent text-gray-400 hover:text-gray-200'
+            }`}
+          >
+            <Users size={14} />
+            <span>1. Staff & Accounts ({users.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('security')}
+            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+              activeTab === 'security'
+                ? 'border-orange-500 text-orange-400'
+                : 'border-transparent text-gray-400 hover:text-gray-200'
+            }`}
+          >
+            <ShieldCheck size={14} />
+            <span>2. Password Reset & Security</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('permissions')}
+            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+              activeTab === 'permissions'
+                ? 'border-orange-500 text-orange-400'
+                : 'border-transparent text-gray-400 hover:text-gray-200'
+            }`}
+          >
+            <Shield size={14} />
+            <span>3. Permissions Matrix</span>
+          </button>
+        </div>
+
+        {/* Tab Content Area */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          
+          {/* ========================================================= */}
+          {/* TAB 1: USERS & STAFF ACCOUNTS */}
+          {/* ========================================================= */}
+          {activeTab === 'users' && (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-white">Staff & Admin Accounts</h3>
+                  <p className="text-xs text-gray-400">Manage counter staff, roles, and login PINs for your store.</p>
+                </div>
+                {!showAddForm && (
+                  <button
+                    onClick={() => setShowAddForm(true)}
+                    className="bg-orange-500 hover:bg-orange-600 text-black font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-lg shadow-orange-500/20"
+                  >
+                    <UserPlus size={14} />
+                    <span>Add New Staff</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Add User Card Form */}
+              {showAddForm && (
+                <form onSubmit={handleCreateUser} className="bg-[#171A24] border border-orange-500/40 rounded-2xl p-5 space-y-4 animate-in slide-in-from-top-2 duration-200">
+                  <div className="flex items-center justify-between border-b border-[#202533] pb-3">
+                    <h4 className="text-xs font-mono font-bold text-orange-400 uppercase flex items-center gap-2">
+                      <UserPlus size={14} />
+                      <span>Create User Account</span>
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddForm(false)}
+                      className="text-gray-400 hover:text-white text-xs cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                        Staff Name *:
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newUserName}
+                        onChange={e => setNewUserName(e.target.value)}
+                        placeholder="e.g. Rahul (Counter)"
+                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                        Role *:
+                      </label>
+                      <select
+                        value={newUserRole}
+                        onChange={e => setNewUserRole(e.target.value as UserRole)}
+                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none cursor-pointer"
+                      >
+                        <option value="staff">👤 Staff (Counter Boy - Secret Cost Price)</option>
+                        <option value="admin">👑 Admin (Shop Owner - Full Access)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                        4-Digit Login PIN *:
+                      </label>
+                      <input
+                        type="password"
+                        maxLength={6}
+                        required
+                        value={newUserPin}
+                        onChange={e => setNewUserPin(e.target.value.replace(/\D/g, ''))}
+                        placeholder="0000"
+                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs font-mono outline-none tracking-widest"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                        Mobile Number (Optional):
+                      </label>
+                      <input
+                        type="tel"
+                        value={newUserPhone}
+                        onChange={e => setNewUserPhone(e.target.value)}
+                        placeholder="98XXXXXXXX"
+                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs font-mono outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {addError && (
+                    <p className="text-xs text-rose-400 font-mono">{addError}</p>
+                  )}
+                  {addSuccess && (
+                    <p className="text-xs text-emerald-400 font-mono">{addSuccess}</p>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddForm(false)}
+                      className="px-3.5 py-1.5 bg-[#0F1117] hover:bg-[#202533] text-gray-300 text-xs rounded-xl cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 bg-orange-500 hover:bg-orange-600 text-black font-bold text-xs rounded-xl cursor-pointer"
+                    >
+                      Save User
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {actionFeedback && (
+                <div className={`p-2.5 rounded-xl text-xs font-mono border ${
+                  actionFeedback.type === 'ok'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                }`}>
+                  {actionFeedback.msg}
+                </div>
+              )}
+
+              {/* Users Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {users.map(u => {
+                  const isCurrent = currentUser?.id === u.id;
+                  const isEditing = editingUserId === u.id;
+                  const isAdmin = u.role === 'admin';
+
+                  return (
+                    <div
+                      key={u.id}
+                      className={`p-4 rounded-2xl border transition-all ${
+                        isCurrent
+                          ? 'bg-[#171A24] border-orange-500/80 shadow-[0_0_20px_rgba(249,115,22,0.15)]'
+                          : 'bg-[#171A24]/60 border-[#202533]'
+                      }`}
+                    >
+                      {isEditing ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-mono font-bold text-orange-400">Edit User: {u.name}</span>
+                            <button onClick={() => setEditingUserId(null)} className="text-gray-400 hover:text-white text-xs">✕</button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] font-mono text-gray-400">Name:</label>
+                              <input
+                                type="text"
+                                value={editName}
+                                onChange={e => setEditName(e.target.value)}
+                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-mono text-gray-400">New PIN (optional):</label>
+                              <input
+                                type="password"
+                                maxLength={6}
+                                value={editPin}
+                                placeholder="Leave blank to keep"
+                                onChange={e => setEditPin(e.target.value.replace(/\D/g, ''))}
+                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-mono text-gray-400">Role:</label>
+                              <select
+                                value={editRole}
+                                onChange={e => setEditRole(e.target.value as UserRole)}
+                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs"
+                              >
+                                <option value="staff">Staff</option>
+                                <option value="admin">Admin</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-mono text-gray-400">Phone:</label>
+                              <input
+                                type="tel"
+                                value={editPhone}
+                                onChange={e => setEditPhone(e.target.value)}
+                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs font-mono"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              onClick={() => setEditingUserId(null)}
+                              className="px-2.5 py-1 text-xs bg-[#0F1117] text-gray-300 rounded cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              onClick={() => handleSaveEdit(u.id)}
+                              className="px-3 py-1 text-xs bg-orange-500 text-black font-bold rounded cursor-pointer"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="flex items-start justify-between mb-3">
+                            <div className="flex items-center gap-2.5">
+                              <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm ${
+                                isAdmin 
+                                  ? 'bg-orange-500/20 text-orange-400 border border-orange-500/40' 
+                                  : 'bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/40'
+                              }`}>
+                                {isAdmin ? '👑' : '👤'}
+                              </div>
+                              <div>
+                                <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                                  <span>{u.name}</span>
+                                  {isCurrent && (
+                                    <span className="text-[9px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-1.5 py-0.2 rounded-full">
+                                      Active
+                                    </span>
+                                  )}
+                                </h4>
+                                <p className="text-[10px] font-mono text-gray-400">
+                                  {isAdmin ? 'ADMIN / OWNER' : 'STAFF / CASHIER'} • PIN: ••••
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => handleStartEdit(u)}
+                                className="p-1.5 text-gray-400 hover:text-white hover:bg-[#202533] rounded-lg transition-colors cursor-pointer"
+                                title="Edit User"
+                              >
+                                <Edit3 size={13} />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setResetTargetUser(u);
+                                  setShowQuickResetModal(true);
+                                  setResetKeyOrAnswer('');
+                                  setResetNewPin('');
+                                  setResetStatus(null);
+                                }}
+                                className="p-1.5 text-orange-400 hover:text-orange-300 hover:bg-orange-500/10 rounded-lg transition-colors cursor-pointer"
+                                title="Reset PIN"
+                              >
+                                <Key size={13} />
+                              </button>
+                              {users.length > 1 && (
+                                <button
+                                  onClick={() => handleDelete(u.id, u.name)}
+                                  className="p-1.5 text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+                                  title="Delete User"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-2 border-t border-[#202533]/80 text-[11px] font-mono">
+                            <span className="text-gray-400">
+                              {u.phone ? `📞 ${u.phone}` : 'No phone registered'}
+                            </span>
+                            {!isCurrent && (
+                              <button
+                                onClick={() => handleSwitchUser(u)}
+                                className="text-orange-400 hover:text-orange-300 hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <span>Switch Login ➔</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* TAB 2: SECURITY & PIN RESET CONFIG */}
+          {/* ========================================================= */}
+          {activeTab === 'security' && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="text-sm font-bold text-white">Password Reset & Shop Security Settings</h3>
+                <p className="text-xs text-gray-400">If you or your staff ever forget your PIN, you can reset it instantly with these recovery tools.</p>
+              </div>
+
+              {/* Per-Device Recovery Key Banner */}
+              <div className="bg-gradient-to-r from-orange-500/15 via-[#171A24] to-[#171A24] border border-orange-500/40 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck size={18} className="text-orange-400" />
+                    <span className="text-xs font-mono font-bold text-orange-400 uppercase">
+                      Unique Device Recovery Key
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">
+                    PER-DEVICE • HASHED
+                  </span>
+                </div>
+                <p className="text-xs text-gray-300 leading-relaxed">
+                  This unique key was randomly generated for this device (never hardcoded in app source). Write it down offline for emergency PIN resets:
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] p-3 rounded-xl">
+                  <code className="text-sm font-mono font-bold text-orange-400 select-all">
+                    {showRecoveryKey
+                      ? (securityConfig.deviceRecoveryKeyPreview || 'Regenerate to view new key')
+                      : 'SHV-••••-••••-••••'}
+                  </code>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowRecoveryKey(prev => !prev)}
+                      className="flex items-center gap-1 text-xs font-mono bg-[#171A24] hover:bg-[#202533] px-2.5 py-1.5 rounded-lg text-gray-200 transition-colors cursor-pointer"
+                    >
+                      {showRecoveryKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                      <span>{showRecoveryKey ? 'Hide' : 'Reveal'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyMasterKey}
+                      className="flex items-center gap-1 text-xs font-mono bg-[#171A24] hover:bg-[#202533] px-2.5 py-1.5 rounded-lg text-white transition-colors cursor-pointer"
+                    >
+                      {copiedKey ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                      <span>{copiedKey ? 'Copied!' : 'Copy'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRegenerateRecoveryKey}
+                      className="flex items-center gap-1 text-xs font-mono bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/30 px-2.5 py-1.5 rounded-lg text-orange-300 transition-colors cursor-pointer"
+                      title="Generate a brand new random recovery key"
+                    >
+                      <RefreshCw size={12} />
+                      <span>Rotate</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Security Question & Auto Lock Form */}
+              <form onSubmit={handleSaveSecurity} className="bg-[#171A24] border border-[#202533] rounded-2xl p-5 space-y-5">
+                <h4 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-2">
+                  <Key size={14} className="text-orange-400" />
+                  <span>Security Question & Lock Timeout Configuration</span>
+                </h4>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                      Security Question:
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={secQuestion}
+                      onChange={e => setSecQuestion(e.target.value)}
+                      placeholder="e.g. What is your shop's founding year?"
+                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                      New Security Answer (Leave blank to keep current):
+                    </label>
+                    <input
+                      type="password"
+                      value={secAnswer}
+                      onChange={e => setSecAnswer(e.target.value)}
+                      placeholder="Enter new secret answer..."
+                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#202533]">
+                  <div>
+                    <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                      Auto-Lock Timeout on Inactivity:
+                    </label>
+                    <select
+                      value={autoLockMin}
+                      onChange={e => setAutoLockMin(Number(e.target.value))}
+                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none cursor-pointer"
+                    >
+                      <option value={0}>❌ Never Auto-Lock</option>
+                      <option value={2}>⏱️ Lock after 2 minutes</option>
+                      <option value={5}>⏱️ Lock after 5 minutes (Recommended)</option>
+                      <option value={15}>⏱️ Lock after 15 minutes</option>
+                      <option value={30}>⏱️ Lock after 30 minutes</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center pt-5">
+                    <label className="flex items-center gap-2.5 cursor-pointer text-xs text-gray-300">
+                      <input
+                        type="checkbox"
+                        checked={requireOnStart}
+                        onChange={e => setRequireOnStart(e.target.checked)}
+                        className="w-4 h-4 rounded text-orange-500 bg-[#0F1117] border-[#202533]"
+                      />
+                      <span>Require PIN on software startup (Lock on Startup)</span>
+                    </label>
+                  </div>
+                </div>
+
+                {secSavedMessage && (
+                  <p className="text-xs text-emerald-400 font-mono">{secSavedMessage}</p>
+                )}
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    className="bg-orange-500 hover:bg-orange-600 text-black font-bold text-xs px-5 py-2 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-lg shadow-orange-500/20"
+                  >
+                    <Save size={14} />
+                    <span>Save Security Settings</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* TAB 3: ROLE PERMISSIONS MATRIX */}
+          {/* ========================================================= */}
+          {activeTab === 'permissions' && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-white">Role & Permissions Matrix</h3>
+                <p className="text-xs text-gray-400">Clear breakdown of permissions between Owner and Counter Staff:</p>
+              </div>
+
+              <div className="bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#0F1117] text-gray-400 font-mono uppercase text-[10px] border-b border-[#202533]">
+                    <tr>
+                      <th className="p-3.5">Feature / Operation</th>
+                      <th className="p-3.5 text-center text-orange-400 font-bold">👑 Admin (Shop Owner)</th>
+                      <th className="p-3.5 text-center text-[#5B8DEF] font-bold">👤 Staff (Counter Boy)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#202533] text-gray-300">
+                    <tr className="hover:bg-[#202533]/40">
+                      <td className="p-3 font-medium">POS Billing & Receipt Printing</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Full Access</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Full Access</td>
+                    </tr>
+                    <tr className="hover:bg-[#202533]/40">
+                      <td className="p-3 font-medium">Stock Checking & Quantity View</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Visible</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Visible</td>
+                    </tr>
+                    <tr className="hover:bg-[#202533]/40">
+                      <td className="p-3 font-medium">Purchase Cost Price & Margins</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">👁️ Full Visibility</td>
+                      <td className="p-3 text-center text-rose-400 font-bold">🔒 Hidden & Locked</td>
+                    </tr>
+                    <tr className="hover:bg-[#202533]/40">
+                      <td className="p-3 font-medium">Daily / Monthly Net Profit Analytics</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">👁️ Full Visibility</td>
+                      <td className="p-3 text-center text-rose-400 font-bold">🔒 Hidden & Locked</td>
+                    </tr>
+                    <tr className="hover:bg-[#202533]/40">
+                      <td className="p-3 font-medium">FRP / Flashing Police Register Entry</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Full Access</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Add Entry Only</td>
+                    </tr>
+                    <tr className="hover:bg-[#202533]/40">
+                      <td className="p-3 font-medium">Delete Old Invoices, Stock or Police Records</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Allowed</td>
+                      <td className="p-3 text-center text-rose-400 font-bold">❌ Restricted (Locked)</td>
+                    </tr>
+                    <tr className="hover:bg-[#202533]/40">
+                      <td className="p-3 font-medium">Database Backup, Restore & Full Reset</td>
+                      <td className="p-3 text-center text-emerald-400 font-bold">💾 Full Access</td>
+                      <td className="p-3 text-center text-rose-400 font-bold">❌ No Access</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-3 bg-[#171A24]/70 border-t border-[#202533] flex items-center justify-between">
+          <span className="text-[11px] font-mono text-gray-400">
+            🔒 Local Hardware Security Engine
+          </span>
+          <button
+            onClick={onClose}
+            className="px-4 py-1.5 bg-[#202533] hover:bg-[#2A3144] text-white text-xs font-mono rounded-xl transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+
+      {/* Quick Reset Modal */}
+      {showQuickResetModal && resetTargetUser && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="w-full max-w-sm bg-[#0F1117] border border-orange-500/40 rounded-3xl p-6 shadow-2xl">
+            <h4 className="text-sm font-bold text-white mb-1">
+              Reset PIN: {resetTargetUser.name}
+            </h4>
+            <p className="text-xs font-mono text-gray-400 mb-4">
+              Enter Master Key or Security Answer:
+            </p>
+
+            <form onSubmit={handleExecuteQuickReset} className="space-y-3">
+              <div>
+                <label className="text-[10px] font-mono text-gray-400 block mb-1">
+                  Master Key / Security Answer:
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={resetKeyOrAnswer}
+                  onChange={e => setResetKeyOrAnswer(e.target.value)}
+                  placeholder="Master Key or Answer..."
+                  className="w-full bg-[#171A24] border border-[#202533] text-white px-3 py-2 rounded-xl text-xs outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono text-gray-400 block mb-1">
+                  New 4-Digit PIN:
+                </label>
+                <input
+                  type="password"
+                  maxLength={6}
+                  required
+                  value={resetNewPin}
+                  onChange={e => setResetNewPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="1234"
+                  className="w-full bg-[#171A24] border border-[#202533] text-white px-3 py-2 rounded-xl text-xs font-mono outline-none tracking-widest"
+                />
+              </div>
+
+              {resetStatus && (
+                <p className={`text-xs font-mono ${resetStatus.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {resetStatus.msg}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowQuickResetModal(false)}
+                  className="px-3 py-1.5 bg-[#171A24] text-gray-300 text-xs rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-orange-500 text-black font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  Update PIN
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

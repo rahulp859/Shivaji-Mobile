@@ -1,0 +1,17 @@
+{
+  "name": "Inventory Manager Pro",
+  "short_name": "Inventory",
+  "description": "Professional Inventory and Stock Management System",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F1117",
+  "theme_color": "#5B8DEF",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,1151 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useStorage } from './hooks/useStorage';
+import { useFirebase } from './hooks/useFirebase';
+import { DEFAULT_CATEGORIES } from './types';
+import { DashboardView } from './components/DashboardView';
+import { InventoryView } from './components/InventoryView';
+import { HistoryView } from './components/HistoryView';
+import { MarketingView } from './components/MarketingView';
+import { FrpRegisterView } from './components/FrpRegisterView';
+import { PinLockModal } from './components/PinLockModal';
+import { UserManagementModal } from './components/UserManagementModal';
+import { 
+  AppUser, 
+  getActiveSessionUser, 
+  setActiveSessionUser, 
+  getStoredSecurityConfig 
+} from './services/userService';
+import { Product } from './types';
+import { 
+  LayoutDashboard, 
+  Package, 
+  History, 
+  Cpu,
+  Megaphone,
+  LogOut,
+  LogIn,
+  Database,
+  Download,
+  Upload,
+  RefreshCw,
+  Monitor,
+  ShieldCheck,
+  Lock,
+  Users,
+  ShieldAlert,
+  PlusCircle,
+  AlertTriangle,
+  Receipt,
+  TrendingUp,
+  Sparkles,
+  ChevronLeft,
+  ChevronRight,
+  IndianRupee,
+  Moon,
+  Layers
+} from 'lucide-react';
+
+// --- MEMOIZED CLOCK COMPONENT TO PREVENT WHOLE-APP RE-RENDERS ---
+const StatusBarClock = React.memo(() => {
+  const [currentTime, setCurrentTime] = useState<Date>(new Date());
+  
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const formattedTime = currentTime.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+
+  return <span className="font-semibold text-white tracking-tight">{formattedTime}</span>;
+});
+
+export default function App() {
+  const {
+    user,
+    isGoogleAuth,
+    authError,
+    loading: fbLoading,
+    syncCode,
+    setSyncCode,
+    syncId,
+    fbCategories,
+    fbProducts,
+    fbTransactions,
+    fbFrpRecords,
+    dbLoaded,
+    login: fbLogin,
+    logout: fbLogout,
+    pushLocalToCloud,
+    isConfigured
+  } = useFirebase();
+
+  const [activeUser, setActiveUser] = useState<AppUser>(() => getActiveSessionUser());
+  const [isLocked, setIsLocked] = useState<boolean>(() => {
+    const cfg = getStoredSecurityConfig();
+    return !!cfg.requirePinOnStartup;
+  });
+  const [showUserModal, setShowUserModal] = useState<boolean>(false);
+  const [showPinLockModal, setShowPinLockModal] = useState<boolean>(false);
+
+  // Inactivity Auto-Lock Timer
+  useEffect(() => {
+    const cfg = getStoredSecurityConfig();
+    if (!cfg.autoLockMinutes || cfg.autoLockMinutes <= 0) return;
+
+    const timeoutMs = cfg.autoLockMinutes * 60 * 1000;
+    let timer: NodeJS.Timeout;
+
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        setIsLocked(true);
+      }, timeoutMs);
+    };
+
+    const activityEvents = ['mousedown', 'mousemove', 'keydown', 'touchstart', 'scroll'];
+    activityEvents.forEach(evt => window.addEventListener(evt, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      clearTimeout(timer);
+      activityEvents.forEach(evt => window.removeEventListener(evt, resetTimer));
+    };
+  }, [isLocked]);
+
+  const isAdmin = activeUser.role === 'admin';
+
+  const {
+    categories,
+    products,
+    transactions,
+    frpRecords,
+    addProduct,
+    updateProduct,
+    deleteProduct,
+    addNewCategory,
+    updateCategory,
+    deleteCategory,
+    addTransaction,
+    deleteTransaction,
+    clearAllTransactions,
+    addFrpRecord,
+    updateFrpRecord,
+    deleteFrpRecord,
+    restoreDatabase,
+    markAsSynced,
+    snapshots,
+    dbStats,
+    createManualSnapshot,
+    restoreFromSnapshot,
+    removeSnapshot,
+    exportLocalBackup,
+    exportEncryptedBackup,
+    restoreEncryptedBackup,
+    checkDbIntegrity
+  } = useStorage(user, fbCategories, fbProducts, fbTransactions, dbLoaded, fbFrpRecords);
+
+  // --- AUTO-PULL ON LOGIN (If local is empty) ---
+  useEffect(() => {
+    if (user && !fbLoading) {
+      const isLocalEmpty = products.length === 0 && categories.length <= DEFAULT_CATEGORIES.length && frpRecords.length <= 2;
+      const hasCloudData = fbProducts.length > 0 || (fbFrpRecords && fbFrpRecords.length > 0);
+      
+      if (isLocalEmpty && hasCloudData) {
+        console.log("Auto-restoring from cloud...");
+        restoreDatabase(fbCategories, fbProducts, fbTransactions, fbFrpRecords);
+      }
+    }
+  }, [user, fbLoading, fbProducts.length, fbCategories.length, products.length, categories.length, frpRecords.length, restoreDatabase, fbCategories, fbProducts, fbTransactions, fbFrpRecords]);
+
+  // --- DISASTER RECOVERY & SAFETY MONITORING ---
+  useEffect(() => {
+    // If major data seems missing but mirror exists, offer recovery
+    const productsEmpty = products.length === 0;
+    const transactionsEmpty = transactions.length === 0;
+    
+    if (productsEmpty && transactionsEmpty) {
+      try {
+        const mirrorStr = sessionStorage.getItem('session_mirror_accessories_products');
+        if (mirrorStr) {
+          const mirrorProducts = JSON.parse(mirrorStr);
+          if (mirrorProducts.length > 0) {
+             const recover = window.confirm("🚨 DATA RECOVERY ALERT: It looks like your browser storage was cleared. Would you like to restore your data from the active session backup? (डेटा रिकवरी: क्या आप अपना डेटा फिर से प्राप्त करना चाहते हैं?)");
+             if (recover) {
+               const catStr = sessionStorage.getItem('session_mirror_accessories_categories');
+               const txStr = sessionStorage.getItem('session_mirror_accessories_transactions');
+               restoreDatabase(
+                 catStr ? JSON.parse(catStr) : null,
+                 mirrorProducts,
+                 txStr ? JSON.parse(txStr) : []
+               );
+             }
+          }
+        }
+      } catch (e) {
+        console.error("Recovery check failed", e);
+      }
+    }
+  }, [products.length, transactions.length, restoreDatabase]);
+
+  // --- VIEW ROUTING TAB ---
+  const [activeTab, setActiveTab] = useState<string>('dashboard');
+
+  // --- LIVE STATS FOR TOP UTILITY BAR (Local / IST Calendar Date Safe) ---
+  const todayStats = React.useMemo(() => {
+    const now = new Date();
+    const todayYear = now.getFullYear();
+    const todayMonth = now.getMonth();
+    const todayDate = now.getDate();
+
+    const todayTx = transactions.filter(t => {
+      const rawDate = t.date || (t as any).timestamp;
+      if (!rawDate) return false;
+      const d = new Date(rawDate);
+      if (isNaN(d.getTime())) return false;
+      return d.getFullYear() === todayYear && d.getMonth() === todayMonth && d.getDate() === todayDate;
+    });
+    const salesTx = todayTx.filter(t => t.type === 'sale');
+    const totalSales = salesTx.reduce((sum, t) => sum + (t.quantity * t.unitPrice || (t as any).total || 0), 0);
+    const billCount = salesTx.length;
+    const lowStockCount = products.filter(p => (p.quantity !== undefined ? p.quantity : (p as any).stock || 0) < 5).length;
+    return { totalSales, billCount, lowStockCount };
+  }, [transactions, products]);
+
+  // --- STATS DURATION FILTER (MONTH/YEAR) FOR FINANCIALS & TOP COCKPIT ---
+  const [statsMonth, setStatsMonth] = useState<number>(new Date().getMonth());
+  const [statsYear, setStatsYear] = useState<number>(new Date().getFullYear());
+  const [statsFilterMode, setStatsFilterMode] = useState<'monthly' | 'all'>('monthly');
+
+  const monthsList = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+  ];
+
+  const handlePrevMonth = () => {
+    if (statsMonth === 0) {
+      setStatsMonth(11);
+      setStatsYear(prev => prev - 1);
+    } else {
+      setStatsMonth(prev => prev - 1);
+    }
+    setStatsFilterMode('monthly');
+  };
+
+  const handleNextMonth = () => {
+    if (statsMonth === 11) {
+      setStatsMonth(0);
+      setStatsYear(prev => prev + 1);
+    } else {
+      setStatsMonth(prev => prev + 1);
+    }
+    setStatsFilterMode('monthly');
+  };
+
+  const handlePrevYear = () => {
+    setStatsYear(prev => prev - 1);
+    setStatsFilterMode('monthly');
+  };
+
+  const handleNextYear = () => {
+    setStatsYear(prev => prev + 1);
+    setStatsFilterMode('monthly');
+  };
+
+  const durationStats = React.useMemo(() => {
+    const filtered = statsFilterMode === 'all'
+      ? transactions
+      : transactions.filter(t => {
+          const d = new Date(t.date || (t as any).timestamp);
+          return d.getMonth() === statsMonth && d.getFullYear() === statsYear;
+        });
+
+    const revenue = filtered
+      .filter(t => t.type === 'sale')
+      .reduce((sum, t) => sum + (t.quantity * t.unitPrice || (t as any).total || 0), 0);
+
+    const netProfit = filtered
+      .filter(t => t.type === 'sale')
+      .reduce((sum, t) => {
+        const prod = products.find(p => p.id === t.productId);
+        let purchaseCost = prod ? prod.purchaseCost : 0;
+        if (!prod) {
+          const isRepair = t.productId === 'repair_service' || 
+                           t.productId === 'repairing_frp_service' ||
+                           t.categoryKey?.toLowerCase().includes('repair') ||
+                           categories.find(c => c.key === t.categoryKey)?.name.toLowerCase().includes('repair');
+          if (isRepair) {
+            purchaseCost = 0;
+          } else {
+            const procs = transactions.filter(pt => pt.type === 'procurement' && pt.productId === t.productId);
+            if (procs.length > 0) {
+              purchaseCost = procs[0].unitPrice;
+            } else {
+              purchaseCost = (t.unitPrice || 0) * 0.65;
+            }
+          }
+        }
+        const unitSalePrice = t.unitPrice || (t.quantity ? (t as any).total / t.quantity : 0);
+        return sum + ((unitSalePrice - purchaseCost) * t.quantity);
+      }, 0);
+
+    const margin = revenue > 0 ? (netProfit / revenue) * 100 : 0;
+    return { revenue, netProfit, margin };
+  }, [transactions, products, categories, statsMonth, statsYear, statsFilterMode]);
+
+  // --- BENTO HUD DUAL THEME STATE (Obsidian & Slate) ---
+  const [themeMode, setThemeMode] = useState<'obsidian' | 'slate'>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('ap_theme_mode');
+      if (saved === 'slate' || saved === 'obsidian') return saved;
+    }
+    return 'obsidian';
+  });
+
+  const handleSetTheme = (mode: 'obsidian' | 'slate') => {
+    setThemeMode(mode);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('ap_theme_mode', mode);
+    }
+  };
+
+  // --- REAL-TIME CLOUD SYNC STATE ---
+  const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+
+  const handleLoginClick = async () => {
+    if (!isConfigured) {
+      return;
+    }
+    await fbLogin();
+  };
+
+  const handleManualCloudSync = async () => {
+    if (!isGoogleAuth || !user) {
+      await handleLoginClick();
+      return;
+    }
+    try {
+      setCloudSyncState('syncing');
+      await pushLocalToCloud(categories, products, transactions, frpRecords);
+      setCloudSyncState('synced');
+      setTimeout(() => setCloudSyncState('idle'), 2500);
+    } catch {
+      setCloudSyncState('error');
+      setTimeout(() => setCloudSyncState('idle'), 3000);
+    }
+  };
+
+  // --- CROSS-VIEW RESTOCK STATE ---
+  const [selectedProductForEdit, setSelectedProductForEdit] = useState<Product | null>(null);
+
+  // --- FAST ACTION: REDIRECT DIRECTLY TO QUICK SALES TERMINAL ---
+  const handleOpenNewBill = () => {
+    setActiveTab('dashboard');
+    setTimeout(() => {
+      const section = document.getElementById('quick-sales-terminal-section');
+      if (section) {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      const searchInput = document.getElementById('pos-terminal-search-input') as HTMLInputElement;
+      if (searchInput) {
+        searchInput.focus();
+        searchInput.select?.();
+      }
+    }, 80);
+  };
+
+  // Keyboard shortcut F2 to quickly open and focus POS billing
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        handleOpenNewBill();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const clearSelectedProductForEdit = () => {
+    setSelectedProductForEdit(null);
+  };
+
+  // --- PORTABILITY EXPORT & IMPORT BACKUP SYSTEM ---
+  const handleExportBackup = () => {
+    try {
+      const backupData = {
+        app: "AccessoryPro",
+        version: "2.5.0",
+        timestamp: new Date().toISOString(),
+        categories,
+        products,
+        transactions,
+        frpRecords
+      };
+      const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(
+        JSON.stringify(backupData, null, 2)
+      )}`;
+      const downloadAnchor = document.createElement('a');
+      downloadAnchor.setAttribute("href", jsonString);
+      downloadAnchor.setAttribute("download", `ShivajiMobile_Desktop_Backup_${new Date().toISOString().slice(0,10)}.json`);
+      document.body.appendChild(downloadAnchor);
+      downloadAnchor.click();
+      downloadAnchor.remove();
+      
+      alert("✅ Cockpit Backup file successfully exported! Store this safely. (सफलतापूर्वक बैकअप फ़ाइल डाउनलोड हो गई!)");
+    } catch (err) {
+      alert("❌ Backup export failed.");
+    }
+  };
+
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const fileContent = event.target?.result as string;
+        const backup = JSON.parse(fileContent);
+        
+        if (backup && (backup.products || backup.transactions || backup.categories || backup.frpRecords)) {
+          restoreDatabase(
+            backup.categories || [],
+            backup.products || [],
+            backup.transactions || [],
+            backup.frpRecords || []
+          );
+          alert("🎉 System restored successfully from JSON backup! (बैकअप से डेटा सफलतापूर्वक रीस्टोर हो गया!)");
+        } else {
+          alert("❌ Invalid backup file format! (गलत बैकअप फाइल फॉर्मेट है)");
+        }
+      } catch (err) {
+        alert("❌ Failed to parse backup file!");
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  return (
+    <div className={`min-h-screen w-full max-w-full overflow-x-hidden ${themeMode === 'slate' ? 'theme-slate' : 'theme-obsidian'} bg-[#07080B] text-[#E2E8F0] flex flex-col selection:bg-[#5B8DEF]/30 relative font-sans transition-colors duration-200`}>
+      {/* BACKGROUND DECORATIONS (Cockpit Ambient) */}
+      <div className="fixed top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[#171A24]/50 via-[#07080B] to-[#07080B] pointer-events-none -z-10"></div>
+      
+      {/* ========================================================= */}
+      {/* UNIFIED RESPONSIVE HEADER & TOP NAVIGATION */}
+      {/* ========================================================= */}
+      <header className="sticky top-0 w-full bg-[#0F1117]/95 backdrop-blur-md border-b border-[#202533] z-40 flex flex-col shadow-lg select-none">
+        <div className="w-full px-2.5 sm:px-6 md:px-8 lg:px-10 py-2 flex items-center justify-between gap-2 min-w-0">
+          {/* Logo / Branding */}
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 bg-black/60 border border-orange-500/40 rounded-full flex items-center justify-center p-0.5 shadow-[0_0_15px_rgba(249,115,22,0.25)] overflow-hidden">
+              <img 
+                src="/logo.png" 
+                alt="Shivaji Mobile Logo" 
+                className="w-full h-full object-contain" 
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-white tracking-wide uppercase flex items-center gap-1 whitespace-nowrap">
+                SHIVAJI<span className="text-orange-500">MOBILE</span>
+              </h1>
+              <p className="text-[9px] font-mono text-gray-400 uppercase tracking-widest font-bold hidden sm:block">Repair • Accessories • Software</p>
+            </div>
+          </div>
+
+          {/* Center Tabs: Shown on wide desktop (xl+), tablets & mobile use bottom floating dock */}
+          <nav className="hidden xl:flex items-center gap-1 bg-[#171A24]/60 border border-[#202533]/50 p-1 rounded-xl shrink-0">
+            {/* TAB 1: DASHBOARD */}
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+                activeTab === 'dashboard' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <LayoutDashboard size={14} />
+              <span className="text-xs font-mono uppercase tracking-wider">Dashboard</span>
+            </button>
+
+            {/* TAB 2: INVENTORY */}
+            <button
+              onClick={() => setActiveTab('inventory')}
+              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+                activeTab === 'inventory' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Package size={14} />
+              <span className="text-xs font-mono uppercase tracking-wider">Inventory</span>
+            </button>
+
+            {/* TAB 3: SOFTWARE */}
+            <button
+              onClick={() => setActiveTab('frp')}
+              className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer relative ${
+                activeTab === 'frp' 
+                  ? 'bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-extrabold shadow-md' 
+                  : 'text-[#2DD4BF]/90 hover:text-[#2DD4BF] hover:bg-[#2DD4BF]/10'
+              }`}
+            >
+              <ShieldCheck size={14} className={activeTab === 'frp' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'} />
+              <span className="text-xs font-mono uppercase tracking-wider">Software</span>
+              <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
+                activeTab === 'frp' ? 'bg-[#0F1117]/20 text-[#0F1117]' : 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
+              }`}>
+                {frpRecords.length}
+              </span>
+            </button>
+
+            {/* TAB 4: LEDGER */}
+            <button
+              onClick={() => setActiveTab('history')}
+              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+                activeTab === 'history' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <History size={14} />
+              <span className="text-xs font-mono uppercase tracking-wider">Ledger</span>
+            </button>
+
+            {/* TAB 5: MARKETING */}
+            <button
+              onClick={() => setActiveTab('marketing')}
+              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+                activeTab === 'marketing' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Megaphone size={14} />
+              <span className="text-xs font-mono uppercase tracking-wider">Marketing</span>
+            </button>
+          </nav>
+
+          {/* Right Actions (Auth, Owner/Lock, and Desktop Sync/Theme Tools) */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Desktop/Tablet Cloud Sync Status (Truthful Google Account Multi-Device Sync) */}
+            <button
+              type="button"
+              onClick={handleManualCloudSync}
+              disabled={cloudSyncState === 'syncing'}
+              className="hidden sm:flex items-center gap-1.5 bg-[#171A24] hover:bg-[#202533] px-2.5 py-1 border border-[#202533] rounded-lg text-gray-300 transition-colors cursor-pointer"
+              title={isGoogleAuth ? "Cloud Sync Active via Google Account (Click to sync now)" : "Local SQLite Mode — Sign in with Google on both devices for live cloud sync"}
+            >
+              <span className="relative flex h-1.5 w-1.5 shrink-0">
+                {isGoogleAuth && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2DD4BF] opacity-75"></span>
+                )}
+                <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
+                  cloudSyncState === 'error'
+                    ? 'bg-rose-400'
+                    : isGoogleAuth
+                    ? 'bg-[#2DD4BF]'
+                    : 'bg-amber-400'
+                }`}></span>
+              </span>
+              <span className={`text-[9px] font-mono font-bold tracking-wider uppercase ${
+                cloudSyncState === 'error'
+                  ? 'text-rose-400'
+                  : isGoogleAuth
+                  ? 'text-[#2DD4BF]'
+                  : 'text-amber-300'
+              }`}>
+                {cloudSyncState === 'syncing'
+                  ? 'SYNCING...'
+                  : cloudSyncState === 'synced'
+                  ? 'SYNCED ✓'
+                  : cloudSyncState === 'error'
+                  ? 'SYNC ERR'
+                  : isGoogleAuth
+                  ? 'CLOUD LIVE'
+                  : 'LOCAL ONLY'}
+              </span>
+            </button>
+
+            {/* JSON Portability Suite (Admin-only Import) */}
+            {isAdmin && (
+              <div className="hidden sm:flex items-center bg-[#171A24] border border-[#202533] p-1 rounded-lg text-gray-400">
+                <label className="p-0.5 hover:bg-[#202533] rounded hover:text-white transition-colors cursor-pointer" title="Import JSON backup (Admin only)">
+                  <Upload size={12} />
+                  <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
+                </label>
+              </div>
+            )}
+
+            {/* BENTO HUD DUAL THEME TOGGLE (Desktop/Tablet inline; Mobile in sub-bar below) */}
+            <div className="hidden sm:flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none" title="Bento HUD Theme: Obsidian vs Slate">
+              <button
+                type="button"
+                onClick={() => handleSetTheme('obsidian')}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                  themeMode === 'obsidian'
+                    ? 'bg-black text-cyan-300 font-bold shadow-sm border border-cyan-500/40'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+                title="Switch to Obsidian Stealth HUD Theme (डार्क ऑब्सीडियन)"
+              >
+                <Moon size={11} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-gray-400'} />
+                <span className="hidden md:inline">Obsidian</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetTheme('slate')}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                  themeMode === 'slate'
+                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-sm border border-sky-400/50'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+                title="Switch to Slate Aerospace HUD Theme (स्लेट नेवी)"
+              >
+                <Layers size={11} className={themeMode === 'slate' ? 'text-sky-300' : 'text-gray-400'} />
+                <span className="hidden md:inline">Slate</span>
+              </button>
+            </div>
+
+            {/* User Session Info (Google Login / Logout — compact on mobile) */}
+            {isGoogleAuth && user ? (
+              <div className="flex items-center gap-1.5 sm:gap-2 bg-[#171A24] px-1.5 sm:px-2.5 py-1 border border-[#202533] rounded-xl shrink-0">
+                <div className="hidden md:flex flex-col text-right">
+                  <span className="text-[10px] font-bold text-white uppercase truncate max-w-[100px] block">
+                    {user.displayName || user.email?.split('@')[0]}
+                  </span>
+                  <span className="text-[7px] font-mono text-[#2DD4BF] uppercase block tracking-wider font-bold">Cloud Connected</span>
+                </div>
+                <button 
+                  onClick={() => { if(window.confirm("Logout from Google account?")) fbLogout(); }}
+                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-[#0F1117] hover:bg-rose-500/10 border border-[#202533] rounded-lg text-gray-300 hover:text-rose-400 transition-all cursor-pointer"
+                  title="Logout from Google"
+                >
+                  <LogOut size={12} className="shrink-0" />
+                  <span className="text-[10px] font-mono font-bold uppercase sm:hidden">Logout</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleLoginClick}
+                className="text-[10px] font-mono font-bold bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 border border-[#5B8DEF]/30 px-2 sm:px-3 py-1.5 rounded-xl text-white transition-colors flex items-center gap-1 sm:gap-1.5 active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
+                title="Sign in with Google Account"
+              >
+                <LogIn size={12} className="text-[#5B8DEF] shrink-0" />
+                <span className="hidden sm:inline">GOOGLE</span>
+                <span>LOGIN</span>
+              </button>
+            )}
+
+            {/* User Session & Role Cockpit (Owner / Staff + Lock — compact on mobile) */}
+            <div className="flex items-center gap-1 sm:gap-1.5 bg-[#171A24] border border-[#202533] p-0.5 sm:p-1 rounded-xl shrink-0">
+              <button
+                onClick={() => {
+                  if (isAdmin) {
+                    setShowUserModal(true);
+                  } else {
+                    setShowPinLockModal(true);
+                  }
+                }}
+                className={`flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-mono font-bold transition-all cursor-pointer ${
+                  isAdmin 
+                    ? 'bg-orange-500/15 text-orange-400 border border-orange-500/40 hover:bg-orange-500/25' 
+                    : 'bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/40 hover:bg-[#5B8DEF]/25'
+                }`}
+                title={isAdmin ? "Manage Users & Security" : "Switch User (PIN Required)"}
+              >
+                <span className="leading-none">{isAdmin ? '👑' : '👤'}</span>
+                <span className="truncate max-w-[48px] min-[390px]:max-w-[64px] sm:max-w-[90px]">{activeUser.name.split(' ')[0]}</span>
+              </button>
+
+              <button
+                onClick={() => setIsLocked(true)}
+                className="p-1 sm:p-1.5 text-gray-400 hover:text-orange-400 hover:bg-[#202533] rounded-lg transition-colors cursor-pointer shrink-0"
+                title="Lock Counter Screen"
+              >
+                <Lock size={12} className="sm:w-[13px] sm:h-[13px]" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Mobile Secondary Utility Bar (Sync + Bento HUD Theme Toggle — prevents top bar horizontal overflow) */}
+        <div className="sm:hidden w-full border-t border-[#202533]/80 px-2.5 py-1.5 flex items-center justify-between gap-2 bg-[#0F1117]/95">
+          {/* Mobile Cloud Sync Status */}
+          <button
+            type="button"
+            onClick={handleManualCloudSync}
+            disabled={cloudSyncState === 'syncing'}
+            className="flex items-center gap-1.5 bg-[#171A24] px-2 py-1 border border-[#202533] rounded-lg text-gray-300 min-w-0 cursor-pointer"
+            title={isGoogleAuth ? "Tap to sync local database to Google Cloud" : "Sign in with Google for multi-device cloud sync"}
+          >
+            <span className="relative flex h-1.5 w-1.5 shrink-0">
+              {isGoogleAuth && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2DD4BF] opacity-75"></span>
+              )}
+              <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
+                cloudSyncState === 'error'
+                  ? 'bg-rose-400'
+                  : isGoogleAuth
+                  ? 'bg-[#2DD4BF]'
+                  : 'bg-amber-400'
+              }`}></span>
+            </span>
+            <span className={`text-[9px] font-mono font-bold tracking-wider uppercase truncate ${
+              cloudSyncState === 'error'
+                ? 'text-rose-400'
+                : isGoogleAuth
+                ? 'text-[#2DD4BF]'
+                : 'text-amber-300'
+            }`}>
+              {cloudSyncState === 'syncing'
+                ? 'SYNCING...'
+                : cloudSyncState === 'synced'
+                ? 'SYNCED ✓'
+                : cloudSyncState === 'error'
+                ? 'SYNC ERR'
+                : isGoogleAuth
+                ? `CLOUD: ${user?.displayName?.split(' ')[0] || 'LIVE'}`
+                : 'LOCAL MODE'}
+            </span>
+          </button>
+
+          {/* Mobile Bento HUD Theme Switcher */}
+          <div className="flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Bento HUD Theme: Obsidian vs Slate">
+            <button
+              type="button"
+              onClick={() => handleSetTheme('obsidian')}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                themeMode === 'obsidian'
+                  ? 'bg-black text-cyan-300 font-bold shadow-sm border border-cyan-500/40'
+                  : 'text-gray-400 hover:text-gray-200'
+              }`}
+            >
+              <Moon size={10} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-gray-400'} />
+              <span>Obsidian</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetTheme('slate')}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                themeMode === 'slate'
+                  ? 'bg-[#1E293B] text-sky-300 font-bold shadow-sm border border-sky-400/50'
+                  : 'text-gray-400 hover:text-gray-200'
+              }`}
+            >
+              <Layers size={10} className={themeMode === 'slate' ? 'text-sky-300' : 'text-gray-400'} />
+              <span>Slate</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* ========================================================= */}
+      {/* MAIN CONTENT WORKSPACE AREA (Expanded Desktop Canvas) */}
+      {/* ========================================================= */}
+      <div className="flex-1 flex flex-col min-w-0 max-w-none w-full px-2.5 sm:px-6 md:px-8 lg:px-10 py-2.5 sm:py-4">
+
+        {/* Slim Unified Bento HUD Telemetry Strip (Compact, Zero Nested-Box Clutter) */}
+        <div className="bg-[#0F1117]/95 backdrop-blur-md border border-[#202533] rounded-xl px-2.5 sm:px-3.5 py-1.5 mb-2 shadow-sm">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-3">
+            {/* Group 1: Today Sales + Low Stock + Mobile Clock */}
+            <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-3 min-w-0">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                {/* Today Sales */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('history')}
+                  className="flex items-center gap-1.5 text-[11px] font-mono hover:text-emerald-300 transition-colors cursor-pointer shrink-0 group"
+                  title="View today's bills history (IST)"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="text-[10px] text-gray-400 uppercase tracking-wide group-hover:text-gray-300">Today</span>
+                  <span className="font-bold text-white tabular-nums">
+                    {isAdmin ? `₹${todayStats.totalSales.toLocaleString('en-IN')}` : `${todayStats.billCount} Bills`}
+                  </span>
+                  {isAdmin && (
+                    <span className="text-[9px] text-emerald-400/80 font-semibold">
+                      ({todayStats.billCount}b)
+                    </span>
+                  )}
+                </button>
+
+                <span className="h-3.5 w-px bg-[#202533] shrink-0" />
+
+                {/* Low Stock */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('inventory')}
+                  className={`flex items-center gap-1 text-[11px] font-mono transition-colors cursor-pointer shrink-0 ${
+                    todayStats.lowStockCount > 0 ? 'text-amber-300 hover:text-amber-200' : 'text-gray-400 hover:text-gray-200'
+                  }`}
+                  title="View low stock items in Inventory"
+                >
+                  <AlertTriangle size={11} className={todayStats.lowStockCount > 0 ? 'text-amber-400' : 'text-gray-500'} />
+                  <span className="text-[10px] uppercase tracking-wide">Low</span>
+                  <span className={`font-bold tabular-nums ${todayStats.lowStockCount > 0 ? 'text-amber-400' : 'text-gray-300'}`}>
+                    {todayStats.lowStockCount}
+                  </span>
+                </button>
+              </div>
+
+              {/* Mobile / Tablet Clock & Quick Sync on Row 1 right */}
+              <div className="flex lg:hidden items-center gap-2 shrink-0 text-[10px] font-mono text-gray-400 tabular-nums">
+                {isGoogleAuth && user && (
+                  <button
+                    type="button"
+                    onClick={handleManualCloudSync}
+                    disabled={cloudSyncState === 'syncing'}
+                    className="p-1 text-[#5B8DEF] hover:text-white transition-colors cursor-pointer"
+                    title="Push local data to Cloud Firestore"
+                  >
+                    <RefreshCw size={11} className={cloudSyncState === 'syncing' ? 'animate-spin' : ''} />
+                  </button>
+                )}
+                <StatusBarClock />
+              </div>
+            </div>
+
+            <span className="hidden lg:block h-4 w-px bg-[#202533] shrink-0" />
+
+            {/* Group 2: Compact Duration Filter + Revenue + Net Profit */}
+            <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-3 pt-1 lg:pt-0 border-t lg:border-t-0 border-[#202533]/70 min-w-0 flex-wrap sm:flex-nowrap">
+              {/* Sleek Inline Duration Control */}
+              <div className="flex items-center gap-1 bg-[#171A24]/90 border border-[#202533] rounded-md px-1 py-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handlePrevMonth}
+                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                  title="Previous Month"
+                >
+                  <ChevronLeft size={11} />
+                </button>
+                <span className="text-[10px] font-mono font-bold text-[#5B8DEF] uppercase tracking-wide min-w-[24px] text-center">
+                  {monthsList[statsMonth]}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleNextMonth}
+                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                  title="Next Month"
+                >
+                  <ChevronRight size={11} />
+                </button>
+
+                <span className="h-3 w-px bg-[#202533]" />
+
+                <button
+                  type="button"
+                  onClick={handlePrevYear}
+                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
+                  title="Previous Year"
+                >
+                  <ChevronLeft size={10} />
+                </button>
+                <span className="text-[10px] font-mono font-semibold text-gray-300 px-0.5 tabular-nums">
+                  {statsYear}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleNextYear}
+                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
+                  title="Next Year"
+                >
+                  <ChevronRight size={10} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStatsFilterMode(prev => prev === 'all' ? 'monthly' : 'all')}
+                  className={`ml-0.5 px-1.5 py-0.2 rounded text-[9px] font-mono uppercase font-bold transition-colors cursor-pointer ${
+                    statsFilterMode === 'all'
+                      ? 'bg-[#5B8DEF] text-[#0F1117]'
+                      : 'text-gray-400 hover:text-white bg-[#0F1117]'
+                  }`}
+                  title="Toggle All-time vs Monthly stats"
+                >
+                  {statsFilterMode === 'all' ? 'All' : 'Mon'}
+                </button>
+              </div>
+
+              {/* Revenue & Profit Telemetry */}
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <div
+                  className="flex items-center gap-1 text-[11px] font-mono shrink-0"
+                  title={`Total Revenue for ${statsFilterMode === 'all' ? 'All Time' : `${monthsList[statsMonth]} ${statsYear}`}`}
+                >
+                  <TrendingUp size={11} className="text-[#5B8DEF] shrink-0" />
+                  <span className="text-[10px] text-gray-400 uppercase">Rev</span>
+                  <span className="font-bold text-white tabular-nums">
+                    ₹{durationStats.revenue.toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                {isAdmin && (
+                  <>
+                    <span className="h-3.5 w-px bg-[#202533] shrink-0" />
+                    <div
+                      className="flex items-center gap-1 text-[11px] font-mono shrink-0"
+                      title={`Net Profit for ${statsFilterMode === 'all' ? 'All Time' : `${monthsList[statsMonth]} ${statsYear}`} (Margin: ${durationStats.margin.toFixed(0)}%)`}
+                    >
+                      <IndianRupee size={11} className="text-[#2DD4BF] shrink-0" />
+                      <span className="text-[10px] text-gray-400 uppercase">Profit</span>
+                      <span className="font-bold text-[#2DD4BF] tabular-nums">
+                        ₹{durationStats.netProfit.toLocaleString('en-IN')}
+                      </span>
+                      <span className="text-[9px] text-gray-400 hidden sm:inline tabular-nums">
+                        ({durationStats.margin.toFixed(0)}%)
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Desktop Right: Cloud Push + Live Clock */}
+            <div className="hidden lg:flex items-center gap-2.5 shrink-0 ml-auto">
+              {isGoogleAuth && user && (
+                <button
+                  type="button"
+                  onClick={handleManualCloudSync}
+                  disabled={cloudSyncState === 'syncing'}
+                  className="flex items-center gap-1 px-2 py-0.5 bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 border border-[#5B8DEF]/30 rounded-md text-[10px] text-gray-200 font-mono transition-colors active:scale-95 cursor-pointer"
+                  title="Push local database to Cloud Firestore"
+                >
+                  <RefreshCw size={10} className={`text-[#5B8DEF] ${cloudSyncState === 'syncing' ? 'animate-spin' : ''}`} />
+                  <span>{cloudSyncState === 'syncing' ? 'SYNCING' : cloudSyncState === 'synced' ? 'SYNCED' : 'SYNC'}</span>
+                </button>
+              )}
+              <span className="h-3.5 w-px bg-[#202533]" />
+              <div className="text-[11px] font-mono text-gray-300 tabular-nums">
+                <StatusBarClock />
+              </div>
+            </div>
+          </div>
+
+          {/* Inline Firebase Auth Error Banner (Replaces blocking browser alert) */}
+          {authError && (
+            <div className="mt-1.5 pt-1.5 border-t border-rose-500/30 flex items-center gap-2 text-[10px] font-mono text-rose-300">
+              <AlertTriangle size={12} className="text-rose-400 shrink-0" />
+              <span className="truncate">{authError}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Dynamic Display Canvas */}
+        <main className="flex-1 bg-[#0F1117] border border-[#202533]/80 rounded-[20px] sm:rounded-[24px] shadow-2xl flex flex-col overflow-hidden min-h-[500px]">
+
+          {/* Core View Canvas Container */}
+          <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-3 sm:py-4 space-y-4 pb-24 xl:pb-4">
+            {activeTab === 'dashboard' && (
+              <DashboardView
+                isAdmin={isAdmin}
+                products={products}
+                transactions={transactions}
+                categories={categories}
+                addTransaction={addTransaction}
+                updateProduct={updateProduct}
+                setActiveTab={setActiveTab}
+                setSelectedProductForEdit={setSelectedProductForEdit}
+                restoreDatabase={restoreDatabase}
+                markAsSynced={markAsSynced}
+                // Local SQLite DB Props
+                snapshots={snapshots}
+                dbStats={dbStats}
+                createManualSnapshot={createManualSnapshot}
+                restoreFromSnapshot={restoreFromSnapshot}
+                removeSnapshot={removeSnapshot}
+                exportLocalBackup={exportLocalBackup}
+                exportEncryptedBackup={exportEncryptedBackup}
+                restoreEncryptedBackup={restoreEncryptedBackup}
+                checkDbIntegrity={checkDbIntegrity}
+                // Firebase Props
+                user={user}
+                fbLoading={fbLoading}
+                fbCategories={fbCategories}
+                fbProducts={fbProducts}
+                fbTransactions={fbTransactions}
+                fbLogin={handleLoginClick}
+                fbLogout={fbLogout}
+                pushLocalToCloud={pushLocalToCloud}
+                // Duration & Financial Filter Props
+                selectedMonth={statsMonth}
+                setSelectedMonth={setStatsMonth}
+                selectedYear={statsYear}
+                setSelectedYear={setStatsYear}
+                filterMode={statsFilterMode}
+                setFilterMode={setStatsFilterMode}
+              />
+            )}
+
+            {activeTab === 'frp' && (
+              <FrpRegisterView
+                isAdmin={isAdmin}
+                frpRecords={frpRecords}
+                addFrpRecord={addFrpRecord}
+                updateFrpRecord={updateFrpRecord}
+                deleteFrpRecord={deleteFrpRecord}
+              />
+            )}
+
+            {activeTab === 'inventory' && (
+              <InventoryView
+                isAdmin={isAdmin}
+                products={products}
+                categories={categories}
+                addProduct={addProduct}
+                updateProduct={updateProduct}
+                deleteProduct={deleteProduct}
+                addNewCategory={addNewCategory}
+                updateCategory={updateCategory}
+                deleteCategory={deleteCategory}
+                addTransaction={addTransaction}
+                selectedProductForEdit={selectedProductForEdit}
+                clearSelectedProductForEdit={clearSelectedProductForEdit}
+              />
+            )}
+
+            {activeTab === 'history' && (
+              <HistoryView
+                isAdmin={isAdmin}
+                transactions={transactions}
+                categories={categories}
+                products={products}
+                deleteTransaction={deleteTransaction}
+                clearAllTransactions={() => {
+                  if (!isAdmin) return;
+                  if (window.confirm("⚠️ This will permanently wipe all transaction history from local & cloud storage. Proceed?")) {
+                    clearAllTransactions();
+                  }
+                }}
+                addTransaction={addTransaction}
+              />
+            )}
+
+            {activeTab === 'marketing' && (
+              <MarketingView
+                transactions={transactions}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* ========================================================= */}
+      {/* MOBILE & TABLET BOTTOM NAVIGATION BAR (Visible below xl) */}
+      {/* ========================================================= */}
+      <nav className="xl:hidden fixed bottom-3 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[480px] bg-[#0F1117]/95 backdrop-blur-lg border border-[#202533] py-1.5 px-2 flex justify-around items-center select-none z-40 rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.7)] border-t border-white/5">
+        {/* TAB 1: DASHBOARD */}
+        <button
+          onClick={() => setActiveTab('dashboard')}
+          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+            activeTab === 'dashboard' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+          }`}
+        >
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'dashboard' ? 'bg-[#5B8DEF]/10' : ''}`}>
+            <LayoutDashboard size={18} />
+          </div>
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Home</span>
+          {activeTab === 'dashboard' && (
+            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
+          )}
+        </button>
+
+        {/* TAB 2: INVENTORY */}
+        <button
+          onClick={() => setActiveTab('inventory')}
+          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+            activeTab === 'inventory' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+          }`}
+        >
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'inventory' ? 'bg-[#5B8DEF]/10' : ''}`}>
+            <Package size={18} />
+          </div>
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Inventory</span>
+          {activeTab === 'inventory' && (
+            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
+          )}
+        </button>
+
+        {/* TAB 3: SOFTWARE */}
+        <button
+          onClick={() => setActiveTab('frp')}
+          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+            activeTab === 'frp' ? 'text-[#2DD4BF]' : 'text-gray-500 hover:text-[#2DD4BF]'
+          }`}
+        >
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'frp' ? 'bg-[#2DD4BF]/10' : ''}`}>
+            <ShieldCheck size={18} />
+          </div>
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Software</span>
+          {activeTab === 'frp' && (
+            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#2DD4BF] shadow-[0_0_8px_#2DD4BF]"></span>
+          )}
+        </button>
+
+        {/* TAB 4: LEDGER HISTORY */}
+        <button
+          onClick={() => setActiveTab('history')}
+          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+            activeTab === 'history' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+          }`}
+        >
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'history' ? 'bg-[#5B8DEF]/10' : ''}`}>
+            <History size={18} />
+          </div>
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Ledger</span>
+          {activeTab === 'history' && (
+            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
+          )}
+        </button>
+
+        {/* TAB 5: MARKETING */}
+        <button
+          onClick={() => setActiveTab('marketing')}
+          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+            activeTab === 'marketing' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+          }`}
+        >
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'marketing' ? 'bg-[#5B8DEF]/10' : ''}`}>
+            <Megaphone size={18} />
+          </div>
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Market</span>
+          {activeTab === 'marketing' && (
+            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
+          )}
+        </button>
+      </nav>
+
+      {/* ========================================================= */}
+      {/* SECURITY LOCK & USER MANAGEMENT MODALS */}
+      {/* ========================================================= */}
+      <PinLockModal
+        isOpen={isLocked || showPinLockModal}
+        isInitialLock={isLocked}
+        onSuccess={(unlockedUser) => {
+          setActiveUser(unlockedUser);
+          setIsLocked(false);
+          setShowPinLockModal(false);
+        }}
+        onClose={() => {
+          if (!isLocked) setShowPinLockModal(false);
+        }}
+      />
+
+      <UserManagementModal
+        isOpen={showUserModal}
+        onClose={() => setShowUserModal(false)}
+        onUserSwitched={(newUser) => {
+          setActiveUser(newUser);
+        }}
+        onRequestPinUnlock={() => setShowPinLockModal(true)}
+      />
+    </div>
+  );
+}

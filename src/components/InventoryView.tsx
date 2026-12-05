@@ -1,0 +1,1823 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { Product, Category, MOBILE_BRANDS, FOLDER_QUALITIES, FolderVariant, Transaction } from '../types';
+import { CategoryIcon } from './CategoryIcon';
+import { 
+  Search, 
+  Plus, 
+  Edit3, 
+  Trash2, 
+  AlertTriangle, 
+  CheckCircle, 
+  X, 
+  PlusCircle, 
+  Info,
+  Layers,
+  Sparkles,
+  Zap,
+  Cable,
+  Headphones,
+  Smartphone,
+  ChevronDown,
+  Database
+} from 'lucide-react';
+
+interface InventoryViewProps {
+  isAdmin?: boolean;
+  products: Product[];
+  categories: Category[];
+  addProduct: (product: Omit<Product, 'id' | 'lastUpdated'>) => Product;
+  updateProduct: (id: string, updatedFields: Partial<Product>) => void;
+  deleteProduct: (id: string) => void;
+  addNewCategory: (name: string, icon: string, gradientFrom: string, gradientTo: string) => Category | null;
+  updateCategory?: (key: string, updatedFields: Partial<Category>) => void;
+  deleteCategory?: (key: string) => void;
+  addTransaction: (tx: Omit<Transaction, 'id'> & { date?: string; skipProductQuantityUpdate?: boolean }) => Transaction;
+  selectedProductForEdit?: Product | null;
+  clearSelectedProductForEdit?: () => void;
+}
+
+const NATIVE_ICONS = [
+  { name: 'Zap', label: 'Charger Zap' },
+  { name: 'Cable', label: 'Cable Wired' },
+  { name: 'Headphones', label: 'Headphones/Audio' },
+  { name: 'Smartphone', label: 'Phone Cover' },
+  { name: 'Layers', label: 'Other Pile' },
+  { name: 'Tablet', label: 'Tablet Guard' },
+  { name: 'Battery', label: 'Power Battery' },
+  { name: 'Speaker', label: 'Acoustics' },
+  { name: 'Bluetooth', label: 'Bluetooth Device' },
+  { name: 'Sparkles', label: 'Premium Glass' }
+];
+
+const PRESET_GRADIENTS = [
+  { from: '#F59E0B', to: '#EF4444', label: 'Sunset Fire' },
+  { from: '#3B82F6', to: '#06B6D4', label: 'Neon Cyber' },
+  { from: '#A855F7', to: '#EC4899', label: 'Cosmic Magenta' },
+  { from: '#10B981', to: '#14B8A6', label: 'Teal Aurora' },
+  { from: '#6366F1', to: '#8B5CF6', label: 'Neon Indigo' },
+  { from: '#EF4444', to: '#7F1D1D', label: 'Crimson Hazard' },
+  { from: '#10B981', to: '#047857', label: 'Forest Mint' }
+];
+
+const COMMON_COMBOS = [
+  {
+    brand: "Samsung",
+    primaryModel: "A15",
+    compatibleModels: ["M15", "F15", "A15 5G"],
+    comboName: "Samsung A15 / M15 / F15 Combo"
+  },
+  {
+    brand: "Samsung",
+    primaryModel: "M12",
+    compatibleModels: ["F12", "A12", "M127"],
+    comboName: "Samsung M12 / F12 / A12 Combo"
+  },
+  {
+    brand: "Realme",
+    primaryModel: "Realme 5",
+    compatibleModels: ["Realme 5s", "Realme 5i", "Realme C3", "Oppo A8", "Oppo A31 (2020)", "Narzo 10A", "Narzo 20A"],
+    comboName: "Realme 5 / 5i / 5s / C3 Universal Combo"
+  },
+  {
+    brand: "Oppo",
+    primaryModel: "Oppo A12",
+    compatibleModels: ["Oppo A5s", "Oppo A7", "Realme C2", "Oppo A11k"],
+    comboName: "Oppo A12 / A5s / A7 / Realme C2 Combo"
+  },
+  {
+    brand: "Xiaomi",
+    primaryModel: "Redmi 8",
+    compatibleModels: ["Redmi 8A", "Redmi 8A Dual"],
+    comboName: "Redmi 8 / Redmi 8A / Redmi 8A Dual Combo"
+  },
+  {
+    brand: "Vivo",
+    primaryModel: "Vivo Y11",
+    compatibleModels: ["Vivo Y12", "Vivo Y15", "Vivo Y17", "Vivo Y12i", "Vivo U10"],
+    comboName: "Vivo Y11 / Y12 / Y15 / Y17 Universal Combo"
+  },
+  {
+    brand: "Xiaomi",
+    primaryModel: "Redmi 9",
+    compatibleModels: ["Redmi 9 Prime", "Poco M2"],
+    comboName: "Redmi 9 / Redmi 9 Prime / Poco M2 Combo"
+  },
+  {
+    brand: "Poco",
+    primaryModel: "Poco M3",
+    compatibleModels: ["Redmi 9 Power", "Redmi Note 9 4G"],
+    comboName: "Poco M3 / Redmi 9 Power / Note 9 4G Combo"
+  },
+  {
+    brand: "Realme",
+    primaryModel: "Realme C11",
+    compatibleModels: ["Realme C12", "Realme C15", "Realme Narzo 20", "Realme C11 (2021)"],
+    comboName: "Realme C11 / C12 / C15 Universal Combo"
+  },
+  {
+    brand: "Oppo",
+    primaryModel: "Oppo A53 (2020)",
+    compatibleModels: ["Realme 7i", "Oppo A32", "Oppo A33 (2020)"],
+    comboName: "Oppo A53 / Realme 7i Combo"
+  },
+  {
+    brand: "Samsung",
+    primaryModel: "A30",
+    compatibleModels: ["A50", "A50s", "M30", "A30s"],
+    comboName: "Samsung A30 / A50 / A50s / M30 Combo"
+  },
+  {
+    brand: "Infinix",
+    primaryModel: "Hot 9",
+    compatibleModels: ["Hot 9 Pro", "Smart 5", "Hot 10 Play"],
+    comboName: "Infinix Hot 9 / Hot 9 Pro / Smart 5 Combo"
+  }
+];
+
+export const InventoryView: React.FC<InventoryViewProps> = ({
+  isAdmin = false,
+  products,
+  categories,
+  addProduct,
+  updateProduct,
+  deleteProduct,
+  addNewCategory,
+  updateCategory,
+  deleteCategory,
+  addTransaction,
+  selectedProductForEdit,
+  clearSelectedProductForEdit
+}) => {
+  const canManage = isAdmin;
+
+  const cleanNumberInput = (val: string) => {
+    if (val.length > 1 && val.startsWith('0') && !val.startsWith('0.')) {
+      return val.replace(/^0+/, '');
+    }
+    return val;
+  };
+
+  // --- SEARCH AND CHIPS FILTERS ---
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>('all');
+
+  // --- ADD / EDIT PRODUCT FORM STATE ---
+  const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  
+  const [prodName, setProdName] = useState<string>('');
+  const [prodSku, setProdSku] = useState<string>('');
+  const [prodCategory, setProdCategory] = useState<string>('charger');
+  const [prodQuantity, setProdQuantity] = useState<string>('10');
+  const [prodCost, setProdCost] = useState<string>('100');
+  const [prodMinPrice, setProdMinPrice] = useState<string>(''); // string to support blank
+  const [prodRecPrice, setProdRecPrice] = useState<string>('199');
+  const [prodWarranty, setProdWarranty] = useState<string>(''); // in months
+  
+  // Folder specific states
+  const [isFolder, setIsFolder] = useState<boolean>(false);
+  const [prodBrand, setProdBrand] = useState<string>(MOBILE_BRANDS[0]);
+  const [prodPrimaryModel, setProdPrimaryModel] = useState<string>('');
+  const [prodCompatibility, setProdCompatibility] = useState<string>('');
+  const [prodVariants, setProdVariants] = useState<FolderVariant[]>([]);
+
+  const [statusMessage, setStatusMessage] = useState<string>('');
+
+  // --- RESTOCK FORM STATE ---
+  const [isRestockOpen, setIsRestockOpen] = useState<boolean>(false);
+  const [restockProduct, setRestockProduct] = useState<Product | null>(null);
+  const [restockQty, setRestockQty] = useState<string>('10');
+  const [restockPrice, setRestockPrice] = useState<string>('150');
+  const [restockDate, setRestockDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [restockNotes, setRestockNotes] = useState<string>('');
+  const [restockVariantIndex, setRestockVariantIndex] = useState<number>(0);
+  
+  // Custom new variant sub-states
+  const [restockNewQualityName, setRestockNewQualityName] = useState<string>('');
+  const [restockNewColorName, setRestockNewColorName] = useState<string>('Black');
+  const [restockNewSellingPrice, setRestockNewSellingPrice] = useState<string>('');
+
+  // --- UNIVERSAL COMBO COMPATIBILITY MATCHING LOGIC ---
+  const [comboSearchQuery, setComboSearchQuery] = useState<string>('');
+
+  const matchedCombos = useMemo(() => {
+    if (!comboSearchQuery.trim()) return [];
+    const query = comboSearchQuery.toLowerCase().trim();
+
+    const results: Array<{
+      brand: string;
+      primaryModel: string;
+      compatibleModels: string[];
+      comboName: string;
+      isCustom: boolean;
+      existingProduct?: Product;
+    }> = [];
+
+    // Search in preloaded COMMON_COMBOS
+    COMMON_COMBOS.forEach((cc) => {
+      const brandMatch = cc.brand.toLowerCase().includes(query);
+      const modelMatch = cc.primaryModel.toLowerCase().includes(query);
+      const compatMatch = cc.compatibleModels.some(m => m.toLowerCase().includes(query));
+      const comboNameMatch = cc.comboName.toLowerCase().includes(query);
+
+      if (brandMatch || modelMatch || compatMatch || comboNameMatch) {
+        // Look for existing product in products
+        const existing = products.find(p => 
+          p.isFolder && 
+          p.brand?.toLowerCase() === cc.brand.toLowerCase() &&
+          (p.primaryModel?.toLowerCase().includes(cc.primaryModel.toLowerCase()) || 
+           p.compatibility?.some(c => c.toLowerCase().includes(cc.primaryModel.toLowerCase())))
+        );
+
+        results.push({
+          ...cc,
+          isCustom: false,
+          existingProduct: existing
+        });
+      }
+    });
+
+    // Also search custom folder products in user's active products
+    products.forEach((p) => {
+      if (p.isFolder) {
+        const brandMatch = p.brand?.toLowerCase().includes(query);
+        const modelMatch = p.primaryModel?.toLowerCase().includes(query);
+        const compatMatch = p.compatibility?.some(c => c.toLowerCase().includes(query));
+        const nameMatch = p.name.toLowerCase().includes(query);
+
+        if (brandMatch || modelMatch || compatMatch || nameMatch) {
+          const duplicate = results.some(r => r.existingProduct?.id === p.id);
+          if (!duplicate) {
+            results.push({
+              brand: p.brand || '',
+              primaryModel: p.primaryModel || '',
+              compatibleModels: p.compatibility || [],
+              comboName: p.name,
+              isCustom: true,
+              existingProduct: p
+            });
+          }
+        }
+      }
+    });
+
+    return results;
+  }, [comboSearchQuery, products]);
+
+  const handleAddComboToInventory = (brand: string, primaryModel: string, comboName: string, compatModels: string[]) => {
+    setEditingId(null);
+    setProdName(comboName);
+    setProdSku(`SKU-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
+    setProdCategory('folder');
+    setProdQuantity('0');
+    setProdCost('800');
+    setProdMinPrice('');
+    setProdRecPrice('1500');
+    setProdWarranty('3'); // 3 Months default standard warranty for combos
+    setIsFolder(true);
+    setProdBrand(brand);
+    setProdPrimaryModel(primaryModel);
+    setProdCompatibility(compatModels.join(', '));
+    // Pre-fill default folder qualities with zero stock to let them easily edit
+    const defaultVariants: FolderVariant[] = [
+      { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
+      { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
+    ];
+    setProdVariants(defaultVariants);
+    setIsFormOpen(true);
+    if (clearSelectedProductForEdit) clearSelectedProductForEdit();
+    setStatusMessage(`🔧 Loaded specs for "${comboName}"! Enter your active stock count & costs below.`);
+    setTimeout(() => setStatusMessage(''), 5000);
+  };
+
+  // --- NEW CATEGORY FORM STATE ---
+  const [isCatFormOpen, setIsCatFormOpen] = useState<boolean>(false);
+  const [catName, setCatName] = useState<string>('');
+  const [catIcon, setCatIcon] = useState<string>('Sparkles');
+  const [selectedGradientIdx, setSelectedGradientIdx] = useState<number>(4);
+  const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState<boolean>(false);
+  const [editingCategoryKey, setEditingCategoryKey] = useState<string | null>(null);
+
+  // Synchronize when App commands an edit (e.g. from Dashboard view restock alert)
+  useEffect(() => {
+    if (selectedProductForEdit) {
+      setEditingId(selectedProductForEdit.id);
+      setProdName(selectedProductForEdit.name);
+      setProdSku(selectedProductForEdit.sku);
+      setProdCategory(selectedProductForEdit.categoryKey);
+      setProdQuantity(selectedProductForEdit.quantity.toString());
+      setProdCost(selectedProductForEdit.purchaseCost.toString());
+      setProdMinPrice(selectedProductForEdit.minSellPrice !== null ? selectedProductForEdit.minSellPrice.toString() : '');
+      setProdRecPrice(selectedProductForEdit.recommendedSellPrice.toString());
+      setProdWarranty(selectedProductForEdit.warrantyMonths !== undefined ? selectedProductForEdit.warrantyMonths.toString() : '');
+      setIsFolder(selectedProductForEdit.isFolder || false);
+      setProdBrand(selectedProductForEdit.brand || MOBILE_BRANDS[0]);
+      setProdPrimaryModel(selectedProductForEdit.primaryModel || '');
+      setProdCompatibility(selectedProductForEdit.compatibility?.join(', ') || '');
+      setProdVariants(selectedProductForEdit.variants || []);
+      setIsFormOpen(true);
+    }
+  }, [selectedProductForEdit]);
+
+  // Open Add Form cleanly
+  const openAddForm = () => {
+    setEditingId(null);
+    setProdName('');
+    setProdSku(`SKU-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
+    setProdCategory(categories[0]?.key || 'charger');
+    setProdQuantity('10');
+    setProdCost('150');
+    setProdMinPrice('');
+    setProdRecPrice('299');
+    setProdWarranty('');
+    setIsFolder(false);
+    setProdBrand(MOBILE_BRANDS[0]);
+    setProdPrimaryModel('');
+    setProdCompatibility('');
+    setProdVariants([]);
+    setIsFormOpen(true);
+    if (clearSelectedProductForEdit) clearSelectedProductForEdit();
+  };
+
+  const handleCloseForm = () => {
+    setIsFormOpen(false);
+    setEditingId(null);
+    setProdWarranty('');
+    if (clearSelectedProductForEdit) clearSelectedProductForEdit();
+  };
+
+  const handleOpenRestock = (p: Product) => {
+    setRestockProduct(p);
+    setRestockQty('10');
+    setRestockDate(new Date().toISOString().split('T')[0]);
+    setRestockNotes('');
+    
+    if (p.isFolder && p.variants && p.variants.length > 0) {
+      setRestockVariantIndex(0);
+      setRestockPrice(p.variants[0].costPrice.toString());
+      setRestockNewSellingPrice(p.variants[0].sellingPrice.toString());
+    } else {
+      setRestockVariantIndex(0);
+      setRestockPrice(p.purchaseCost.toString());
+      setRestockNewSellingPrice(p.recommendedSellPrice.toString());
+    }
+    
+    setRestockNewQualityName('');
+    setRestockNewColorName('Black');
+    setIsRestockOpen(true);
+    setIsFormOpen(false); // Close edit drawer if open
+  };
+
+  const handleSaveRestock = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restockProduct) return;
+
+    const qty = parseInt(restockQty) || 0;
+    const price = parseFloat(restockPrice) || 0;
+    const dateVal = restockDate || new Date().toISOString().split('T')[0];
+    
+    // Form timestamp with current local hours/minutes so order is correct in chronological ledger
+    const now = new Date();
+    const isoDateString = new Date(`${dateVal}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`).toISOString();
+
+    if (qty <= 0) {
+      alert("Please enter a valid quantity greater than 0");
+      return;
+    }
+
+    let updatedVariants = restockProduct.variants ? [...restockProduct.variants] : [];
+    let updatedCost = price;
+    let updatedRecPrice = restockProduct.recommendedSellPrice;
+    let updatedQty = restockProduct.quantity + qty;
+    let variantDetailsText = "";
+
+    if (restockProduct.isFolder) {
+      if (restockVariantIndex === -1) {
+        // Adding a new variant
+        const newVar: FolderVariant = {
+          quality: restockNewQualityName.trim() || 'Custom',
+          color: restockNewColorName.trim() || 'Black',
+          costPrice: price,
+          sellingPrice: parseFloat(restockNewSellingPrice) || (price * 1.5),
+          stock: qty
+        };
+        updatedVariants.push(newVar);
+        variantDetailsText = ` (${newVar.quality} - ${newVar.color})`;
+      } else {
+        // Updating an existing variant
+        const targetVar = { ...updatedVariants[restockVariantIndex] };
+        targetVar.stock += qty;
+        targetVar.costPrice = price; // Update cost price to latest purchase
+        if (parseFloat(restockNewSellingPrice)) {
+          targetVar.sellingPrice = parseFloat(restockNewSellingPrice);
+        }
+        updatedVariants[restockVariantIndex] = targetVar;
+        variantDetailsText = ` (${targetVar.quality} - ${targetVar.color})`;
+      }
+
+      // Recompute main stats from variants
+      updatedQty = updatedVariants.reduce((sum, v) => sum + v.stock, 0);
+      updatedCost = Math.min(...updatedVariants.map(v => v.costPrice));
+      updatedRecPrice = Math.max(...updatedVariants.map(v => v.sellingPrice));
+    } else {
+      if (parseFloat(restockNewSellingPrice)) {
+        updatedRecPrice = parseFloat(restockNewSellingPrice);
+      }
+    }
+
+    // 1. Update product state
+    updateProduct(restockProduct.id, {
+      quantity: updatedQty,
+      purchaseCost: updatedCost,
+      recommendedSellPrice: updatedRecPrice,
+      variants: restockProduct.isFolder ? updatedVariants : undefined
+    });
+
+    // 2. Log transaction (Skip automatic stock increment because we manually set it to precise value!)
+    addTransaction({
+      type: 'procurement',
+      productId: restockProduct.id,
+      productName: restockProduct.name + variantDetailsText,
+      categoryKey: restockProduct.categoryKey,
+      quantity: qty,
+      unitPrice: price,
+      date: isoDateString,
+      notes: restockNotes.trim() || `Restock batch refill` + variantDetailsText,
+      skipProductQuantityUpdate: true // MUST set this to true so quantity isn't double-added!
+    });
+
+    setIsRestockOpen(false);
+    setRestockProduct(null);
+    setStatusMessage(`✅ Restocked ${qty} units for "${restockProduct.name}" successfully! Ledger logged.`);
+    setTimeout(() => setStatusMessage(''), 4000);
+  };
+
+  // --- FORM SUBMISSIONS ---
+  const handleSaveProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    let finalName = prodName.trim();
+    if (isFolder) {
+      finalName = finalName || `${prodBrand} ${prodPrimaryModel} Combo`.trim();
+    }
+
+    if (!finalName || !prodSku.trim()) return;
+
+    const parsedQty = parseInt(prodQuantity) || 0;
+    const parsedCost = parseFloat(prodCost) || 0;
+    const minPriceValue = prodMinPrice.trim() !== '' ? parseFloat(prodMinPrice) : null;
+    const parsedRecPrice = parseFloat(prodRecPrice) || 0;
+    const parsedWarranty = prodWarranty.trim() !== '' ? parseInt(prodWarranty) : 0;
+
+    const compatibilityArray = prodCompatibility
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => s !== '');
+
+    // For folders, quantity is the sum of variant stocks
+    const finalQuantity = isFolder 
+      ? prodVariants.reduce((sum, v) => sum + v.stock, 0)
+      : parsedQty;
+
+    // For folders, we can use the lowest cost price for the main overview
+    const finalCost = isFolder && prodVariants.length > 0
+      ? Math.min(...prodVariants.map(v => v.costPrice))
+      : parsedCost;
+
+    const finalRecPrice = isFolder && prodVariants.length > 0
+      ? Math.max(...prodVariants.map(v => v.sellingPrice))
+      : parsedRecPrice;
+
+    const productData: Omit<Product, 'id' | 'lastUpdated'> = {
+      name: finalName,
+      sku: prodSku,
+      categoryKey: isFolder ? 'folder' : prodCategory,
+      quantity: finalQuantity,
+      purchaseCost: finalCost,
+      minSellPrice: minPriceValue,
+      recommendedSellPrice: finalRecPrice,
+      warrantyMonths: parsedWarranty,
+      isFolder,
+      brand: isFolder ? prodBrand : undefined,
+      primaryModel: isFolder ? prodPrimaryModel : undefined,
+      compatibility: isFolder ? compatibilityArray : undefined,
+      variants: isFolder ? prodVariants : undefined
+    };
+
+    if (editingId) {
+      updateProduct(editingId, productData);
+      setStatusMessage(`✅ Asset "${finalName}" successfully updated!`);
+      if (selectedCategoryKey !== 'all' && selectedCategoryKey !== productData.categoryKey) {
+        setSelectedCategoryKey(productData.categoryKey);
+      }
+    } else {
+      const saved = addProduct(productData);
+      setStatusMessage(`✅ Asset "${saved.name}" successfully registered (Stock: ${saved.quantity})!`);
+      if (selectedCategoryKey !== 'all' && selectedCategoryKey !== productData.categoryKey) {
+        setSelectedCategoryKey(productData.categoryKey);
+      }
+    }
+
+    handleCloseForm();
+    setTimeout(() => setStatusMessage(''), 4000);
+  };
+
+  const handleSaveCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!catName.trim()) return;
+
+    const gradient = PRESET_GRADIENTS[selectedGradientIdx];
+
+    if (editingCategoryKey) {
+      if (updateCategory) {
+        updateCategory(editingCategoryKey, {
+          name: catName,
+          icon: catIcon,
+          gradientFrom: gradient.from,
+          gradientTo: gradient.to
+        });
+        setStatusMessage(`Category "${catName}" successfully updated!`);
+        setTimeout(() => setStatusMessage(''), 3000);
+      }
+      setEditingCategoryKey(null);
+      setCatName('');
+    } else {
+      const newCat = addNewCategory(catName, catIcon, gradient.from, gradient.to);
+
+      if (newCat) {
+        setCatName('');
+        setProdCategory(newCat.key);
+        setIsCatFormOpen(false);
+        setStatusMessage(`Category "${newCat.name}" successfully integrated!`);
+        setTimeout(() => setStatusMessage(''), 3000);
+      }
+    }
+  };
+
+  // --- FILTERED PRODUCTS ---
+  const duplicateMatch = useMemo(() => {
+    if (editingId || !prodName.trim()) return null;
+    const targetCat = isFolder ? 'folder' : prodCategory;
+    const norm = prodName.trim().toLowerCase();
+    return products.find(
+      (p) =>
+        p.name.trim().toLowerCase() === norm &&
+        (p.categoryKey || 'other').toLowerCase() === (targetCat || 'other').toLowerCase()
+    );
+  }, [editingId, prodName, prodCategory, isFolder, products]);
+
+  const filteredProducts = useMemo(() => {
+    return products.filter((p) => {
+      // Alphanumeric query search matching Name, SKU, and Category
+      const matchQuery = 
+        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        p.sku.toLowerCase().includes(searchQuery.toLowerCase());
+
+      const matchCategory = selectedCategoryKey === 'all' || p.categoryKey === selectedCategoryKey;
+
+      return matchQuery && matchCategory;
+    });
+  }, [products, searchQuery, selectedCategoryKey]);
+
+  const handleEditClick = (p: Product) => {
+    setEditingId(p.id);
+    setProdName(p.name);
+    setProdSku(p.sku);
+    setProdCategory(p.categoryKey);
+    setProdQuantity(p.quantity.toString());
+    setProdCost(p.purchaseCost.toString());
+    setProdMinPrice(p.minSellPrice !== null ? p.minSellPrice.toString() : '');
+    setProdRecPrice(p.recommendedSellPrice.toString());
+    setProdWarranty(p.warrantyMonths !== undefined ? p.warrantyMonths.toString() : '');
+    setIsFolder(p.isFolder || false);
+    setProdBrand(p.brand || MOBILE_BRANDS[0]);
+    setProdPrimaryModel(p.primaryModel || '');
+    setProdCompatibility(p.compatibility?.join(', ') || '');
+    setProdVariants(p.variants || []);
+    setIsFormOpen(true);
+  };
+
+  const handleDeleteClick = (id: string, name: string) => {
+    deleteProduct(id);
+    setStatusMessage(`Asset "${name}" removed from cockpit ledger.`);
+    setTimeout(() => setStatusMessage(''), 3000);
+  };
+
+  const formatCurrency = (val: number) => {
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      maximumFractionDigits: 0
+    }).format(val);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* STATUS NOTIFICATION ACCENT */}
+      {statusMessage && (
+        <div className="bg-[#5B8DEF]/10 border border-[#5B8DEF] text-white p-3 rounded-xl flex items-center gap-2 animate-bounce">
+          <CheckCircle className="text-[#2DD4BF]" size={16} />
+          <p className="text-xs font-medium font-mono">{statusMessage}</p>
+        </div>
+      )}
+
+      {/* SEARCH BAR & CHIPS HEADER */}
+      <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
+            <input
+              type="text"
+              placeholder="Filter by Name, SKU..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-4 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+            />
+            {searchQuery && (
+              <button 
+                onClick={() => setSearchQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+            {canManage && (
+              <>
+                <button
+                  onClick={() => {
+                    setIsCategoryManagerOpen(!isCategoryManagerOpen);
+                    setIsFormOpen(false);
+                  }}
+                  className={`font-semibold text-xs py-2 px-3 rounded-xl flex items-center gap-1.5 active:scale-[0.98] transition-all border ${
+                    isCategoryManagerOpen 
+                      ? 'bg-[#202636] border-[#5B8DEF] text-white' 
+                      : 'bg-[#0F1117] hover:bg-gray-800 text-gray-300 border-[#202533]'
+                  }`}
+                >
+                  <Layers size={14} /> Categories
+                </button>
+
+                <button
+                  onClick={() => {
+                    openAddForm();
+                    setIsCategoryManagerOpen(false);
+                  }}
+                  className="bg-[#5B8DEF] hover:bg-[#5B8DEF]/80 text-[#0F1117] font-semibold text-xs py-2 px-3 rounded-xl flex items-center gap-1.5 active:scale-[0.98] transition-transform flex-1 sm:flex-initial justify-center"
+                >
+                  <Plus size={16} /> Add Asset
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* LIVE CATEGORY CHIP GROUPING (MODERN COMPACT) */}
+        <div className="pt-1">
+          <span className="block text-[8px] font-mono uppercase tracking-widest text-gray-500 mb-2 ml-1">Asset Filter Sectors</span>
+          <div className="flex gap-1.5 overflow-x-auto pb-2 px-1 -mx-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-gray-800">
+            <button
+              onClick={() => setSelectedCategoryKey('all')}
+              className={`px-2.5 py-1.5 rounded-lg text-[9px] font-bold whitespace-nowrap active:scale-95 transition-all flex items-center gap-1.5 border flex-shrink-0 ${
+                selectedCategoryKey === 'all' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] border-[#5B8DEF] shadow-[0_0_10px_rgba(91,141,239,0.2)]' 
+                  : 'bg-[#0F1117] text-gray-500 border-[#202533] hover:text-white hover:border-gray-700'
+              }`}
+            >
+              <Layers size={9} /> 
+              ALL ASSETS
+              <span className={`text-[8px] px-1 rounded ${selectedCategoryKey === 'all' ? 'bg-black/10 text-black/60' : 'bg-[#1D212E] text-gray-500'}`}>
+                {products.length}
+              </span>
+            </button>
+            {categories.map((c) => {
+              const count = products.filter(p => p.categoryKey === c.key).length;
+              return (
+                <button
+                  key={c.key}
+                  onClick={() => setSelectedCategoryKey(c.key)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[9px] font-bold whitespace-nowrap active:scale-95 transition-all flex items-center gap-1.5 border flex-shrink-0 ${
+                    selectedCategoryKey === c.key
+                      ? 'text-[#0F1117] border-transparent shadow-sm'
+                      : 'bg-[#0F1117] text-gray-500 border-[#202533] hover:text-white hover:border-gray-700'
+                  }`}
+                  style={selectedCategoryKey === c.key ? {
+                    background: `linear-gradient(135deg, ${c.gradientFrom}, ${c.gradientTo})`
+                  } : undefined}
+                >
+                  <CategoryIcon name={c.icon} size={9} className={selectedCategoryKey === c.key ? 'text-[#0F1117]' : ''} />
+                  {c.name.toUpperCase()}
+                  <span className={`text-[8px] px-1 rounded ${selectedCategoryKey === c.key ? 'bg-black/10 text-black/60' : 'bg-[#1D212E] text-gray-500'}`}>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* DYNAMIC POP-UP: CATEGORY MANAGER DRAWER */}
+      {isCategoryManagerOpen && (
+        <div className="bg-[#171A24] border border-[#202533] rounded-2xl p-4 space-y-4 shadow-2xl relative">
+          <button 
+            onClick={() => {
+              setIsCategoryManagerOpen(false);
+              setEditingCategoryKey(null);
+              setCatName('');
+            }}
+            className="absolute top-4 right-4 text-gray-400 hover:text-white active:scale-95"
+          >
+            <X size={18} />
+          </button>
+
+          <div className="border-b border-[#202533] pb-2">
+            <h4 className="font-display font-bold text-white text-sm">
+              Manage System Categories
+            </h4>
+            <p className="text-[10px] text-gray-400 mt-0.5">Create custom product categories with beautiful gradients and custom icons</p>
+          </div>
+
+          {/* LIST OF CATEGORIES */}
+          <div className="space-y-2">
+            <span className="block text-[10px] font-mono uppercase tracking-wider text-gray-400 mb-1">Current Active Categories</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+              {categories.map((cat) => {
+                const count = products.filter(p => p.categoryKey === cat.key).length;
+                const isSystemDefault = ['charger', 'cable', 'headphone', 'cover', 'other'].includes(cat.key);
+                return (
+                  <div 
+                    key={cat.key} 
+                    className="bg-[#0F1117] border border-[#202533] p-2.5 rounded-xl flex items-center justify-between"
+                  >
+                    <div className="flex items-center gap-2">
+                      <div 
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-white"
+                        style={{ background: `linear-gradient(135deg, ${cat.gradientFrom}, ${cat.gradientTo})` }}
+                      >
+                        <CategoryIcon name={cat.icon} size={14} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">{cat.name}</p>
+                        <p className="text-[9px] text-gray-500">{count} products</p>
+                      </div>
+                    </div>
+                    
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCategoryKey(cat.key);
+                          setCatName(cat.name);
+                          setCatIcon(cat.icon);
+                          // find matching gradient idx
+                          const idx = PRESET_GRADIENTS.findIndex(g => g.from === cat.gradientFrom);
+                          if (idx !== -1) setSelectedGradientIdx(idx);
+                        }}
+                        className="p-1 hover:bg-[#1A1F2E] rounded-md text-gray-400 hover:text-[#5B8DEF] transition-colors"
+                        title="Edit Category"
+                      >
+                        <Edit3 size={13} />
+                      </button>
+                      
+                      {!isSystemDefault && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Are you sure you want to delete the "${cat.name}" category? All ${count} products in this category will be automatically moved to the "Other" category.`)) {
+                              deleteCategory?.(cat.key);
+                              setStatusMessage(`Category "${cat.name}" removed successfully.`);
+                              setTimeout(() => setStatusMessage(''), 3000);
+                            }
+                          }}
+                          className="p-1 hover:bg-red-950/30 rounded-md text-gray-400 hover:text-red-400 transition-colors"
+                          title="Delete Category"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* ADD / EDIT CATEGORY FORM */}
+          <form onSubmit={handleSaveCategory} className="bg-[#0F1117] border border-[#202533] p-3.5 rounded-xl space-y-3">
+            <div className="flex justify-between items-center pb-1 border-b border-[#202533]">
+              <span className="text-[11px] font-mono text-[#5B8DEF] font-semibold">
+                {editingCategoryKey ? 'Edit Selected Category' : 'Create Custom Category'}
+              </span>
+              {editingCategoryKey && (
+                <button 
+                  type="button" 
+                  onClick={() => {
+                    setEditingCategoryKey(null);
+                    setCatName('');
+                  }} 
+                  className="text-[10px] text-red-400 hover:underline"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1">Category Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Tempered Glass"
+                  value={catName}
+                  onChange={(e) => setCatName(e.target.value)}
+                  className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                  required
+                />
+              </div>
+
+              {/* Icon selector */}
+              <div>
+                <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1.5">Pick System Signatures</label>
+                <div className="grid grid-cols-5 gap-1">
+                  {NATIVE_ICONS.map((ico) => (
+                    <button
+                      key={ico.name}
+                      type="button"
+                      onClick={() => setCatIcon(ico.name)}
+                      className={`p-1.5 rounded-md flex items-center justify-center transition-all ${
+                        catIcon === ico.name ? 'bg-[#5B8DEF] text-[#0F1117]' : 'bg-[#171A24] text-gray-400 border border-[#202533]'
+                      }`}
+                      title={ico.label}
+                    >
+                      <CategoryIcon name={ico.name} size={14} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Gradient color selector */}
+              <div>
+                <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1.5">Aesthetic Gradient Pair</label>
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {PRESET_GRADIENTS.map((g, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setSelectedGradientIdx(i)}
+                      className={`w-6 h-6 rounded-full flex-shrink-0 relative ${
+                        selectedGradientIdx === i ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0F1117]' : ''
+                      }`}
+                      style={{ background: `linear-gradient(135deg, ${g.from}, ${g.to})` }}
+                      title={g.label}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={!catName.trim()}
+                  className="bg-[#2DD4BF] hover:bg-[#2DD4BF]/80 disabled:opacity-40 disabled:cursor-not-allowed text-[#0F1117] font-semibold text-xs py-2 px-3 rounded-lg flex-1 transition-all"
+                >
+                  {editingCategoryKey ? 'Update Category' : 'Integrate Category'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MOBILE FLOATING ACTION BUTTON (FOR QUICK ADD) */}
+      {!isFormOpen && canManage && (
+        <button
+          onClick={openAddForm}
+          className="fixed bottom-6 right-6 w-14 h-14 bg-gradient-to-tr from-[#5B8DEF] to-[#2DD4BF] rounded-full flex items-center justify-center shadow-[0_8px_25px_rgba(91,141,239,0.4)] active:scale-90 transition-all z-40 border border-white/20 sm:hidden"
+        >
+          <Plus size={28} className="text-[#0F1117] stroke-[3]" />
+        </button>
+      )}
+
+      {/* DYNAMIC POP-UP: RESTOCK / PROCUREMENT MODAL */}
+      {isRestockOpen && restockProduct && (
+        <div className="bg-[#171A24] border border-[#202533] rounded-2xl p-5 space-y-4 shadow-2xl relative border-t-4 border-emerald-500 animate-fadeIn mb-6">
+          <button 
+            type="button"
+            onClick={() => {
+              setIsRestockOpen(false);
+              setRestockProduct(null);
+            }}
+            className="absolute top-4 right-4 text-gray-400 hover:text-white active:scale-95"
+          >
+            <X size={18} />
+          </button>
+
+          <div className="border-b border-[#202533] pb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xl">📥</span>
+              <div>
+                <h4 className="font-display font-bold text-white text-sm">
+                  Restock / नया स्टॉक ख़रीदें (Procurement)
+                </h4>
+                <p className="text-[10px] text-[#2DD4BF] font-semibold mt-0.5 font-mono">
+                  {restockProduct.name.toUpperCase()} (SKU: {restockProduct.sku})
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveRestock} className="space-y-4">
+            {/* VARIANT SELECTION FOR FOLDERS */}
+            {restockProduct.isFolder && restockProduct.variants && (
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] space-y-3">
+                <div>
+                  <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                    Select Variant / क्वालिटी चुनें
+                  </label>
+                  <select
+                    value={restockVariantIndex}
+                    onChange={(e) => {
+                      const idx = parseInt(e.target.value);
+                      setRestockVariantIndex(idx);
+                      if (idx === -1) {
+                        setRestockPrice(restockProduct.purchaseCost.toString());
+                        setRestockNewQualityName('');
+                        setRestockNewColorName('Black');
+                      } else {
+                        const selectedVar = restockProduct.variants![idx];
+                        setRestockPrice(selectedVar.costPrice.toString());
+                        setRestockNewSellingPrice(selectedVar.sellingPrice.toString());
+                      }
+                    }}
+                    className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                  >
+                    {restockProduct.variants.map((v, i) => (
+                      <option key={i} value={i}>
+                        {v.quality} ({v.color}) — Stock: {v.stock} pcs (₹{v.costPrice}/pc)
+                      </option>
+                    ))}
+                    <option value={-1}>+ Add New Quality Variant (नई क्वालिटी जोड़ें)</option>
+                  </select>
+                </div>
+
+                {/* Sub-form for adding a brand new variant on the fly */}
+                {restockVariantIndex === -1 && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-dashed border-gray-800">
+                    <div>
+                      <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1">Quality Name (जैसे OG, Incell)</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. OG Pro"
+                        value={restockNewQualityName}
+                        onChange={(e) => setRestockNewQualityName(e.target.value)}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                        required={restockVariantIndex === -1}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1">Color / रंग</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Black"
+                        value={restockNewColorName}
+                        onChange={(e) => setRestockNewColorName(e.target.value)}
+                        className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                        required={restockVariantIndex === -1}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* QTY & PRICE & SELLING PRICE INPUTS */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                  New Quantity Added (नया स्टॉक संख्या)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={restockQty}
+                  onChange={(e) => setRestockQty(cleanNumberInput(e.target.value))}
+                  placeholder="e.g. 20"
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                  Unit Purchase Cost / ख़रीद कीमत (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={restockPrice}
+                  onChange={(e) => setRestockPrice(cleanNumberInput(e.target.value))}
+                  placeholder="e.g. 800"
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF] font-mono"
+                />
+              </div>
+            </div>
+
+            {/* SELLING PRICE UPDATE */}
+            <div>
+              <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                {restockProduct.isFolder ? "Update Variant Selling Price / बिक्री कीमत (₹)" : "Update Recommended Selling Price (₹)"}
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={restockNewSellingPrice}
+                onChange={(e) => setRestockNewSellingPrice(cleanNumberInput(e.target.value))}
+                placeholder={restockProduct.recommendedSellPrice.toString()}
+                className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+              />
+              <span className="text-[9px] text-gray-500 block mt-1">
+                This will automatically update the selling price for future transactions.
+              </span>
+            </div>
+
+            {/* DATE & REMARKS */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                  Purchase Date / ख़रीद की तारीख
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={restockDate}
+                  onChange={(e) => setRestockDate(e.target.value)}
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                  Supplier / Notes (विवरण - optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Nehru Place, Batch 3"
+                  value={restockNotes}
+                  onChange={(e) => setRestockNotes(e.target.value)}
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                />
+              </div>
+            </div>
+
+            {/* TOTAL COST CALCULATION PREVIEW */}
+            <div className="bg-emerald-950/15 border border-dashed border-emerald-500/25 p-3 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="block text-[10px] text-gray-400">Total Purchase Investment / कुल खर्च</span>
+                <span className="text-[9px] text-gray-500 font-mono">
+                  {restockQty || '0'} Qty × ₹{restockPrice || '0'}
+                </span>
+              </div>
+              <span className="text-sm font-bold font-mono text-[#2DD4BF]">
+                {formatCurrency((parseInt(restockQty) || 0) * (parseFloat(restockPrice) || 0))}
+              </span>
+            </div>
+
+            {/* BUTTONS */}
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRestockOpen(false);
+                  setRestockProduct(null);
+                }}
+                className="flex-1 bg-transparent border border-gray-800 text-gray-400 hover:text-white text-xs py-2 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 bg-gradient-to-r from-emerald-500 to-[#2DD4BF] text-[#0F1117] font-bold text-xs py-2 rounded-xl active:scale-95 transition-transform shadow-[0_4px_15px_rgba(45,212,191,0.2)]"
+              >
+                📥 Confirm Restock (स्टॉक दर्ज करें)
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* DYNAMIC POP-UP: ADD/EDIT PRODUCT DRAWER */}
+      {isFormOpen && (
+        <div className="bg-[#171A24] border border-[#202533] rounded-2xl p-4 space-y-4 shadow-2xl relative">
+          <button 
+            onClick={handleCloseForm}
+            className="absolute top-4 right-4 text-gray-400 hover:text-white active:scale-95"
+          >
+            <X size={18} />
+          </button>
+
+          <div className="border-b border-[#202533] pb-2">
+            <h4 className="font-display font-bold text-white text-sm">
+              {editingId ? 'Modify Inventory Asset Specifications' : 'Integrate New Cockpit Asset'}
+            </h4>
+            <p className="text-[10px] text-gray-400 mt-0.5">Maintain security parameters and floor safeguarding prices</p>
+          </div>
+
+          <form onSubmit={handleSaveProduct} className="space-y-4">
+            {/* TYPE TOGGLE */}
+            <div className="flex items-center justify-between bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
+              <div className="flex items-center gap-2">
+                <Smartphone size={16} className={isFolder ? "text-[#5B8DEF]" : "text-gray-500"} />
+                <div>
+                  <p className="text-[10px] font-bold text-white uppercase tracking-wider">Mobile Folder Mode</p>
+                  <p className="text-[8px] text-gray-500">Enable universal compatibility & variants</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const newIsFolder = !isFolder;
+                  setIsFolder(newIsFolder);
+                  if (newIsFolder) {
+                    setProdCategory('folder');
+                    if (prodVariants.length === 0) {
+                      setProdVariants([
+                        { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
+                        { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
+                      ]);
+                    }
+                  } else {
+                    const firstNonFolder = categories.find(c => c.key !== 'folder')?.key || 'charger';
+                    setProdCategory(firstNonFolder);
+                  }
+                }}
+                className={`w-10 h-5 rounded-full transition-all relative ${isFolder ? 'bg-[#5B8DEF]' : 'bg-gray-800'}`}
+              >
+                <div className={`absolute top-1 w-3 h-3 rounded-full bg-white transition-all ${isFolder ? 'right-1' : 'left-1'}`} />
+              </button>
+            </div>
+
+            {isFolder && (
+              <div className="space-y-4 animate-fadeIn">
+                {/* BRAND & PRIMARY MODEL */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Brand</label>
+                    <select
+                      value={prodBrand}
+                      onChange={(e) => setProdBrand(e.target.value)}
+                      className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                    >
+                      {MOBILE_BRANDS.map(b => <option key={b} value={b}>{b}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Primary Model</label>
+                    <input
+                      type="text"
+                      value={prodPrimaryModel}
+                      onChange={(e) => setProdPrimaryModel(e.target.value)}
+                      placeholder="e.g. Realme 5"
+                      className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                      required={isFolder}
+                    />
+                  </div>
+                </div>
+
+                {/* COMPATIBILITY */}
+                <div>
+                  <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Compatibility (Universal Models)</label>
+                  <input
+                    type="text"
+                    value={prodCompatibility}
+                    onChange={(e) => setProdCompatibility(e.target.value)}
+                    placeholder="Realme 5i, Realme 5s, Realme C3"
+                    className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                  />
+                  <p className="text-[8px] text-gray-500 mt-1 italic">Separate multiple models with commas</p>
+                </div>
+
+                {/* VARIANTS MANAGEMENT */}
+                <div className="space-y-2">
+                  <div className="flex justify-between items-center">
+                    <label className="block text-[10px] font-mono uppercase text-gray-400">Quality Variants</label>
+                    <button
+                      type="button"
+                      onClick={() => setProdVariants([...prodVariants, { quality: 'OG', color: 'Black', costPrice: 0, sellingPrice: 0, stock: 0 }])}
+                      className="text-[10px] text-[#5B8DEF] font-bold hover:underline"
+                    >
+                      + Add Variant
+                    </button>
+                  </div>
+                  
+                  <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                    {prodVariants.map((v, i) => (
+                      <div key={i} className="bg-[#0F1117] border border-[#202533] p-2 rounded-xl space-y-2 relative">
+                        <button
+                          type="button"
+                          onClick={() => setProdVariants(prodVariants.filter((_, idx) => idx !== i))}
+                          className="absolute top-2 right-2 text-rose-500"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={v.quality}
+                            onChange={(e) => {
+                              const newVariants = [...prodVariants];
+                              newVariants[i].quality = e.target.value as any;
+                              setProdVariants(newVariants);
+                            }}
+                            className="bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white"
+                          >
+                            {FOLDER_QUALITIES.map(q => <option key={q} value={q}>{q}</option>)}
+                          </select>
+                          <input
+                            type="text"
+                            value={v.color}
+                            onChange={(e) => {
+                              const newVariants = [...prodVariants];
+                              newVariants[i].color = e.target.value;
+                              setProdVariants(newVariants);
+                            }}
+                            placeholder="Color"
+                            className="bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <p className="text-[7px] text-gray-500 uppercase mb-0.5 ml-1">Cost</p>
+                            <input
+                              type="number"
+                              value={v.costPrice === 0 ? '' : v.costPrice}
+                              onChange={(e) => {
+                                const newVariants = [...prodVariants];
+                                newVariants[i].costPrice = parseFloat(e.target.value) || 0;
+                                setProdVariants(newVariants);
+                              }}
+                              className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white font-mono"
+                            />
+                          </div>
+                          <div>
+                            <p className="text-[7px] text-gray-500 uppercase mb-0.5 ml-1">Sell</p>
+                            <input
+                              type="number"
+                              value={v.sellingPrice === 0 ? '' : v.sellingPrice}
+                              onChange={(e) => {
+                                const newVariants = [...prodVariants];
+                                newVariants[i].sellingPrice = parseFloat(e.target.value) || 0;
+                                setProdVariants(newVariants);
+                              }}
+                              className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white font-mono"
+                            />
+                          </div>
+                          <div>
+                            <p className="text-[7px] text-gray-500 uppercase mb-0.5 ml-1">Stock</p>
+                            <input
+                              type="number"
+                              value={v.stock === 0 ? '' : v.stock}
+                              onChange={(e) => {
+                                const newVariants = [...prodVariants];
+                                newVariants[i].stock = parseInt(e.target.value) || 0;
+                                setProdVariants(newVariants);
+                              }}
+                              className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white font-mono"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* NAME */}
+            {!isFolder && (
+              <div>
+                <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Asset Name</label>
+                <input
+                  type="text"
+                  value={prodName}
+                  onChange={(e) => setProdName(e.target.value)}
+                  placeholder="e.g. Liquid Silicone Case"
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                  required={!isFolder}
+                />
+                {duplicateMatch && !editingId && (
+                  <div className="mt-2 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 flex items-start justify-between gap-2">
+                    <div className="text-[10px] text-amber-200 leading-relaxed">
+                      <span className="font-bold">⚠️ Existing Item Detected:</span> "{duplicateMatch.name}" is already in inventory (Stock: {duplicateMatch.quantity} pcs). Saving will add the new quantity to this existing product without creating duplicate entries.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleEditClick(duplicateMatch)}
+                      className="text-[9px] font-bold text-amber-300 hover:text-white bg-amber-500/20 hover:bg-amber-500/30 px-2 py-1 rounded-lg shrink-0 border border-amber-500/30 active:scale-95"
+                    >
+                      Edit Existing
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SKU & CATEGORY */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">SKU Code</label>
+                <input
+                  type="text"
+                  value={prodSku}
+                  onChange={(e) => setProdSku(e.target.value)}
+                  placeholder="COV-SIL-01"
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                  required
+                />
+              </div>
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-[10px] font-mono uppercase text-gray-400">Category</label>
+                  <button
+                    type="button"
+                    onClick={() => setIsCatFormOpen(!isCatFormOpen)}
+                    className="text-[10px] text-[#5B8DEF] font-semibold hover:underline flex items-center gap-0.5"
+                  >
+                    + Custom
+                  </button>
+                </div>
+                <select
+                  value={isFolder ? 'folder' : prodCategory}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setProdCategory(val);
+                    if (val === 'folder') {
+                      setIsFolder(true);
+                      if (prodVariants.length === 0) {
+                        setProdVariants([
+                          { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
+                          { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
+                        ]);
+                      }
+                    } else {
+                      setIsFolder(false);
+                    }
+                  }}
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                >
+                  {categories.map((c) => (
+                    <option key={c.key} value={c.key}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* DYNAMIC FORM INLINE: ADD CUSTOM CATEGORY */}
+            {isCatFormOpen && (
+              <div className="bg-[#0F1117] border border-[#5B8DEF]/30 p-3.5 rounded-xl space-y-3">
+                <div className="flex justify-between items-center pb-1 border-b border-[#202533]">
+                  <span className="text-[11px] font-mono text-[#5B8DEF] font-semibold">Custom Category Factory</span>
+                  <button type="button" onClick={() => setIsCatFormOpen(false)} className="text-gray-400 hover:text-white">
+                    <X size={12} />
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1">Category Name</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Tempered Glass"
+                      value={catName}
+                      onChange={(e) => setCatName(e.target.value)}
+                      className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                    />
+                  </div>
+
+                  {/* Icon selector */}
+                  <div>
+                    <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1.5">Pick System Signatures</label>
+                    <div className="grid grid-cols-5 gap-1">
+                      {NATIVE_ICONS.map((ico) => (
+                        <button
+                          key={ico.name}
+                          type="button"
+                          onClick={() => setCatIcon(ico.name)}
+                          className={`p-1.5 rounded-md flex items-center justify-center transition-all ${
+                            catIcon === ico.name ? 'bg-[#5B8DEF] text-[#0F1117]' : 'bg-[#171A24] text-gray-400 border border-[#202533]'
+                          }`}
+                          title={ico.label}
+                        >
+                          <CategoryIcon name={ico.name} size={14} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Gradient color selector */}
+                  <div>
+                    <label className="block text-[9px] font-mono uppercase text-gray-500 mb-1.5">Aesthetic Gradient Pair</label>
+                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                      {PRESET_GRADIENTS.map((g, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setSelectedGradientIdx(i)}
+                          className={`w-6 h-6 rounded-full flex-shrink-0 relative ${
+                            selectedGradientIdx === i ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0F1117]' : ''
+                          }`}
+                          style={{ background: `linear-gradient(135deg, ${g.from}, ${g.to})` }}
+                          title={g.label}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveCategory}
+                    disabled={!catName.trim()}
+                    className="w-full bg-gradient-to-r from-[#2DD4BF] to-[#5B8DEF] text-[#0F1117] font-bold text-[10px] py-1.5 rounded-lg transition-transform active:scale-95 disabled:opacity-50"
+                  >
+                    Integrate Category (addCategoryKey)
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* QUANTITY & PURCHASE COST */}
+            {!isFolder && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Opening Stock Qty</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={prodQuantity}
+                    onChange={(e) => setProdQuantity(cleanNumberInput(e.target.value))}
+                    className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                    required={!isFolder}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Unit Purchase Cost (₹)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={prodCost}
+                    onChange={(e) => setProdCost(cleanNumberInput(e.target.value))}
+                    className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                    required={!isFolder}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* MIN PRICE (FLOOR SAFEGUARD) & RECOMMENDED PRICE */}
+            {!isFolder && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center gap-1 mb-1">
+                    <label className="text-[10px] font-mono uppercase text-gray-400">Min Sell Price (₹)</label>
+                    <span className="group relative">
+                      <Info size={11} className="text-gray-500 cursor-pointer hover:text-white" />
+                      <span className="opacity-0 group-hover:opacity-100 pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1 bg-[#0F1117] border border-[#202533] text-[9px] text-gray-300 p-1.5 rounded w-44 shadow-lg leading-relaxed transition-opacity">
+                        Secure Floor Safeguard. Transactions below this floor are strictly blocked. Fallback is purchase cost.
+                      </span>
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    value={prodMinPrice}
+                    onChange={(e) => setProdMinPrice(cleanNumberInput(e.target.value))}
+                    placeholder="Optional (falls back to cost)"
+                    className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Rec. Selling Price (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={prodRecPrice}
+                    onChange={(e) => setProdRecPrice(cleanNumberInput(e.target.value))}
+                    className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                    required={!isFolder}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* WARRANTY DETAILS SELECTOR */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                  Warranty Period (वारंटी अवधि)
+                </label>
+                <select
+                  value={prodWarranty}
+                  onChange={(e) => setProdWarranty(e.target.value)}
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                >
+                  <option value="">No Warranty (कोई वारंटी नहीं)</option>
+                  <option value="1">1 Month (1 महीना)</option>
+                  <option value="3">3 Months (3 महीने)</option>
+                  <option value="6">6 Months (6 महीने)</option>
+                  <option value="12">12 Months (1 साल)</option>
+                  <option value="18">18 Months (1.5 साल)</option>
+                  <option value="24">24 Months (2 साल)</option>
+                </select>
+              </div>
+              <div className="flex flex-col justify-end">
+                <div className="text-[10px] text-gray-500 font-mono bg-[#0F1117] p-2 rounded-xl border border-[#202533] flex items-center gap-1.5 h-[34px]">
+                  <span>🛡️</span>
+                  <span>
+                    {prodWarranty ? `${prodWarranty} Months Coverage` : "No standard warranty"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* FLOOR VALUE PREVIEW BANNER */}
+            <div className="bg-[#0F1117] border border-dashed border-gray-800 rounded-xl p-2.5 text-[11px] text-gray-400 flex items-center justify-between">
+              <span>Secure Profit Margin Floor:</span>
+              <span className="font-mono text-[#EF4444] font-semibold">
+                {prodMinPrice.trim() !== '' ? formatCurrency(parseFloat(prodMinPrice) || 0) : formatCurrency(parseFloat(prodCost) || 0)}
+              </span>
+            </div>
+
+            {/* BUTTONS */}
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={handleCloseForm}
+                className="flex-1 bg-transparent border border-gray-800 text-gray-400 hover:text-white text-xs py-2 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 bg-gradient-to-r from-[#5B8DEF] to-[#2DD4BF] text-[#0F1117] font-semibold text-xs py-2 rounded-xl active:scale-95 transition-transform"
+              >
+                {editingId ? 'Apply Update' : 'Publish Asset'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* UNIVERSAL COMBO MATCH FINDER TOOL */}
+      <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl space-y-4 shadow-xl">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#5B8DEF] to-[#2DD4BF]/80 flex items-center justify-center">
+            <Sparkles size={14} className="text-[#0F1117] stroke-[2.5]" />
+          </div>
+          <div>
+            <h4 className="font-display font-bold text-white text-xs uppercase tracking-wide">
+              Universal Combo Matcher (कम्बो मॉडल मिलाएँ)
+            </h4>
+            <p className="text-[9px] text-gray-500">Instant check universal display fits & add directly to stock</p>
+          </div>
+        </div>
+
+        {/* Search input field */}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={14} />
+          <input
+            type="text"
+            placeholder="Type model to match (e.g., Samsung A15, Realme 5...)"
+            value={comboSearchQuery}
+            onChange={(e) => setComboSearchQuery(e.target.value)}
+            className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-9 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF] font-mono"
+          />
+          {comboSearchQuery && (
+            <button
+              onClick={() => setComboSearchQuery('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {/* Match results list */}
+        {comboSearchQuery.trim() ? (
+          <div className="space-y-3 max-h-60 overflow-y-auto pr-1 no-scrollbar animate-fadeIn">
+            {matchedCombos.length === 0 ? (
+              <div className="p-4 text-center bg-[#0F1117] rounded-xl border border-[#202533]">
+                <p className="text-gray-500 font-mono text-[9px] uppercase">No matching combos in database</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Pre-fill brand-new folder with searched model name
+                    handleAddComboToInventory(
+                      'Other',
+                      comboSearchQuery,
+                      `${comboSearchQuery} Custom Combo`,
+                      []
+                    );
+                  }}
+                  className="mt-2 text-[10px] font-bold text-[#5B8DEF] hover:underline"
+                >
+                  + Add Custom Combo For "{comboSearchQuery}" Instead
+                </button>
+              </div>
+            ) : (
+              matchedCombos.map((match, idx) => (
+                <div
+                  key={idx}
+                  className="bg-[#0F1117] border border-[#202533] rounded-xl p-3 space-y-2.5 hover:border-gray-700 transition-all"
+                >
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <span className="text-[8px] font-mono font-bold bg-[#1A1F2E] px-1.5 py-0.5 rounded text-[#2DD4BF] border border-[#2B344D]">
+                        {match.brand.toUpperCase()}
+                      </span>
+                      <h5 className="text-[10px] font-bold text-white mt-1">{match.comboName}</h5>
+                    </div>
+
+                    {match.existingProduct ? (
+                      <span className="text-[8px] font-mono font-bold bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/20 px-1.5 py-0.5 rounded">
+                        📦 {match.existingProduct.quantity} IN STOCK
+                      </span>
+                    ) : (
+                      <span className="text-[8px] font-mono font-bold bg-amber-500/10 text-amber-500 border border-amber-500/20 px-1.5 py-0.5 rounded">
+                        ⚠️ NOT IN STOCK
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Interchangeable models list */}
+                  <div>
+                    <span className="block text-[8px] font-mono uppercase text-gray-500 tracking-wider mb-1">
+                      Interchangeable Models (कम्बो फिट मॉडल्स)
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      <span className="text-[8.5px] font-mono font-bold bg-[#1A1F2E] text-gray-300 px-2 py-0.5 rounded border border-[#202533]">
+                        {match.brand} {match.primaryModel} (Primary)
+                      </span>
+                      {match.compatibleModels.map((m, i) => (
+                        <span
+                          key={i}
+                          className="text-[8.5px] font-mono text-gray-400 bg-[#141722] px-2 py-0.5 rounded border border-dashed border-gray-800"
+                        >
+                          {m.startsWith(match.brand) ? m : `${match.brand} ${m}`}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Action buttons */}
+                  <div className="flex justify-end gap-1.5 pt-1 border-t border-dashed border-gray-900">
+                    {match.existingProduct ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenRestock(match.existingProduct!)}
+                          className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 py-1 rounded-lg border border-emerald-500/20 flex items-center gap-1 active:scale-95 transition-all"
+                        >
+                          <PlusCircle size={10} />
+                          <span>Restock / Refill (स्टॉक जोड़ें)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEditClick(match.existingProduct!)}
+                          className="text-[9px] font-bold text-gray-400 hover:text-white bg-gray-800 hover:bg-gray-700 px-2 py-1 rounded-lg border border-gray-700 flex items-center gap-1 active:scale-95 transition-all"
+                        >
+                          <Edit3 size={10} />
+                          <span>Edit</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAddComboToInventory(
+                            match.brand,
+                            match.primaryModel,
+                            match.comboName,
+                            match.compatibleModels
+                          )
+                        }
+                        className="text-[9px] font-bold text-[#0F1117] bg-[#2DD4BF] hover:bg-[#2DD4BF]/80 px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-[0_2px_8px_rgba(45,212,191,0.2)]"
+                      >
+                        <PlusCircle size={10} />
+                        <span>Add Combo to Stock (स्टॉक में जोड़ें)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="bg-[#0F1117] rounded-xl p-3 border border-dashed border-gray-800 flex flex-col items-center justify-center py-5 text-center">
+            <span className="text-xl">🔍</span>
+            <p className="text-[9.5px] font-mono text-gray-500 mt-2 leading-relaxed">
+              Type any model (e.g. <span className="text-[#2DD4BF] font-bold">A15</span>, <span className="text-[#2DD4BF] font-bold">Realme 5</span>, or <span className="text-[#2DD4BF] font-bold">M12</span>)<br />
+              to discover all alternative combos that can be fitted!
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* DYNAMIC ASSET REPOSITORY (MOBILE-OPTIMIZED) */}
+      <div className="bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl">
+        <div className="px-3 py-2.5 border-b border-[#202533] flex justify-between items-center bg-[#1F2433]">
+          <div className="flex items-center gap-2">
+            <Database size={12} className="text-[#5B8DEF]" />
+            <span className="text-[10px] font-mono text-gray-300 font-bold uppercase tracking-widest">Active Ledger</span>
+          </div>
+          <span className="text-[9px] font-mono text-gray-500 bg-[#0F1117] px-2 py-0.5 rounded-md border border-[#202533]">
+            {filteredProducts.length} ASSETS
+          </span>
+        </div>
+
+        <div className="divide-y divide-[#202533] max-h-[440px] overflow-y-auto no-scrollbar">
+          {filteredProducts.length === 0 ? (
+            <div className="p-12 text-center">
+              <Search size={20} className="text-gray-700 mx-auto mb-2" />
+              <p className="text-gray-600 font-mono text-[9px] uppercase tracking-tighter">No assets registered in this sector</p>
+            </div>
+          ) : (
+            filteredProducts.map((p) => {
+              const cat = categories.find((c) => c.key === p.categoryKey);
+              return (
+                <div key={p.id} className="p-2.5 flex items-center justify-between hover:bg-[#1D212E]/40 transition-all group border-b border-[#202533] last:border-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div 
+                      className="w-7 h-7 rounded-lg flex items-center justify-center shadow-lg flex-shrink-0"
+                      style={{ background: `linear-gradient(135deg, ${cat?.gradientFrom || '#333'}, ${cat?.gradientTo || '#555'})` }}
+                    >
+                      <CategoryIcon name={cat?.icon || 'Layers'} className="text-white" size={13} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h5 className="text-[10.5px] font-bold text-white truncate max-w-[120px]">{p.name}</h5>
+                        <span className="text-[6px] font-mono bg-[#0F1117] px-1 py-0.5 rounded text-gray-500 border border-[#202533] uppercase">{p.sku}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="text-[8px] font-mono text-[#5B8DEF] font-medium tracking-tight">{cat?.name || 'Unsorted'}</span>
+                        <span className="text-gray-700 text-[8px]">•</span>
+                        <div className="flex items-center gap-1">
+                          <span className={`text-[8px] font-mono font-bold ${p.quantity < 5 ? 'text-amber-500 animate-pulse' : 'text-gray-400'}`}>
+                            {p.quantity} IN STOCK
+                          </span>
+                          {p.defectiveQuantity && p.defectiveQuantity > 0 ? (
+                            <span className="text-[7px] text-rose-500 font-bold font-mono bg-rose-500/10 px-1 rounded border border-rose-500/10">
+                              {p.defectiveQuantity} BAD ⚠️
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="text-right flex flex-col items-end mr-1">
+                      <span className="text-[10px] font-mono font-bold text-[#2DD4BF]">₹{Math.round(p.recommendedSellPrice)}</span>
+                      {isAdmin && (
+                        <span className="text-[7px] font-mono text-gray-600 tracking-tighter">COST: ₹{Math.round(p.purchaseCost)}</span>
+                      )}
+                    </div>
+
+                    {canManage && (
+                      <button
+                        onClick={() => handleOpenRestock(p)}
+                        className="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-[8px] font-bold font-mono px-2 py-1 rounded border border-emerald-500/20 active:scale-95 transition-all flex items-center gap-1 shrink-0"
+                        title="Restock this product (नया स्टॉक ख़रीदें)"
+                      >
+                        <PlusCircle size={9} />
+                        <span>RESTOCK</span>
+                      </button>
+                    )}
+                    
+                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0">
+                      {canManage && (
+                        <>
+                          <button
+                            onClick={() => handleEditClick(p)}
+                            className="p-1.5 text-gray-500 hover:text-[#5B8DEF] hover:bg-[#0F1117] rounded-md transition-all active:scale-90 border border-transparent hover:border-[#202533]"
+                          >
+                            <Edit3 size={10} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteClick(p.id, p.name)}
+                            className="p-1.5 text-gray-500 hover:text-rose-400 hover:bg-[#0F1117] rounded-md transition-all active:scale-90 border border-transparent hover:border-[#202533]"
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

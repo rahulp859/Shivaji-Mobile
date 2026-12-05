@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Invoice / Digital Receipt - Shivaji Mobile & Shivaji Tech Solutions</title>
+    <style>
+        /* CSS RESET & GENERAL STYLES */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #1F2937; /* Dark Charcoal Text */
+            background-color: #F3F4F6;
+            line-height: 1.5;
+            padding: 40px 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+
+        /* PREMIUM CONTAINER */
+        .receipt-container {
+            width: 100%;
+            max-width: 650px;
+            background-color: #FFFFFF;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.08);
+            border: 1px solid #E5E7EB;
+            padding: 35px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* DESIGN DECORATIVE BAR (Deep Navy Blue #0B468C) */
+        .receipt-container::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 6px;
+            background-color: #0B468C;
+        }
+
+        /* BRANDING HEADER */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            border-bottom: 2px solid #F3F4F6;
+            padding-bottom: 20px;
+            margin-bottom: 25px;
+        }
+        .brand {
+            max-width: 60%;
+        }
+        .brand-title {
+            font-size: 19px;
+            font-weight: 800;
+            color: #0B468C; /* Deep Navy Blue */
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            line-height: 1.2;
+            margin-bottom: 4px;
+        }
+        .brand-desc {
+            font-size: 11px;
+            color: #4B5563;
+            font-weight: 500;
+        }
+        .meta-info {
+            text-align: right;
+            font-size: 12px;
+        }
+        .invoice-badge {
+            background-color: #EBF5FF;
+            color: #0B468C;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 10px;
+            letter-spacing: 0.8px;
+            display: inline-block;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+        }
+        .meta-item {
+            color: #6B7280;
+            margin-bottom: 2px;
+        }
+        .meta-item strong {
+            color: #1F2937;
+        }
+
+        /* CLIENT / CUSTOMER BOX */
+        .customer-section {
+            display: flex;
+            justify-content: space-between;
+            background-color: #F9FAFB;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 25px;
+            border: 1px solid #E5E7EB;
+        }
+        .customer-col {
+            font-size: 12px;
+        }
+        .customer-title {
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #6B7280;
+            font-weight: 700;
+            margin-bottom: 5px;
+        }
+        .customer-name {
+            font-size: 14px;
+            font-weight: 700;
+            color: #111827;
+        }
+        .customer-detail {
+            color: #4B5563;
+            margin-top: 2px;
+        }
+
+        /* DYNAMIC PRODUCT TABLE */
+        .items-table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            margin-bottom: 25px;
+        }
+        .items-table th {
+            background-color: #0B468C;
+            color: #FFFFFF;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            padding: 10px 14px;
+        }
+        .items-table th:first-child {
+            border-top-left-radius: 6px;
+            border-bottom-left-radius: 6px;
+        }
+        .items-table th:last-child {
+            border-top-right-radius: 6px;
+            border-bottom-right-radius: 6px;
+            text-align: right;
+        }
+        .items-table td {
+            padding: 12px 14px;
+            font-size: 13px;
+            border-bottom: 1px solid #E5E7EB;
+        }
+        .items-table td:last-child {
+            text-align: right;
+            font-weight: 600;
+        }
+        .item-desc {
+            font-weight: 600;
+            color: #111827;
+        }
+        .item-sku {
+            font-size: 10px;
+            color: #6B7280;
+            margin-top: 2px;
+            font-family: monospace;
+        }
+
+        /* SUMMARY / CALCULATION BLOCK */
+        .summary-block {
+            display: flex;
+            justify-content: flex-end;
+            margin-bottom: 30px;
+        }
+        .summary-table {
+            width: 250px;
+            font-size: 13px;
+        }
+        .summary-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            color: #4B5563;
+        }
+        .summary-row.total {
+            border-top: 2px solid #E5E7EB;
+            padding-top: 10px;
+            margin-top: 4px;
+            font-size: 16px;
+            font-weight: 800;
+            color: #0B468C;
+        }
+
+        /* SCAN TO PAY (UPI) SECTION */
+        .upi-payment-section {
+            border-top: 2px dashed #E5E7EB;
+            padding-top: 25px;
+            margin-bottom: 25px;
+            text-align: center;
+        }
+        .upi-title {
+            font-size: 11px;
+            font-weight: 700;
+            color: #0B468C;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+        }
+        .qr-code-wrapper {
+            display: inline-block;
+            background: #FFFFFF;
+            padding: 12px;
+            border-radius: 10px;
+            border: 1px solid #E5E7EB;
+            margin-bottom: 10px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+        }
+        .qr-code-img {
+            display: block;
+            width: 130px;
+            height: 130px;
+        }
+        .upi-id-label {
+            font-size: 11px;
+            color: #4B5563;
+        }
+        .upi-id-value {
+            font-family: monospace;
+            font-weight: 700;
+            color: #111827;
+            background-color: #F3F4F6;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 11.5px;
+            display: inline-block;
+            margin-top: 2px;
+        }
+
+        /* WARRANTY / ADDITIONAL POLICY SECTION */
+        .policy-section {
+            background-color: #F9FAFB;
+            border-left: 4px solid #0B468C;
+            border-radius: 0 8px 8px 0;
+            padding: 12px 15px;
+            margin-bottom: 30px;
+            font-size: 11.5px;
+            color: #4B5563;
+        }
+        .policy-title {
+            font-weight: 700;
+            color: #0B468C;
+            margin-bottom: 3px;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        /* FOOTER */
+        .footer {
+            border-top: 1px solid #F3F4F6;
+            padding-top: 20px;
+            text-align: center;
+            font-size: 11px;
+            color: #6B7280;
+        }
+        .thanks-msg {
+            font-weight: 700;
+            color: #1F2937;
+            margin-bottom: 8px;
+            font-size: 12px;
+        }
+        .shop-info {
+            line-height: 1.6;
+        }
+        .shop-info span {
+            display: inline-block;
+            margin: 0 8px;
+        }
+
+        /* PRINT OPTIMIZATION (Thermal / A4 standard) */
+        @media print {
+            body {
+                background-color: #FFFFFF;
+                padding: 0;
+                margin: 0;
+                display: block;
+            }
+            .receipt-container {
+                box-shadow: none;
+                border: none;
+                max-width: 100%;
+                padding: 10px;
+                border-radius: 0;
+            }
+            .receipt-container::before {
+                display: none;
+            }
+            /* Avoid page-breaks inside thermal slips */
+            .receipt-container {
+                page-break-inside: avoid;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="receipt-container" id="printable-receipt">
+        <!-- BRANDING HEADER -->
+        <div class="header">
+            <div class="brand" style="display: flex; align-items: center; gap: 14px;">
+                <img src="/logo.png" alt="Shivaji Mobile Logo" style="width: 54px; height: 54px; object-fit: contain; border-radius: 10px; background: #0B141A; padding: 4px; border: 1px solid #E5E7EB;" />
+                <div>
+                    <h1 class="brand-title">Shivaji Mobile &<br>Shivaji Tech Solutions</h1>
+                    <p class="brand-desc">Mobile Sales, Repairing, Accessories & Tech Services</p>
+                </div>
+            </div>
+            <div class="meta-info">
+                <span class="invoice-badge">{{Payment_Status_Badge}}</span>
+                <div class="meta-item">Order ID: <strong>{{Invoice_Number}}</strong></div>
+                <div class="meta-item">Date: <strong>{{Date}}</strong></div>
+                <div class="meta-item">Payment: <strong>{{Payment_Mode}}</strong></div>
+            </div>
+        </div>
+
+        <!-- CUSTOMER DETAILS -->
+        <div class="customer-section">
+            <div class="customer-col">
+                <div class="customer-title">Customer / Client (ग्राहक)</div>
+                <div class="customer-name">{{Customer_Name}}</div>
+                <div class="customer-detail">Phone: {{Customer_Phone}}</div>
+            </div>
+            <div class="customer-col" style="text-align: right;">
+                <div class="customer-title">Billed By (दुकानदार)</div>
+                <div class="customer-name" style="color: #0B468C;">Shivaji POS</div>
+                <div class="customer-detail">GSTIN: 27SHIVAJI9999P1ZX</div>
+            </div>
+        </div>
+
+        <!-- PRODUCTS / ITEMS TABLE -->
+        <table class="items-table">
+            <thead>
+                <tr>
+                    <th>Item / Service Description</th>
+                    <th style="text-align: center; width: 60px;">Qty</th>
+                    <th style="text-align: right; width: 110px;">Rate (Rs)</th>
+                    <th style="text-align: right; width: 120px;">Amount (Rs)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <!-- Template repeat rows -->
+                <tr>
+                    <td>
+                        <div class="item-desc">{{Product_Name}}</div>
+                        <div class="item-sku">{{Product_SKU_or_Category}}</div>
+                    </td>
+                    <td style="text-align: center;">{{Quantity}}</td>
+                    <td style="text-align: right;">₹{{Unit_Price}}</td>
+                    <td style="text-align: right;">₹{{Total_Amount}}</td>
+                </tr>
+                <!-- Extra dynamic row example (Optional, if multiple items sold) -->
+                <!-- 
+                {{#each Items}}
+                <tr>
+                    <td>
+                        <div class="item-desc">{{this.name}}</div>
+                        <div class="item-sku">{{this.category}}</div>
+                    </td>
+                    <td style="text-align: center;">{{this.quantity}}</td>
+                    <td style="text-align: right;">₹{{this.unitPrice}}</td>
+                    <td style="text-align: right;">₹{{this.totalPrice}}</td>
+                </tr>
+                {{/each}}
+                -->
+            </tbody>
+        </table>
+
+        <!-- SUMMARY SECTION -->
+        <div class="summary-block">
+            <table class="summary-table">
+                <tr class="summary-row">
+                    <td>Subtotal (मूल मूल्य)</td>
+                    <td style="text-align: right; font-weight: 500;">₹{{Subtotal}}</td>
+                </tr>
+                <tr class="summary-row">
+                    <td>GST (18% Included)</td>
+                    <td style="text-align: right; font-weight: 500;">₹{{GST_Amount}}</td>
+                </tr>
+                <tr class="summary-row total">
+                    <td>Grand Total (कुल राशि)</td>
+                    <td style="text-align: right;">₹{{Grand_Total}}</td>
+                </tr>
+            </table>
+        </div>
+
+        <!-- WARRANTY POLICY STATUS -->
+        <div class="policy-section">
+            <div class="policy-title">🛡️ Warranty Coverage (वारंटी विवरण)</div>
+            <div>
+                {{#if Warranty_Expiry}}
+                This product is covered under a valid store warranty of <strong>{{Warranty_Months}} Months</strong>, which is fully redeemable till <strong>{{Warranty_Expiry}}</strong>. Defective items can be swapped for a free replacement on presenting this receipt.
+                {{else}}
+                No warranty coverage is applicable for this service/product unless specified otherwise. Handover certified quality standard guaranteed.
+                {{/if}}
+            </div>
+        </div>
+
+        <!-- CENTERED SCAN TO PAY (UPI) -->
+        <div class="upi-payment-section">
+            <div class="upi-title">⚡ SCAN TO PAY (Upi instant transfer) ⚡</div>
+            <div class="qr-code-wrapper">
+                <!-- Dynamic QR API generates payment code based on your UPI parameters -->
+                <img class="qr-code-img" src="{{UPI_QR_URL}}" alt="Scan with PhonePe, GPay, Paytm, BHIM">
+            </div>
+            <div>
+                <span class="upi-id-label">Shop UPI Address:</span><br>
+                <span class="upi-id-value">{{UPI_ID}}</span>
+            </div>
+        </div>
+
+        <!-- FOOTER -->
+        <div class="footer">
+            <p class="thanks-msg">🙏 Thank you for trusting Shivaji Mobile & Shivaji Tech Solutions! 🙏</p>
+            <div class="shop-info">
+                <strong>Address:</strong> Opposite Railway Station, Main Bazaar, Shivaji Chowk<br>
+                <strong>Phone:</strong> +91 98765 43210 &nbsp;|&nbsp; <strong>Email:</strong> support@shivajimobile.com
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>

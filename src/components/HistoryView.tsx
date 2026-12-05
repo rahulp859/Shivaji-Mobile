@@ -1,0 +1,1167 @@
+import React, { useState, useMemo } from 'react';
+import { Transaction, Category, Product } from '../types';
+import { CategoryIcon } from './CategoryIcon';
+import { escapeHtml } from '../utils/security';
+import { 
+  ArrowUpRight, 
+  ArrowDownLeft, 
+  Calendar, 
+  FileText, 
+  Search, 
+  Filter, 
+  IndianRupee, 
+  TrendingUp, 
+  ShieldAlert, 
+  Layers,
+  Trash2,
+  CheckCircle2,
+  X,
+  Printer,
+  Smartphone,
+  ShieldCheck,
+  RefreshCw,
+  Clock,
+  AlertTriangle,
+  RotateCcw
+} from 'lucide-react';
+
+interface HistoryViewProps {
+  isAdmin?: boolean;
+  transactions: Transaction[];
+  categories: Category[];
+  products: Product[];
+  deleteTransaction: (id: string) => void;
+  clearAllTransactions: () => void;
+  addTransaction: (tx: Omit<Transaction, 'id' | 'date'>) => void;
+}
+
+export const HistoryView: React.FC<HistoryViewProps> = ({
+  isAdmin = false,
+  transactions,
+  categories,
+  products,
+  deleteTransaction,
+  clearAllTransactions,
+  addTransaction
+}) => {
+  const canDelete = isAdmin;
+
+  // --- SUB-VIEW NAVIGATION STATE ---
+  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'warranty'>('ledger');
+
+  // --- LEDGER FILTERS ---
+  const [filterType, setFilterType] = useState<'all' | 'procurement' | 'sale' | 'warranty_claim'>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // --- WARRANTY REGISTRY FILTERS ---
+  const [warrantySearchQuery, setWarrantySearchQuery] = useState<string>('');
+  const [warrantyStatusFilter, setWarrantyStatusFilter] = useState<'all' | 'active' | 'ending_soon' | 'expired'>('all');
+
+  // --- SWAP / REPLACEMENT CLAIM MODAL STATE ---
+  const [showSwapModal, setShowSwapModal] = useState<boolean>(false);
+  const [swapOriginalTx, setSwapOriginalTx] = useState<Transaction | null>(null);
+  const [swapReason, setSwapReason] = useState<string>('Defective replacement');
+  const [swapSuccessMessage, setSwapSuccessMessage] = useState<string>('');
+  const [showSwapReceiptModal, setShowSwapReceiptModal] = useState<boolean>(false);
+  const [swapReceiptDetails, setSwapReceiptDetails] = useState<any | null>(null);
+  const [swapReceiptText, setSwapReceiptText] = useState<string>('');
+
+  // Indian currency formatting helper
+  const formatCurrency = (val: number) => {
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: 'INR',
+      maximumFractionDigits: 0
+    }).format(val);
+  };
+
+  // --- FILTERED TRANSACTIONS (Chronological sorting: newest first) ---
+  const sortedAndFilteredTransactions = useMemo(() => {
+    return [...transactions]
+      .filter((t) => {
+        const matchesType = filterType === 'all' || t.type === filterType;
+        const matchesQuery = 
+          t.productName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (t.notes && t.notes.toLowerCase().includes(searchQuery.toLowerCase())) ||
+          (t.customerName && t.customerName.toLowerCase().includes(searchQuery.toLowerCase())) ||
+          (t.customerPhone && t.customerPhone.toLowerCase().includes(searchQuery.toLowerCase())) ||
+          t.id.toLowerCase().includes(searchQuery.toLowerCase());
+        return matchesType && matchesQuery;
+      })
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [transactions, filterType, searchQuery]);
+
+  // --- LEDGER BALANCING STATS ---
+  const ledgerStats = useMemo(() => {
+    const outboundSales = transactions.filter((t) => t.type === 'sale');
+    const inboundProcures = transactions.filter((t) => t.type === 'procurement');
+    const warrantySwaps = transactions.filter((t) => t.type === 'warranty_claim');
+
+    const totalInboundCost = inboundProcures.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
+    const totalOutboundRev = outboundSales.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
+
+    const netCashflow = totalOutboundRev - totalInboundCost;
+
+    return {
+      totalInboundCost,
+      totalOutboundRev,
+      netCashflow,
+      inboundCount: inboundProcures.length,
+      outboundCount: outboundSales.length,
+      warrantySwapCount: warrantySwaps.length
+    };
+  }, [transactions]);
+
+  // --- EXTRACT TRANSACTIONS ELIGIBLE FOR WARRANTY REGISTRY ---
+  // Sales of products that contain a warrantyExpiry value
+  const warrantyRegistryItems = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    return transactions
+      .filter((t) => t.type === 'sale' && t.warrantyExpiry)
+      .map((t) => {
+        // Calculate remaining warranty days
+        let daysRemaining = 0;
+        let isExpired = true;
+        let isEndingSoon = false;
+
+        if (t.warrantyExpiry) {
+          const expDate = new Date(t.warrantyExpiry);
+          expDate.setHours(0, 0, 0, 0);
+          const diffTime = expDate.getTime() - today.getTime();
+          daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          isExpired = daysRemaining < 0;
+          isEndingSoon = !isExpired && daysRemaining <= 15;
+        }
+
+        // Get replacements/swaps history for this order ID
+        const claimsTimeline = transactions.filter((rt) => 
+          rt.type === 'warranty_claim' && 
+          (rt.notes?.toLowerCase().includes(t.id.toLowerCase()) || 
+           (rt.productId === t.productId && rt.customerPhone === t.customerPhone))
+        );
+
+        return {
+          originalSale: t,
+          daysRemaining,
+          isExpired,
+          isEndingSoon,
+          claimsTimeline
+        };
+      })
+      .filter(({ originalSale, isExpired, isEndingSoon }) => {
+        const query = warrantySearchQuery.toLowerCase();
+        const matchesSearch = 
+          originalSale.productName.toLowerCase().includes(query) ||
+          originalSale.id.toLowerCase().includes(query) ||
+          (originalSale.customerName && originalSale.customerName.toLowerCase().includes(query)) ||
+          (originalSale.customerPhone && originalSale.customerPhone.toLowerCase().includes(query));
+
+        let matchesStatus = true;
+        if (warrantyStatusFilter === 'active') {
+          matchesStatus = !isExpired && !isEndingSoon;
+        } else if (warrantyStatusFilter === 'ending_soon') {
+          matchesStatus = isEndingSoon;
+        } else if (warrantyStatusFilter === 'expired') {
+          matchesStatus = isExpired;
+        }
+
+        return matchesSearch && matchesStatus;
+      })
+      .sort((a, b) => new Date(b.originalSale.date).getTime() - new Date(a.originalSale.date).getTime());
+  }, [transactions, warrantySearchQuery, warrantyStatusFilter]);
+
+  // --- WARRANTY METRICS BANNER ---
+  const warrantyMetrics = useMemo(() => {
+    const allWarrantySales = transactions.filter((t) => t.type === 'sale' && t.warrantyExpiry);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let activeCount = 0;
+    let expiredCount = 0;
+    let endingSoonCount = 0;
+
+    allWarrantySales.forEach((t) => {
+      if (t.warrantyExpiry) {
+        const expDate = new Date(t.warrantyExpiry);
+        expDate.setHours(0, 0, 0, 0);
+        const diffTime = expDate.getTime() - today.getTime();
+        const days = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        if (days < 0) {
+          expiredCount++;
+        } else if (days <= 15) {
+          endingSoonCount++;
+        } else {
+          activeCount++;
+        }
+      }
+    });
+
+    const swapsTotal = transactions.filter((t) => t.type === 'warranty_claim').length;
+
+    return {
+      activeCount,
+      expiredCount,
+      endingSoonCount,
+      swapsTotal,
+      grandTotal: allWarrantySales.length
+    };
+  }, [transactions]);
+
+  // --- ACTION: INITIALIZE SWAP FORM ---
+  const handleOpenSwapModal = (tx: Transaction) => {
+    setSwapOriginalTx(tx);
+    setSwapReason('Defective: Not turning on / Not charging');
+    setShowSwapModal(true);
+  };
+
+  // --- ACTION: SUBMIT FREE WARRANTY REPLACEMENT SWAP ---
+  const handleProcessSwap = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!swapOriginalTx) return;
+
+    // Verify the product still exists and we have stock to replace it
+    const product = products.find(p => p.id === swapOriginalTx.productId);
+    if (product && product.quantity <= 0) {
+      const proceed = window.confirm("⚠️ Note: This item appears OUT OF STOCK in your active inventory. Processing this warranty replacement will drive the active stock into negative, and log 1 unit as defective stock. Do you want to proceed?");
+      if (!proceed) return;
+    }
+
+    // Process replacement claim
+    const swapId = `CLAIM-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+    const generatedDateString = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+    // Log warranty claim transaction
+    addTransaction({
+      type: 'warranty_claim',
+      productId: swapOriginalTx.productId,
+      productName: `Warranty Replace: ${swapOriginalTx.productName}`,
+      categoryKey: swapOriginalTx.categoryKey,
+      quantity: 1,
+      unitPrice: 0, // FREE swap replacement
+      notes: `🔄 Replaced original bill ${swapOriginalTx.id}. Reason: "${swapReason.trim()}"`,
+      customerName: swapOriginalTx.customerName || 'Valued Customer',
+      customerPhone: swapOriginalTx.customerPhone || undefined,
+      paymentMode: 'Free Swap'
+    });
+
+    // Generate Invoice/Receipt Info for Swap
+    const receipt = {
+      id: swapId,
+      originalBillId: swapOriginalTx.id,
+      productName: swapOriginalTx.productName,
+      customerName: swapOriginalTx.customerName || 'Valued Customer',
+      customerPhone: swapOriginalTx.customerPhone || '',
+      reason: swapReason.trim(),
+      date: generatedDateString,
+      originalExpiry: swapOriginalTx.warrantyExpiry,
+      warrantyExpiry: swapOriginalTx.warrantyExpiry // Original warranty expiry remains fully active!
+    };
+
+    const waText = `*SHIVAJI ACCESSORIES & REPAIRING* 🛡️📱
+----------------------------------------
+*Warranty Replacement Swap Receipt*
+----------------------------------------
+👤 *Customer:* ${receipt.customerName}
+📅 *Date of Swap:* ${receipt.date}
+🧾 *Original Invoice ID:* ${receipt.originalBillId}
+
+*Replacement Information:*
+📦 *Product Swapped:* ${receipt.productName}
+📝 *Reason for Return:* ${receipt.reason}
+💰 *Swap Service Fees:* ₹0 (FREE SWAP)
+
+----------------------------------------
+🛡️ *Warranty Status:* REMAINS ACTIVE
+📅 *Warranty Period Ends:* ${receipt.originalExpiry}
+----------------------------------------
+*Policy:* Shivaji Accessories honors your satisfaction! Your original purchase warranty remains active and unaffected by this replacement.
+
+Thank you for your trust! 🙏
+_Visit again soon! Shivaji Mobile Chowk_`;
+
+    setSwapReceiptDetails(receipt);
+    setSwapReceiptText(waText);
+    setShowSwapModal(false);
+    setShowSwapReceiptModal(true);
+
+    // Auto-alert successful swap
+    setSwapSuccessMessage(`Successfully processed 1 unit replacement swap for ${swapOriginalTx.productName}!`);
+    setTimeout(() => {
+      setSwapSuccessMessage('');
+    }, 4500);
+  };
+
+  // --- PRINT RECEIPT ACTION ---
+  const handlePrintSwapReceipt = (details: any) => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert("⚠️ Please allow popups to print the swap receipt.");
+      return;
+    }
+
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>Warranty Swap Receipt - Shivaji Accessories</title>
+          <style>
+            * { box-sizing: border-box; margin: 0; padding: 0; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1F2937; padding: 25px; background: #fff; }
+            .receipt-container { width: 100%; max-width: 600px; margin: 0 auto; border: 1px solid #E5E7EB; padding: 30px; border-radius: 8px; position: relative; }
+            .receipt-container::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 6px; background-color: #2DD4BF; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #F3F4F6; padding-bottom: 15px; margin-bottom: 20px; }
+            .brand-title { font-size: 18px; font-weight: 800; color: #059669; text-transform: uppercase; line-height: 1.2; margin-bottom: 3px; }
+            .brand-desc { font-size: 10px; color: #4B5563; }
+            .meta { text-align: right; font-size: 11px; color: #6B7280; }
+            .badge { background-color: #ECFDF5; color: #059669; font-weight: 700; padding: 3px 8px; border-radius: 4px; font-size: 9px; display: inline-block; margin-bottom: 5px; border: 1px solid rgba(16, 185, 129, 0.2); }
+            .customer { display: flex; justify-content: space-between; background-color: #F9FAFB; padding: 12px; border-radius: 6px; margin-bottom: 20px; border: 1px solid #E5E7EB; font-size: 11px; }
+            .customer-title { font-size: 9px; text-transform: uppercase; color: #6B7280; font-weight: 700; margin-bottom: 3px; }
+            .customer-name { font-weight: 700; color: #111827; }
+            .table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 12px; }
+            .table th { background-color: #10B981; color: #FFFFFF; font-size: 10px; font-weight: 600; text-transform: uppercase; padding: 8px 10px; text-align: left; }
+            .table td { padding: 10px; border-bottom: 1px solid #E5E7EB; }
+            .table td:last-child { text-align: right; font-weight: 700; color: #059669; }
+            .policy { background-color: #EFF6FF; border-left: 3px solid #3B82F6; padding: 12px; margin-bottom: 20px; font-size: 11px; color: #1E40AF; border-radius: 0 4px 4px 0; }
+            .footer { text-align: center; font-size: 10px; color: #6B7280; border-top: 1px solid #F3F4F6; padding-top: 15px; }
+            @media print {
+              body { padding: 0; margin: 0; background: #fff; }
+              .receipt-container { border: none; max-width: 100%; padding: 0; }
+              .receipt-container::before { display: none; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="receipt-container">
+            <div class="header">
+              <div>
+                <h1 class="brand-title">Shivaji Accessories &<br>Repairing Hub</h1>
+                <p class="brand-desc">Mobile Sales, High-Tech Accessories, Repair & Replacement Services</p>
+              </div>
+              <div class="meta">
+                <span class="badge">WARRANTY REPLACEMENT SWAP</span>
+                <div>Claim Date: <strong>${escapeHtml(details.date)}</strong></div>
+                <div style="font-size: 9px; margin-top: 3px;">Claim ID: <strong>${escapeHtml(details.id)}</strong></div>
+              </div>
+            </div>
+
+            <div class="customer">
+              <div>
+                <div class="customer-title">Customer Registered</div>
+                <div class="customer-name">${escapeHtml(details.customerName)}</div>
+                <div>Phone: ${escapeHtml(details.customerPhone || 'N/A')}</div>
+              </div>
+              <div style="text-align: right;">
+                <div class="customer-title">Original Bill Reference</div>
+                <div class="customer-name" style="color: #10B981;">Order ID: ${escapeHtml(details.originalBillId)}</div>
+                <div>Gst No: 27SHIVAJI9999P1ZX</div>
+              </div>
+            </div>
+
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Product Swapped & Checked</th>
+                  <th style="text-align: center; width: 70px;">Quantity</th>
+                  <th style="text-align: right; width: 140px;">Replacement Fee</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <div style="font-weight: bold; color: #111827;">${escapeHtml(details.productName)}</div>
+                    <div style="font-size: 10px; color: #6B7280; margin-top: 3px; font-style: italic;">Return Cause: "${escapeHtml(details.reason)}"</div>
+                  </td>
+                  <td style="text-align: center;">1 Unit</td>
+                  <td style="text-align: right;">₹0 (COMPLIMENTARY SWAP)</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="policy">
+              <strong>🛡️ WARRANTY COVERAGE EXTENSION STATUS:</strong><br>
+              As per Shivaji Accessories' strict customer-satisfaction policy, the original warranty duration remains active and unaffected. Your warranty period finishes on <strong>${escapeHtml(details.originalExpiry)}</strong>. No extension is logged; original purchase terms apply.
+            </div>
+
+            <div class="footer">
+              <p style="font-weight: bold; color: #1F2937; margin-bottom: 5px;">🙏 Thank you for choosing Shivaji Accessories! 🙏</p>
+              <p>Opposite Railway Station, Main Market, Shivaji Chowk</p>
+              <p>Helpline: +91 98765 43210 | Open 10:00 AM - 9:00 PM</p>
+            </div>
+          </div>
+          <script>
+            window.onload = function() {
+              window.print();
+              setTimeout(function() { window.close(); }, 500);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* SUCCESS / ALERT NOTIFICATION BANNER */}
+      {swapSuccessMessage && (
+        <div className="bg-[#10B981]/15 border border-[#10B981] text-[#2DD4BF] p-3.5 rounded-xl flex items-center gap-3 animate-pulse">
+          <CheckCircle2 className="text-[#2DD4BF] flex-shrink-0" size={18} />
+          <p className="text-xs font-semibold">{swapSuccessMessage}</p>
+        </div>
+      )}
+
+      {/* DUAL-TAB SEGMENTED NAVIGATION CONTROLS */}
+      <div className="flex gap-2 bg-[#131620] border border-[#202533] p-1.5 rounded-2xl shadow-inner">
+        <button
+          onClick={() => setActiveSubTab('ledger')}
+          className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-2.5 ${
+            activeSubTab === 'ledger'
+              ? 'bg-gradient-to-r from-[#5B8DEF] to-[#4F7FE3] text-white shadow-md shadow-[#5B8DEF]/15 border border-[#6F9FFF]/20'
+              : 'text-gray-400 hover:text-white hover:bg-[#1C2030]/50'
+          }`}
+        >
+          <TrendingUp size={16} className={activeSubTab === 'ledger' ? 'text-white' : 'text-[#5B8DEF]'} />
+          <span>Capital Flow Ledger</span>
+        </button>
+        <button
+          onClick={() => setActiveSubTab('warranty')}
+          className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-2.5 ${
+            activeSubTab === 'warranty'
+              ? 'bg-gradient-to-r from-[#2DD4BF] to-[#14B8A6] text-[#0F1117] shadow-md shadow-[#2DD4BF]/15 border border-[#4EECD7]/20'
+              : 'text-gray-400 hover:text-white hover:bg-[#1C2030]/50'
+          }`}
+        >
+          <ShieldCheck size={16} className={activeSubTab === 'warranty' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'} />
+          <span>Warranty Claims & Registry</span>
+        </button>
+      </div>
+
+      {/* ======================= VIEW 1: CAPITAL FLOW LEDGER ======================= */}
+      {activeSubTab === 'ledger' && (
+        <div className="space-y-4">
+          {/* LEDGER STATS HEADER */}
+          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl">
+            <span className="block text-[10px] font-mono text-[#5B8DEF] uppercase tracking-wider mb-2.5">
+              Cockpit Capital Flow Balancing
+            </span>
+            
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+              {/* Outbound Settlements */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] hover:border-emerald-500/20 transition-all">
+                <div className="flex items-center gap-1.5 text-[#2DD4BF] text-[10px] font-mono uppercase font-semibold">
+                  <ArrowUpRight size={13} /> Sales Out
+                </div>
+                <p className="text-base font-bold text-white mt-1">
+                  {formatCurrency(ledgerStats.totalOutboundRev)}
+                </p>
+                <span className="text-[9px] text-gray-500 font-mono">{ledgerStats.outboundCount} transactions logged</span>
+              </div>
+
+              {/* Inbound Procurements */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] hover:border-[#5B8DEF]/20 transition-all">
+                <div className="flex items-center gap-1.5 text-[#5B8DEF] text-[10px] font-mono uppercase font-semibold">
+                  <ArrowDownLeft size={13} /> Stock In
+                </div>
+                <p className="text-base font-bold text-white mt-1">
+                  {formatCurrency(ledgerStats.totalInboundCost)}
+                </p>
+                <span className="text-[9px] text-gray-500 font-mono">{ledgerStats.inboundCount} procurements logged</span>
+              </div>
+
+              {/* Net Flow Indicator */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] flex flex-col justify-center">
+                <span className="text-[10px] font-mono text-gray-400 font-semibold uppercase">Net Business Balance</span>
+                <p className={`text-base font-bold mt-1 font-mono ${ledgerStats.netCashflow >= 0 ? 'text-[#2DD4BF]' : 'text-amber-400'}`}>
+                  {ledgerStats.netCashflow >= 0 ? '+' : ''}{formatCurrency(ledgerStats.netCashflow)}
+                </p>
+                <span className="text-[9px] text-gray-500 font-mono">
+                  {ledgerStats.netCashflow >= 0 ? 'Surplus Cashflow' : 'Deficit Investments'}
+                </span>
+              </div>
+            </div>
+
+            {/* Quick Summary Badges */}
+            <div className="bg-[#0F1117]/60 p-2.5 rounded-xl border border-[#202533] flex flex-wrap gap-2 text-[10px]">
+              <span className="text-gray-400">Claims Logged: <strong className="text-emerald-400 font-mono">{ledgerStats.warrantySwapCount} claims</strong></span>
+              <span className="text-gray-600 font-mono">|</span>
+              <span className="text-gray-400">Total Activities: <strong className="text-white font-mono">{transactions.length} records</strong></span>
+            </div>
+          </div>
+
+          {/* SEARCH & FILTERS PANEL */}
+          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl space-y-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="relative flex-1">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" size={14} />
+                <input
+                  type="text"
+                  placeholder="Search order ID, product name, client, phone..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono placeholder-gray-500"
+                />
+                {searchQuery && (
+                  <button 
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              {/* Segmented Filter Buttons */}
+              <div className="flex rounded-xl bg-[#0F1117] p-0.5 border border-[#202533]">
+                {[
+                  { key: 'all', label: 'All Operations' },
+                  { key: 'sale', label: 'Sales' },
+                  { key: 'procurement', label: 'Purchases' },
+                  { key: 'warranty_claim', label: 'Swaps' }
+                ].map((btn) => (
+                  <button
+                    key={btn.key}
+                    onClick={() => setFilterType(btn.key as any)}
+                    className={`px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
+                      filterType === btn.key 
+                        ? 'bg-[#5B8DEF] text-[#0F1117]' 
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* CHRONOLOGICAL LIST CARD */}
+          <div className="bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-[#202533] flex justify-between items-center">
+              <span className="text-xs font-mono text-[#5B8DEF] font-bold uppercase tracking-wider">
+                Chronological Transactions Ledger
+              </span>
+              <div className="flex items-center gap-2">
+                {transactions.length > 0 && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const conf = window.confirm("🚨 Are you sure you want to delete the entire Sales & Ledger History? This action is irreversible.");
+                      if (conf) {
+                        clearAllTransactions();
+                      }
+                    }}
+                    className="flex items-center gap-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 px-2 py-0.5 rounded-lg text-[9px] font-mono uppercase font-bold transition-all"
+                  >
+                    <Trash2 size={10} />
+                    Clear Ledger
+                  </button>
+                )}
+                <span className="text-[10px] font-mono text-gray-400 bg-[#0F1117] px-2 py-0.5 rounded border border-[#202533]">
+                  {sortedAndFilteredTransactions.length} items found
+                </span>
+              </div>
+            </div>
+
+            {sortedAndFilteredTransactions.length === 0 ? (
+              <div className="p-12 text-center text-gray-500 text-xs italic">
+                No matching transactions found in the database.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#202533] max-h-[450px] overflow-y-auto">
+                {sortedAndFilteredTransactions.map((t) => {
+                  const dateObj = new Date(t.date);
+                  const isSale = t.type === 'sale';
+                  const isClaim = t.type === 'warranty_claim';
+
+                  return (
+                    <div key={t.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#1D212E]/40 transition-colors">
+                      <div className="flex items-start gap-3 min-w-0">
+                        {/* Transaction Icon */}
+                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                          isClaim 
+                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' 
+                            : isSale 
+                              ? 'bg-emerald-500/10 text-[#2DD4BF] border border-emerald-500/15' 
+                              : 'bg-[#5B8DEF]/10 text-[#5B8DEF] border border-[#5B8DEF]/15'
+                        }`}>
+                          {isClaim ? <RefreshCw size={15} /> : isSale ? <ArrowUpRight size={15} /> : <ArrowDownLeft size={15} />}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[10px] font-mono text-gray-500 font-bold bg-[#0F1117] px-1.5 py-0.5 rounded border border-[#202533]">
+                              {t.id.toUpperCase()}
+                            </span>
+                            <h5 className="text-xs font-bold text-white truncate">{t.productName}</h5>
+                            {t.paymentMode && (
+                              <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                                (t.paymentMode === 'Credit (Udhar)' || t.paymentMode === 'Store Credit') 
+                                  ? 'bg-rose-500/10 text-rose-400 border border-rose-500/25' 
+                                  : t.paymentMode === 'Free Swap'
+                                    ? 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
+                                    : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/15'
+                              }`}>
+                                {t.paymentMode}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono text-gray-400 mt-1.5">
+                            <span className={`px-1 rounded-[3px] text-[7px] font-bold uppercase ${
+                              isClaim ? 'bg-amber-500/10 text-amber-400' : isSale ? 'bg-emerald-500/10 text-[#2DD4BF]' : 'bg-[#5B8DEF]/10 text-[#5B8DEF]'
+                            }`}>
+                              {t.type}
+                            </span>
+                            <span>•</span>
+                            <span className="text-gray-300 font-bold">{t.quantity} Units</span>
+                            <span>•</span>
+                            <span className="flex items-center gap-0.5">
+                              <Calendar size={10} />
+                              {dateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                            {t.warrantyExpiry && (
+                              <>
+                                <span>•</span>
+                                <span className="text-emerald-400 font-bold flex items-center gap-0.5">
+                                  🛡️ End: {t.warrantyExpiry}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          {/* Customer badge */}
+                          {(t.customerName || t.customerPhone) && (
+                            <div className="text-[9px] font-mono text-gray-300 bg-[#0F1117] px-1.5 py-0.5 rounded border border-[#202533] mt-2 inline-flex items-center gap-1.5">
+                              <span className="text-[#2DD4BF] font-semibold">👤 {t.customerName || 'Valued Customer'}</span>
+                              {t.customerPhone && (
+                                <span className="text-gray-400">Phone: {t.customerPhone}</span>
+                              )}
+                            </div>
+                          )}
+
+                          {t.notes && (
+                            <p className="text-[10px] text-gray-500 font-mono mt-1.5 flex items-center gap-1">
+                              <FileText size={10} className="text-gray-600" />
+                              <span className="italic line-clamp-1">"{t.notes}"</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Pricing actions & delete */}
+                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-[#202533] sm:border-t-0">
+                        <div className="text-left sm:text-right">
+                          <span className={`text-xs font-mono font-bold block ${
+                            isClaim ? 'text-amber-400' : isSale ? 'text-[#2DD4BF]' : 'text-gray-300'
+                          }`}>
+                            {isClaim ? 'FREE SWAP' : isSale ? `+${formatCurrency(t.quantity * t.unitPrice)}` : `-${formatCurrency(t.quantity * t.unitPrice)}`}
+                          </span>
+                          {!isClaim && (
+                            <span className="text-[9px] text-gray-500 font-mono block">
+                              @{formatCurrency(t.unitPrice)} unit rate
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {isSale && t.customerPhone && (
+                            <button
+                              onClick={() => {
+                                const warrantySnippet = t.warrantyExpiry 
+                                  ? `\n🛡️ *Warranty Expiry:* ${t.warrantyExpiry}\n` 
+                                  : '';
+                                const waMsg = `*SHIVAJI ACCESSORIES* 📱 Receipt
+----------------------------------------
+👤 *Customer:* ${t.customerName || 'Valued Customer'}
+📅 *Date:* ${new Date(t.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+
+*Details:*
+📦 *Product:* ${t.productName}
+🔢 *Qty:* ${t.quantity} unit(s)
+💰 *Rate:* ₹${t.unitPrice}
+${warrantySnippet}
+----------------------------------------
+💵 *Grand Total:* ₹${t.quantity * t.unitPrice}
+💳 *Paid Via:* ${t.paymentMode || 'Cash'}
+----------------------------------------
+Thank you! 🙏 Visit Shivaji Accessories again!`;
+                                
+                                const formattedPhone = t.customerPhone?.startsWith('91') ? t.customerPhone : `91${t.customerPhone}`;
+                                window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(waMsg)}`, '_blank');
+                              }}
+                              className="px-2 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 rounded-lg text-emerald-400 text-[10px] font-mono font-bold transition-all border border-emerald-500/20 shrink-0"
+                              title="Resend invoice on WhatsApp"
+                            >
+                              WA 🚀
+                            </button>
+                          )}
+
+                          {canDelete && (
+                            <button
+                              onClick={() => {
+                                const proceed = window.confirm(`⚠️ Delete Transaction? This action will permanently erase this ledger log, and immediately adjust (revert) active stock quantities for product "${t.productName}". Proceed?`);
+                                if (proceed) {
+                                  deleteTransaction(t.id);
+                                }
+                              }}
+                              className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 rounded-lg text-rose-400 border border-rose-500/10 hover:border-rose-500/30 transition-all"
+                              title="Delete ledger record & restore inventory"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ======================= VIEW 2: WARRANTY TRACKER & REGISTRY ======================= */}
+      {activeSubTab === 'warranty' && (
+        <div className="space-y-4">
+          {/* WARRANTY BANNER METRICS */}
+          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl">
+            <span className="block text-[10px] font-mono text-[#2DD4BF] uppercase tracking-wider mb-2.5">
+              Live Warranty Database Registry Overview
+            </span>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {/* Active */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
+                <div className="text-emerald-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+                  <ShieldCheck size={11} /> 🛡️ Active
+                </div>
+                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.activeCount}</p>
+                <span className="text-[8px] text-gray-500 block">Covered securely</span>
+              </div>
+
+              {/* Ending Soon */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
+                <div className="text-amber-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+                  <AlertTriangle size={11} className="animate-bounce" /> ⚠️ Ending Soon
+                </div>
+                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.endingSoonCount}</p>
+                <span className="text-[8px] text-gray-500 block">Expirations &le; 15 days</span>
+              </div>
+
+              {/* Expired */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
+                <div className="text-rose-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+                  <Clock size={11} /> ❌ Expired
+                </div>
+                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.expiredCount}</p>
+                <span className="text-[8px] text-gray-500 block">Claims no longer free</span>
+              </div>
+
+              {/* Claims Swapped */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
+                <div className="text-[#5B8DEF] text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+                  <RefreshCw size={11} /> 🔄 Total Swapped
+                </div>
+                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.swapsTotal}</p>
+                <span className="text-[8px] text-gray-500 block">Defective pieces returned</span>
+              </div>
+            </div>
+          </div>
+
+          {/* SEARCH FILTERS */}
+          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div className="relative flex-1">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" size={14} />
+              <input
+                type="text"
+                placeholder="Search registered warranty clients, mobile numbers, SKU, or invoice ID..."
+                value={warrantySearchQuery}
+                onChange={(e) => setWarrantySearchQuery(e.target.value)}
+                className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono placeholder-gray-500"
+              />
+              {warrantySearchQuery && (
+                <button 
+                  onClick={() => setWarrantySearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+
+            {/* Status Filter Buttons */}
+            <div className="flex rounded-xl bg-[#0F1117] p-0.5 border border-[#202533] shrink-0">
+              {[
+                { key: 'all', label: 'All Registries' },
+                { key: 'active', label: '🛡️ Active' },
+                { key: 'ending_soon', label: '⚠️ Alert (15d)' },
+                { key: 'expired', label: '❌ Expired' }
+              ].map((btn) => (
+                <button
+                  key={btn.key}
+                  onClick={() => setWarrantyStatusFilter(btn.key as any)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
+                    warrantyStatusFilter === btn.key 
+                      ? 'bg-[#2DD4BF] text-[#0F1117]' 
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* WARRANTY CARD REGISTRY */}
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-mono uppercase tracking-widest text-[#2DD4BF] font-bold">
+                Registered Warranty Assets ({warrantyRegistryItems.length} listed)
+              </span>
+              <p className="text-[9px] text-gray-500 font-mono italic">Original warranty end date is preserved upon replacement</p>
+            </div>
+
+            {warrantyRegistryItems.length === 0 ? (
+              <div className="bg-[#171A24] border border-[#202533] p-12 text-center text-gray-500 text-xs italic rounded-2xl">
+                No active/expired warranty logs match the search query. Sell items with active warranty months first!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {warrantyRegistryItems.map(({ originalSale, daysRemaining, isExpired, isEndingSoon, claimsTimeline }) => {
+                  return (
+                    <div 
+                      key={originalSale.id} 
+                      className={`bg-[#171A24] border rounded-2xl p-4 flex flex-col justify-between gap-3.5 hover:border-gray-700 transition-all ${
+                        isExpired 
+                          ? 'border-rose-500/10' 
+                          : isEndingSoon 
+                            ? 'border-amber-500/25 shadow-lg shadow-amber-500/5 animate-pulse' 
+                            : 'border-[#202533]'
+                      }`}
+                    >
+                      {/* Card Header Status */}
+                      <div className="flex items-start justify-between gap-2 border-b border-[#202533] pb-2.5">
+                        <div className="min-w-0">
+                          <span className="text-[8px] font-mono text-gray-500 uppercase tracking-widest block">Original Bill ID</span>
+                          <span className="text-xs font-mono font-bold text-white bg-[#0F1117] px-1.5 py-0.5 rounded border border-[#202533]">
+                            {originalSale.id.toUpperCase()}
+                          </span>
+                        </div>
+
+                        {/* Status Badges */}
+                        <div className="text-right flex flex-col items-end gap-1">
+                          {isExpired ? (
+                            <span className="bg-rose-500/10 text-rose-400 text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-rose-500/20">
+                              ❌ WARRANTY EXPIRED
+                            </span>
+                          ) : isEndingSoon ? (
+                            <span className="bg-amber-500/15 text-amber-400 text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-amber-500/30 flex items-center gap-1">
+                              ⚠️ ENDING SOON ({daysRemaining} days)
+                            </span>
+                          ) : (
+                            <span className="bg-emerald-500/10 text-[#2DD4BF] text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-emerald-500/20 flex items-center gap-1">
+                              🛡️ ACTIVE COVERAGE
+                            </span>
+                          )}
+                          <span className="text-[9px] text-gray-500 font-mono">
+                            {isExpired 
+                              ? `Expired since ${Math.abs(daysRemaining)} days` 
+                              : `${daysRemaining} days remaining`}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Card Body Details */}
+                      <div className="space-y-2 text-xs">
+                        <div>
+                          <span className="text-gray-500 block text-[9px] uppercase font-mono tracking-wider">Product Asset</span>
+                          <span className="font-bold text-white text-[13px]">{originalSale.productName}</span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 bg-[#0F1117] p-2.5 rounded-xl border border-[#202533] font-mono text-[10px]">
+                          <div>
+                            <span className="text-gray-500 block">Purchase Date:</span>
+                            <span className="text-gray-300 font-bold">{new Date(originalSale.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                          </div>
+                          <div>
+                            <span className="text-gray-500 block">Coverage Ends:</span>
+                            <span className={`font-bold ${isExpired ? 'text-rose-400' : 'text-emerald-400'}`}>{originalSale.warrantyExpiry}</span>
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="text-gray-500 block text-[9px] uppercase font-mono tracking-wider mb-0.5">Registered Client Details</span>
+                          <p className="text-white font-medium flex items-center gap-1 text-[11px]">
+                            <span>👤 {originalSale.customerName || 'Walk-in Customer'}</span>
+                            {originalSale.customerPhone && (
+                              <span className="text-gray-500">({originalSale.customerPhone})</span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* claims replacements log history timeline */}
+                      {claimsTimeline.length > 0 && (
+                        <div className="bg-[#11131a] p-2.5 rounded-xl border border-[#202533] space-y-2">
+                          <span className="block text-[8px] font-mono uppercase tracking-widest text-amber-400 font-bold">
+                            🔄 Replacement History
+                          </span>
+                          <div className="space-y-1.5 max-h-24 overflow-y-auto">
+                            {claimsTimeline.map((claim) => (
+                              <div key={claim.id} className="text-[9.5px] font-mono text-gray-300 flex items-start justify-between gap-2 border-b border-gray-800/50 pb-1 last:border-b-0 last:pb-0">
+                                <div className="min-w-0">
+                                  <span className="text-[#2DD4BF]">Claimed: {new Date(claim.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                                  <p className="text-gray-500 line-clamp-1 truncate text-[9px] italic">"{claim.notes}"</p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if(window.confirm("Delete this warranty claim record and restore active inventory?")) {
+                                      deleteTransaction(claim.id);
+                                    }
+                                  }}
+                                  className="text-gray-500 hover:text-red-400 transition-colors shrink-0 p-0.5"
+                                  title="Delete Replacement Claim"
+                                >
+                                  <Trash2 size={10} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Card Action footer */}
+                      <div className="flex items-center gap-2 pt-2 border-t border-[#202533]/60">
+                        {/* Process Free replacement claim swap */}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSwapModal(originalSale)}
+                          disabled={isExpired}
+                          className={`flex-1 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                            isExpired 
+                              ? 'bg-gray-800/40 text-gray-600 border border-transparent cursor-not-allowed'
+                              : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 active:scale-95'
+                          }`}
+                        >
+                          <RefreshCw size={11} />
+                          Issue Replacement Swap
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm("🚨 Delete Original Sale Invoice? This action will permanently delete this invoice and restore its corresponding inventory count. Proceed?")) {
+                              deleteTransaction(originalSale.id);
+                            }
+                          }}
+                          className="p-2 bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/15 hover:border-rose-500/30 rounded-xl text-rose-400 transition-colors"
+                          title="Delete Original Sale Invoice & Void Warranty"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ======================= MODAL: ISSUE NEW WARRANTY REPLACEMENT SWAP ======================= */}
+      {showSwapModal && swapOriginalTx && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#171A24] border border-[#2B344D] rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl relative">
+            <button
+              onClick={() => setShowSwapModal(false)}
+              className="absolute right-4 top-4 text-gray-400 hover:text-white transition-colors"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="flex items-center gap-2 border-b border-[#202533] pb-3">
+              <RefreshCw className="text-emerald-400" size={18} />
+              <div>
+                <h3 className="font-bold text-sm text-white">Issue Complimentary Replacement Swap</h3>
+                <p className="text-[10px] text-gray-400">Shivaji Mobile Warranty Claim Panel</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleProcessSwap} className="space-y-4">
+              {/* Product Original details */}
+              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] space-y-1.5 text-xs">
+                <div>
+                  <span className="text-gray-500 block text-[9px] uppercase font-mono">Product for Swap:</span>
+                  <span className="text-white font-bold">{swapOriginalTx.productName}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[10px] font-mono pt-1">
+                  <div>
+                    <span className="text-gray-500 block">Original Invoice ID:</span>
+                    <span className="text-[#2DD4BF] font-semibold">{swapOriginalTx.id.toUpperCase()}</span>
+                  </div>
+                  <div>
+                    <span className="text-gray-500 block">Warranty Period ends:</span>
+                    <span className="text-emerald-400 font-bold">{swapOriginalTx.warrantyExpiry}</span>
+                  </div>
+                </div>
+                <div className="pt-1.5 border-t border-gray-800/60">
+                  <span className="text-gray-500 block text-[9px] uppercase font-mono">Customer Registered:</span>
+                  <p className="text-gray-300 font-medium font-sans">
+                    👤 {swapOriginalTx.customerName || 'Valued Customer'} {swapOriginalTx.customerPhone ? `(${swapOriginalTx.customerPhone})` : ''}
+                  </p>
+                </div>
+              </div>
+
+              {/* Input: Return Reason */}
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-mono uppercase tracking-wider text-gray-400">
+                  Reason for Defect / Return
+                </label>
+                <textarea
+                  required
+                  placeholder="e.g., Device stopped charging, screen flickering, charging wire loose..."
+                  value={swapReason}
+                  onChange={(e) => setSwapReason(e.target.value)}
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400 h-18 resize-none font-sans"
+                />
+              </div>
+
+              {/* Policy alert note */}
+              <div className="bg-[#10B981]/5 border border-emerald-500/20 rounded-xl p-3 flex items-start gap-2.5 text-[10px] text-gray-300">
+                <ShieldCheck size={16} className="text-emerald-400 shrink-0 mt-0.5" />
+                <p className="leading-snug">
+                  <strong>Standard Warranty Protocol:</strong> This swap decreases active stock of this product by 1, and adds 1 defective item in logs. The customer's original warranty date remains preserved and active.
+                </p>
+              </div>
+
+              {/* Form buttons */}
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowSwapModal(false)}
+                  className="flex-1 bg-[#202533] hover:bg-gray-800 border border-gray-800 text-white py-2.5 rounded-xl text-xs font-bold transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 bg-gradient-to-r from-emerald-500 to-[#14B8A6] text-[#0F1117] py-2.5 rounded-xl text-xs font-bold hover:opacity-90 transition-all active:scale-95"
+                >
+                  Process Swap Free
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================= MODAL: REPLACEMENT SWAP RECEIPT ======================= */}
+      {showSwapReceiptModal && swapReceiptDetails && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#171A24] border border-[#2B344D] rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl relative">
+            <button
+              onClick={() => setShowSwapReceiptModal(false)}
+              className="absolute right-4 top-4 text-gray-400 hover:text-white transition-colors"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="text-center space-y-1">
+              <div className="w-10 h-10 bg-emerald-500/10 rounded-full flex items-center justify-center mx-auto text-emerald-400">
+                <CheckCircle2 size={24} />
+              </div>
+              <h3 className="font-bold text-sm text-white">Replacement Swap Processed</h3>
+              <p className="text-[10px] text-emerald-400 font-mono font-bold">SWAP COMPLETED FREE OF COST</p>
+            </div>
+
+            {/* Custom receipt card template */}
+            <div className="bg-[#0F1117] p-3.5 rounded-xl border border-[#202533] font-mono text-[10px] text-gray-300 space-y-3 max-h-56 overflow-y-auto">
+              <div className="text-center border-b border-gray-800 pb-2">
+                <span className="text-xs font-bold text-white block">SHIVAJI ACCESSORIES</span>
+                <span className="text-[8px] text-gray-500 block">Opposite Railway Station Chowk</span>
+              </div>
+              
+              <div className="space-y-1">
+                <p><strong>Claim ID:</strong> {swapReceiptDetails.id}</p>
+                <p><strong>Original Invoice ID:</strong> {swapReceiptDetails.originalBillId}</p>
+                <p><strong>Customer:</strong> {swapReceiptDetails.customerName}</p>
+                {swapReceiptDetails.customerPhone && <p><strong>Phone:</strong> {swapReceiptDetails.customerPhone}</p>}
+                <p><strong>Date:</strong> {swapReceiptDetails.date}</p>
+              </div>
+
+              <div className="border-t border-b border-gray-800 py-1.5 font-bold text-white">
+                <p>Product: {swapReceiptDetails.productName}</p>
+                <p className="text-amber-400 text-[9px] mt-0.5">Return Cause: "{swapReceiptDetails.reason}"</p>
+              </div>
+
+              <div className="text-right font-bold text-emerald-400 text-[11px]">
+                Replacement Swap Charges: ₹0 (FREE)
+              </div>
+
+              <div className="bg-[#EFF6FF]/5 border border-blue-500/20 p-2 rounded-lg text-blue-300 text-[9px] leading-tight">
+                ℹ️ Original purchase warranty remains intact and fully applicable till {swapReceiptDetails.originalExpiry}.
+              </div>
+            </div>
+
+            {/* Receipt Actions */}
+            <div className="grid grid-cols-2 gap-3">
+              {/* WhatsApp share */}
+              {swapReceiptDetails.customerPhone ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const formattedPhone = swapReceiptDetails.customerPhone.startsWith('91') 
+                      ? swapReceiptDetails.customerPhone 
+                      : `91${swapReceiptDetails.customerPhone}`;
+                    window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(swapReceiptText)}`, '_blank');
+                  }}
+                  className="bg-[#25D366] hover:bg-[#20ba5a] text-white py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-[#25D366]/10"
+                >
+                  <Smartphone size={14} />
+                  Send WhatsApp
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const promptPhone = window.prompt("Enter customer WhatsApp/Phone number (with country code, e.g. 919876543210):");
+                    if (promptPhone) {
+                      const formattedPhone = promptPhone.startsWith('91') ? promptPhone : `91${promptPhone}`;
+                      window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(swapReceiptText)}`, '_blank');
+                    }
+                  }}
+                  className="bg-[#0F1117] hover:bg-gray-800 border border-[#202533] text-emerald-400 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <Smartphone size={14} />
+                  Share WhatsApp
+                </button>
+              )}
+
+              {/* Print Receipt */}
+              <button
+                type="button"
+                onClick={() => handlePrintSwapReceipt(swapReceiptDetails)}
+                className="bg-[#2DD4BF] hover:bg-[#14B8A6] text-[#0F1117] py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 active:scale-95 transition-all"
+              >
+                <Printer size={14} />
+                Print Swap Slip
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowSwapReceiptModal(false)}
+              className="w-full bg-[#202533] hover:bg-gray-800 text-white py-2.5 rounded-xl text-xs font-bold transition-all"
+            >
+              Done / Close
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

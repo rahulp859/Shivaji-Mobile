@@ -1,0 +1,80 @@
+{
+  "name": "shivaji-mobile-stock-app",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Shivaji Mobile Accessories Stock Manager, POS and Secure FRP Register",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist dist-electron",
+    "lint": "tsc --noEmit",
+    "electron:dev": "vite build && electron electron/main.cjs",
+    "electron:build": "vite build && electron-builder --win --x64",
+    "electron:pack": "vite build && electron-builder --dir"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.1.14",
+    "@vitejs/plugin-react": "^5.0.4",
+    "crypto-js": "^4.2.0",
+    "firebase": "^12.16.0",
+    "html2canvas": "^1.4.1",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "sql.js": "^1.14.2",
+    "vite": "^6.2.3"
+  },
+  "devDependencies": {
+    "@types/crypto-js": "^4.2.2",
+    "@types/node": "^22.14.0",
+    "@types/sql.js": "^1.4.11",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.1.14",
+    "tsx": "^4.21.0",
+    "typescript": "~5.8.2"
+  },
+  "build": {
+    "appId": "com.shivajimobile.stockapp",
+    "productName": "Shivaji Mobile Accessories Stock Manager",
+    "copyright": "Copyright © 2026 Shivaji Mobile",
+    "directories": {
+      "output": "dist-electron",
+      "buildResources": "public"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "public/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "public/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Shivaji Mobile Accessories",
+      "uninstallDisplayName": "Shivaji Mobile Accessories Stock Manager"
+    }
+  }
+}

@@ -1,0 +1,130 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0F1117;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1F2433;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2D344D;
+}
+
+/* Base Body Style */
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+body {
+  background-color: #07080B;
+  color: #E2E8F0;
+  font-family: var(--font-sans);
+}
+
+/* =========================================================================
+   BENTO HUD: OBSIDIAN & SLATE DUAL THEME ENGINE
+   ========================================================================= */
+
+:root, .theme-obsidian {
+  --hud-bg-canvas: #07080B;
+  --hud-bg-header: #0F1117;
+  --hud-bg-surface: #12151F;
+  --hud-bg-card: #171A24;
+  --hud-border: #202533;
+  --hud-border-subtle: #191E2B;
+  --hud-accent: #5B8DEF;
+}
+
+.theme-slate {
+  --hud-bg-canvas: #0B1120;
+  --hud-bg-header: #0F172A;
+  --hud-bg-surface: #1E293B;
+  --hud-bg-card: #1E293B;
+  --hud-border: #334155;
+  --hud-border-subtle: #243042;
+  --hud-accent: #38BDF8;
+}
+
+/* Smooth Transitions for theme switching */
+.theme-obsidian, .theme-slate,
+.theme-obsidian header, .theme-slate header,
+.theme-obsidian main, .theme-slate main {
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+/* Slate Theme specific overrides */
+.theme-slate .bg-\[\#07080B\] {
+  background-color: #0B1120 !important;
+}
+.theme-slate .bg-\[\#0F1117\] {
+  background-color: #0F172A !important;
+}
+.theme-slate .bg-\[\#0F1117\]\/80,
+.theme-slate .bg-\[\#0F1117\]\/90,
+.theme-slate .bg-\[\#0F1117\]\/95 {
+  background-color: rgba(15, 23, 42, 0.9) !important;
+}
+.theme-slate .bg-\[\#171A24\] {
+  background-color: #1E293B !important;
+}
+.theme-slate .bg-\[\#171A24\]\/60 {
+  background-color: rgba(30, 41, 59, 0.7) !important;
+}
+.theme-slate .bg-\[\#11131a\] {
+  background-color: #162032 !important;
+}
+.theme-slate .border-\[\#202533\],
+.theme-slate .border-\[\#202533\]\/50,
+.theme-slate .border-\[\#202533\]\/80 {
+  border-color: #334155 !important;
+}
+.theme-slate .border-\[\#3A4566\] {
+  border-color: #475569 !important;
+}
+.theme-slate .hover\:bg-\[\#202533\]:hover {
+  background-color: #2D3B52 !important;
+}
+
+/* 📱 HIGH-PERFORMANCE MOBILE SCROLLING & INERTIA */
+.overflow-y-auto {
+  -webkit-overflow-scrolling: touch; 
+  scroll-behavior: smooth;
+}
+
+/* Hide scrollbars for a cleaner app-like experience */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}
+
+.animate-shake {
+  animation: shake 0.4s ease-in-out;
+}
+
+
