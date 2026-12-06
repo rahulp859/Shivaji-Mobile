@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { useStorage } from './hooks/useStorage';
 import { useFirebase } from './hooks/useFirebase';
 import { DEFAULT_CATEGORIES } from './types';
@@ -191,6 +191,7 @@ export default function App() {
     updateRepairJob,
     deleteRepairJob,
     restoreDatabase,
+    isDbInitialized,
     markAsSynced,
     snapshots,
     dbStats,
@@ -216,46 +217,64 @@ export default function App() {
     fbShopProfile
   );
 
-  // --- AUTO-PULL ON LOGIN (If local is empty) ---
+  // --- AUTO-PULL ON LOGIN (Runs ONCE per authenticated login when local SQLite is genuinely empty) ---
+  const hasAutoPulledForUidRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (user && !fbLoading) {
-      const isLocalEmpty = products.length === 0 && categories.length <= DEFAULT_CATEGORIES.length && frpRecords.length <= 2 && repairJobs.length === 0;
-      const hasCloudData = fbProducts.length > 0 || (fbFrpRecords && fbFrpRecords.length > 0) || (fbKhataParties && fbKhataParties.length > 0) || (fbRepairJobs && fbRepairJobs.length > 0);
-      
-      if (isLocalEmpty && hasCloudData) {
-        console.log("Auto-restoring from cloud...");
-        restoreDatabase(
-          fbCategories,
-          fbProducts,
-          fbTransactions,
-          fbFrpRecords,
-          fbKhataParties,
-          fbKhataEntries,
-          fbShopExpenses,
-          fbGallaClosings,
-          fbRepairJobs
-        );
-      }
+    if (!user) {
+      hasAutoPulledForUidRef.current = null;
+      return;
+    }
+    if (!isDbInitialized || !dbLoaded || fbLoading) return;
+    if (hasAutoPulledForUidRef.current === user.uid) return;
+
+    // Mark checked for this login session so deleting the last product later NEVER resurrects it from cloud cache
+    hasAutoPulledForUidRef.current = user.uid;
+
+    const isLocalEmpty =
+      products.length === 0 &&
+      categories.length <= DEFAULT_CATEGORIES.length &&
+      frpRecords.length <= 2 &&
+      repairJobs.length === 0;
+    const hasCloudData =
+      fbProducts.length > 0 ||
+      (fbFrpRecords && fbFrpRecords.length > 0) ||
+      (fbKhataParties && fbKhataParties.length > 0) ||
+      (fbRepairJobs && fbRepairJobs.length > 0);
+
+    if (isLocalEmpty && hasCloudData) {
+      console.log("Auto-restoring from cloud...");
+      restoreDatabase(
+        fbCategories,
+        fbProducts,
+        fbTransactions,
+        fbFrpRecords,
+        fbKhataParties,
+        fbKhataEntries,
+        fbShopExpenses,
+        fbGallaClosings,
+        fbRepairJobs
+      );
     }
   }, [
     user,
+    isDbInitialized,
+    dbLoaded,
     fbLoading,
-    fbProducts.length,
-    fbCategories.length,
-    products.length,
-    categories.length,
-    frpRecords.length,
-    repairJobs.length,
-    restoreDatabase,
-    fbCategories,
     fbProducts,
+    fbCategories,
     fbTransactions,
     fbFrpRecords,
     fbKhataParties,
     fbKhataEntries,
     fbShopExpenses,
     fbGallaClosings,
-    fbRepairJobs
+    fbRepairJobs,
+    products.length,
+    categories.length,
+    frpRecords.length,
+    repairJobs.length,
+    restoreDatabase
   ]);
 
   // --- DISASTER RECOVERY & SAFETY MONITORING ---

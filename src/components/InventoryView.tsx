@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product, Category, MOBILE_BRANDS, FOLDER_QUALITIES, FolderVariant, Transaction } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { 
@@ -186,6 +186,56 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [prodVariants, setProdVariants] = useState<FolderVariant[]>([]);
 
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const formDrawerRef = useRef<HTMLDivElement | null>(null);
+
+  const escapeRegExp = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const syncFolderDisplayName = (
+    currentName: string,
+    oldBrand: string,
+    newBrand: string,
+    oldModel: string,
+    newModel: string
+  ) => {
+    const trimmed = currentName.trim();
+    const fallbackName = `${newBrand} ${newModel} Combo`.replace(/\s+/g, ' ').trim();
+    if (!trimmed) return fallbackName;
+
+    let updated = trimmed;
+    if (oldBrand && newBrand && oldBrand.toLowerCase() !== newBrand.toLowerCase()) {
+      const brandRegex = new RegExp(`\\b${escapeRegExp(oldBrand)}\\b`, 'gi');
+      if (brandRegex.test(updated)) {
+        updated = updated.replace(brandRegex, newBrand);
+      } else if (
+        updated.toLowerCase() === `${oldBrand} ${oldModel} combo`.replace(/\s+/g, ' ').trim().toLowerCase() ||
+        updated.toLowerCase() === `${oldModel} combo`.trim().toLowerCase()
+      ) {
+        updated = fallbackName;
+      }
+    }
+
+    if (oldModel.trim() !== newModel.trim()) {
+      const oldTrim = oldModel.trim();
+      const newTrim = newModel.trim();
+      const defaultOld = `${newBrand} ${oldTrim} Combo`.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (updated.toLowerCase() === defaultOld) {
+        updated = fallbackName;
+      } else if (oldTrim.length >= 2 && newTrim) {
+        const modelRegex = new RegExp(escapeRegExp(oldTrim), 'i');
+        if (modelRegex.test(updated)) {
+          updated = updated.replace(modelRegex, newTrim);
+        }
+      }
+    }
+
+    return updated.replace(/\s+/g, ' ').trim();
+  };
+
+  const scrollFormIntoView = () => {
+    setTimeout(() => {
+      formDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
 
   // --- RESTOCK FORM STATE ---
   const [isRestockOpen, setIsRestockOpen] = useState<boolean>(false);
@@ -290,6 +340,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     ];
     setProdVariants(defaultVariants);
     setIsFormOpen(true);
+    setIsRestockOpen(false);
+    setIsCategoryManagerOpen(false);
+    scrollFormIntoView();
     if (clearSelectedProductForEdit) clearSelectedProductForEdit();
     setStatusMessage(`🔧 Loaded specs for "${comboName}"! Enter your active stock count & costs below.`);
     setTimeout(() => setStatusMessage(''), 5000);
@@ -319,8 +372,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       setProdBrand(selectedProductForEdit.brand || MOBILE_BRANDS[0]);
       setProdPrimaryModel(selectedProductForEdit.primaryModel || '');
       setProdCompatibility(selectedProductForEdit.compatibility?.join(', ') || '');
-      setProdVariants(selectedProductForEdit.variants || []);
+      setProdVariants((selectedProductForEdit.variants || []).map((v) => ({ ...v })));
       setIsFormOpen(true);
+      setIsRestockOpen(false);
+      scrollFormIntoView();
     }
   }, [selectedProductForEdit]);
 
@@ -463,10 +518,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
     let finalName = prodName.trim();
     if (isFolder) {
-      finalName = finalName || `${prodBrand} ${prodPrimaryModel} Combo`.trim();
+      finalName = finalName || `${prodBrand} ${prodPrimaryModel} Combo`.replace(/\s+/g, ' ').trim();
     }
 
-    if (!finalName || !prodSku.trim()) return;
+    if (!finalName) {
+      notify('Please enter a product or folder name.', 'warning');
+      return;
+    }
+
+    const finalSku = prodSku.trim() || `SKU-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
     const parsedQty = parseInt(prodQuantity) || 0;
     const parsedCost = parseFloat(prodCost) || 0;
@@ -479,23 +539,30 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       .map(s => s.trim())
       .filter(s => s !== '');
 
+    const cleanVariants = prodVariants.map((v) => ({
+      ...v,
+      costPrice: Number(v.costPrice) || 0,
+      sellingPrice: Number(v.sellingPrice) || 0,
+      stock: Number(v.stock) || 0
+    }));
+
     // For folders, quantity is the sum of variant stocks
     const finalQuantity = isFolder 
-      ? prodVariants.reduce((sum, v) => sum + v.stock, 0)
+      ? cleanVariants.reduce((sum, v) => sum + v.stock, 0)
       : parsedQty;
 
-    // For folders, we can use the lowest cost price for the main overview
-    const finalCost = isFolder && prodVariants.length > 0
-      ? Math.min(...prodVariants.map(v => v.costPrice))
+    // For folders, use the lowest cost price for the main overview
+    const finalCost = isFolder && cleanVariants.length > 0
+      ? Math.min(...cleanVariants.map(v => v.costPrice))
       : parsedCost;
 
-    const finalRecPrice = isFolder && prodVariants.length > 0
-      ? Math.max(...prodVariants.map(v => v.sellingPrice))
+    const finalRecPrice = isFolder && cleanVariants.length > 0
+      ? Math.max(...cleanVariants.map(v => v.sellingPrice))
       : parsedRecPrice;
 
     const productData: Omit<Product, 'id' | 'lastUpdated'> = {
       name: finalName,
-      sku: prodSku,
+      sku: finalSku,
       categoryKey: isFolder ? 'folder' : prodCategory,
       quantity: finalQuantity,
       purchaseCost: finalCost,
@@ -504,20 +571,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       warrantyMonths: parsedWarranty,
       isFolder,
       brand: isFolder ? prodBrand : undefined,
-      primaryModel: isFolder ? prodPrimaryModel : undefined,
+      primaryModel: isFolder ? prodPrimaryModel.trim() : undefined,
       compatibility: isFolder ? compatibilityArray : undefined,
-      variants: isFolder ? prodVariants : undefined
+      variants: isFolder ? cleanVariants : undefined
     };
 
     if (editingId) {
       updateProduct(editingId, productData);
       setStatusMessage(`✅ Asset "${finalName}" successfully updated!`);
+      notify(`Updated "${finalName}" successfully.`, 'success');
       if (selectedCategoryKey !== 'all' && selectedCategoryKey !== productData.categoryKey) {
         setSelectedCategoryKey(productData.categoryKey);
       }
     } else {
       const saved = addProduct(productData);
       setStatusMessage(`✅ Asset "${saved.name}" successfully registered (Stock: ${saved.quantity})!`);
+      notify(`Added "${saved.name}" to inventory.`, 'success');
       if (selectedCategoryKey !== 'all' && selectedCategoryKey !== productData.categoryKey) {
         setSelectedCategoryKey(productData.categoryKey);
       }
@@ -587,24 +656,43 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const handleEditClick = (p: Product) => {
     setEditingId(p.id);
     setProdName(p.name);
-    setProdSku(p.sku);
+    setProdSku(p.sku || `SKU-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
     setProdCategory(p.categoryKey);
     setProdQuantity(p.quantity.toString());
     setProdCost(p.purchaseCost.toString());
-    setProdMinPrice(p.minSellPrice !== null ? p.minSellPrice.toString() : '');
+    setProdMinPrice(p.minSellPrice !== null && p.minSellPrice !== undefined ? p.minSellPrice.toString() : '');
     setProdRecPrice(p.recommendedSellPrice.toString());
     setProdWarranty(p.warrantyMonths !== undefined ? p.warrantyMonths.toString() : '');
     setIsFolder(p.isFolder || false);
-    setProdBrand(p.brand || MOBILE_BRANDS[0]);
+    setProdBrand(p.brand && MOBILE_BRANDS.includes(p.brand) ? p.brand : (p.brand || MOBILE_BRANDS[0]));
     setProdPrimaryModel(p.primaryModel || '');
     setProdCompatibility(p.compatibility?.join(', ') || '');
-    setProdVariants(p.variants || []);
+    setProdVariants((p.variants || []).map((v) => ({ ...v })));
+    setIsRestockOpen(false);
+    setIsCategoryManagerOpen(false);
     setIsFormOpen(true);
+    scrollFormIntoView();
   };
 
-  const handleDeleteClick = (id: string, name: string) => {
+  const handleDeleteClick = async (id: string, name: string) => {
+    const ok = await confirmAction({
+      title: 'Delete Inventory Item?',
+      message: `Are you sure you want to permanently delete "${name}" from your inventory?`,
+      confirmLabel: 'Delete Item',
+      destructive: true
+    });
+    if (!ok) return;
+
     deleteProduct(id);
-    setStatusMessage(`Asset "${name}" removed from cockpit ledger.`);
+    if (editingId === id) {
+      handleCloseForm();
+    }
+    if (restockProduct?.id === id) {
+      setIsRestockOpen(false);
+      setRestockProduct(null);
+    }
+    notify(`"${name}" deleted from inventory.`, 'success');
+    setStatusMessage(`🗑️ Asset "${name}" removed from inventory.`);
     setTimeout(() => setStatusMessage(''), 3000);
   };
 
@@ -1132,8 +1220,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* DYNAMIC POP-UP: ADD/EDIT PRODUCT DRAWER */}
       {isFormOpen && (
-        <div className="bg-[#171A24] border border-[#202533] rounded-2xl p-4 space-y-4 shadow-2xl relative">
+        <div ref={formDrawerRef} className="bg-[#171A24] border border-[#202533] rounded-2xl p-4 space-y-4 shadow-2xl relative scroll-mt-24">
           <button 
+            type="button"
             onClick={handleCloseForm}
             className="absolute top-4 right-4 text-gray-400 hover:text-white active:scale-95"
           >
@@ -1189,9 +1278,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Brand</label>
                     <select
                       value={prodBrand}
-                      onChange={(e) => setProdBrand(e.target.value)}
+                      onChange={(e) => {
+                        const nextBrand = e.target.value;
+                        const prevBrand = prodBrand;
+                        setProdBrand(nextBrand);
+                        setProdName((prevName) =>
+                          syncFolderDisplayName(prevName, prevBrand, nextBrand, prodPrimaryModel, prodPrimaryModel)
+                        );
+                      }}
                       className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
                     >
+                      {!MOBILE_BRANDS.includes(prodBrand) && prodBrand && (
+                        <option value={prodBrand}>{prodBrand}</option>
+                      )}
                       {MOBILE_BRANDS.map(b => <option key={b} value={b}>{b}</option>)}
                     </select>
                   </div>
@@ -1200,12 +1299,43 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <input
                       type="text"
                       value={prodPrimaryModel}
-                      onChange={(e) => setProdPrimaryModel(e.target.value)}
+                      onChange={(e) => {
+                        const nextModel = e.target.value;
+                        const prevModel = prodPrimaryModel;
+                        setProdPrimaryModel(nextModel);
+                        setProdName((prevName) =>
+                          syncFolderDisplayName(prevName, prodBrand, prodBrand, prevModel, nextModel)
+                        );
+                      }}
                       placeholder="e.g. Realme 5"
                       className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
                       required={isFolder}
                     />
                   </div>
+                </div>
+
+                {/* EDITABLE FOLDER / COMBO DISPLAY NAME */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-mono uppercase text-gray-400">
+                      Folder / Combo Display Name
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setProdName(`${prodBrand} ${prodPrimaryModel} Combo`.replace(/\s+/g, ' ').trim())}
+                      className="text-[9px] font-mono text-[#5B8DEF] hover:underline cursor-pointer"
+                    >
+                      Auto-fill from Brand & Model
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={prodName}
+                    onChange={(e) => setProdName(e.target.value)}
+                    placeholder={`e.g. ${prodBrand} ${prodPrimaryModel || 'A15'} Combo`}
+                    className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                    required={isFolder}
+                  />
                 </div>
 
                 {/* COMPATIBILITY */}
@@ -1240,7 +1370,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setProdVariants(prodVariants.filter((_, idx) => idx !== i))}
-                          className="absolute top-2 right-2 text-rose-500"
+                          className="absolute top-2 right-2 text-rose-500 hover:text-rose-400 cursor-pointer"
+                          title="Remove Variant"
                         >
                           <Trash2 size={12} />
                         </button>
@@ -1248,9 +1379,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           <select
                             value={v.quality}
                             onChange={(e) => {
-                              const newVariants = [...prodVariants];
-                              newVariants[i].quality = e.target.value as any;
-                              setProdVariants(newVariants);
+                              const nextQuality = e.target.value as FolderVariant['quality'];
+                              setProdVariants((prev) =>
+                                prev.map((item, idx) => (idx === i ? { ...item, quality: nextQuality } : item))
+                              );
                             }}
                             className="bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white"
                           >
@@ -1260,9 +1392,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             type="text"
                             value={v.color}
                             onChange={(e) => {
-                              const newVariants = [...prodVariants];
-                              newVariants[i].color = e.target.value;
-                              setProdVariants(newVariants);
+                              const nextColor = e.target.value;
+                              setProdVariants((prev) =>
+                                prev.map((item, idx) => (idx === i ? { ...item, color: nextColor } : item))
+                              );
                             }}
                             placeholder="Color"
                             className="bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white"
@@ -1275,9 +1408,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               type="number"
                               value={v.costPrice === 0 ? '' : v.costPrice}
                               onChange={(e) => {
-                                const newVariants = [...prodVariants];
-                                newVariants[i].costPrice = parseFloat(e.target.value) || 0;
-                                setProdVariants(newVariants);
+                                const nextCost = parseFloat(e.target.value) || 0;
+                                setProdVariants((prev) =>
+                                  prev.map((item, idx) => (idx === i ? { ...item, costPrice: nextCost } : item))
+                                );
                               }}
                               className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white font-mono"
                             />
@@ -1288,9 +1422,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               type="number"
                               value={v.sellingPrice === 0 ? '' : v.sellingPrice}
                               onChange={(e) => {
-                                const newVariants = [...prodVariants];
-                                newVariants[i].sellingPrice = parseFloat(e.target.value) || 0;
-                                setProdVariants(newVariants);
+                                const nextSell = parseFloat(e.target.value) || 0;
+                                setProdVariants((prev) =>
+                                  prev.map((item, idx) => (idx === i ? { ...item, sellingPrice: nextSell } : item))
+                                );
                               }}
                               className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white font-mono"
                             />
@@ -1301,9 +1436,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               type="number"
                               value={v.stock === 0 ? '' : v.stock}
                               onChange={(e) => {
-                                const newVariants = [...prodVariants];
-                                newVariants[i].stock = parseInt(e.target.value) || 0;
-                                setProdVariants(newVariants);
+                                const nextStock = parseInt(e.target.value) || 0;
+                                setProdVariants((prev) =>
+                                  prev.map((item, idx) => (idx === i ? { ...item, stock: nextStock } : item))
+                                );
                               }}
                               className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-[10px] text-white font-mono"
                             />
@@ -1581,17 +1717,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
 
             {/* BUTTONS */}
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
+              {editingId && canManage && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteClick(editingId, prodName.trim() || `${prodBrand} ${prodPrimaryModel}`.trim() || 'this item')}
+                  className="px-3 py-2 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 font-semibold text-xs rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
+                  title="Delete this product permanently"
+                >
+                  <Trash2 size={13} />
+                  <span>Delete</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCloseForm}
-                className="flex-1 bg-transparent border border-gray-800 text-gray-400 hover:text-white text-xs py-2 rounded-xl transition-colors"
+                className="flex-1 bg-transparent border border-gray-800 text-gray-400 hover:text-white text-xs py-2 rounded-xl transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="flex-1 bg-gradient-to-r from-[#5B8DEF] to-[#2DD4BF] text-[#0F1117] font-semibold text-xs py-2 rounded-xl active:scale-95 transition-transform"
+                className="flex-1 bg-gradient-to-r from-[#5B8DEF] to-[#2DD4BF] text-[#0F1117] font-semibold text-xs py-2 rounded-xl active:scale-95 transition-transform cursor-pointer"
               >
                 {editingId ? 'Apply Update' : 'Publish Asset'}
               </button>
@@ -1705,22 +1852,35 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <div className="flex justify-end gap-1.5 pt-1 border-t border-dashed border-gray-900">
                     {match.existingProduct ? (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenRestock(match.existingProduct!)}
-                          className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 py-1 rounded-lg border border-emerald-500/20 flex items-center gap-1 active:scale-95 transition-all"
-                        >
-                          <PlusCircle size={10} />
-                          <span>Restock / Refill (स्टॉक जोड़ें)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleEditClick(match.existingProduct!)}
-                          className="text-[9px] font-bold text-gray-400 hover:text-white bg-gray-800 hover:bg-gray-700 px-2 py-1 rounded-lg border border-gray-700 flex items-center gap-1 active:scale-95 transition-all"
-                        >
-                          <Edit3 size={10} />
-                          <span>Edit</span>
-                        </button>
+                        {canManage && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRestock(match.existingProduct!)}
+                              className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 py-1 rounded-lg border border-emerald-500/20 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                            >
+                              <PlusCircle size={10} />
+                              <span>Restock</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleEditClick(match.existingProduct!)}
+                              className="text-[9px] font-bold text-[#8AB4FF] hover:text-white bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 px-2.5 py-1 rounded-lg border border-[#5B8DEF]/30 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                            >
+                              <Edit3 size={10} />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteClick(match.existingProduct!.id, match.existingProduct!.name)}
+                              className="text-[9px] font-bold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 rounded-lg border border-rose-500/25 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                              title="Delete Combo from Inventory"
+                            >
+                              <Trash2 size={10} />
+                              <span>Delete</span>
+                            </button>
+                          </>
+                        )}
                       </>
                     ) : (
                       <button
@@ -1767,7 +1927,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </span>
         </div>
 
-        <div className="divide-y divide-[#202533] max-h-[440px] overflow-y-auto no-scrollbar">
+        <div className="divide-y divide-[#202533] max-h-[560px] overflow-y-auto no-scrollbar">
           {filteredProducts.length === 0 ? (
             <div className="p-12 text-center">
               <Search size={20} className="text-gray-700 mx-auto mb-2" />
@@ -1777,24 +1937,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             filteredProducts.map((p) => {
               const cat = categories.find((c) => c.key === p.categoryKey);
               return (
-                <div key={p.id} className="p-2.5 flex items-center justify-between hover:bg-[#1D212E]/40 transition-all group border-b border-[#202533] last:border-0">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                <div key={p.id} className="p-2.5 sm:p-3 flex items-center justify-between gap-2 hover:bg-[#1D212E]/40 transition-all group border-b border-[#202533] last:border-0">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <div 
-                      className="w-7 h-7 rounded-lg flex items-center justify-center shadow-lg flex-shrink-0"
+                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center shadow-lg flex-shrink-0"
                       style={{ background: `linear-gradient(135deg, ${cat?.gradientFrom || '#333'}, ${cat?.gradientTo || '#555'})` }}
                     >
                       <CategoryIcon name={cat?.icon || 'Layers'} className="text-white" size={13} />
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <h5 className="text-[10.5px] font-bold text-white truncate max-w-[120px]">{p.name}</h5>
-                        <span className="text-[6px] font-mono bg-[#0F1117] px-1 py-0.5 rounded text-gray-500 border border-[#202533] uppercase">{p.sku}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h5 className="text-[11px] sm:text-xs font-bold text-white truncate max-w-[155px] sm:max-w-[280px] lg:max-w-[400px]">{p.name}</h5>
+                        {p.isFolder && p.brand && (
+                          <span className="text-[8px] font-mono font-bold bg-[#2DD4BF]/10 text-[#2DD4BF] px-1.5 py-0.5 rounded border border-[#2DD4BF]/25 uppercase shrink-0">
+                            {p.brand}
+                          </span>
+                        )}
+                        <span className="text-[7px] font-mono bg-[#0F1117] px-1 py-0.5 rounded text-gray-500 border border-[#202533] uppercase hidden sm:inline shrink-0">{p.sku}</span>
                       </div>
                       <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[8px] font-mono text-[#5B8DEF] font-medium tracking-tight">{cat?.name || 'Unsorted'}</span>
+                        <span className="text-[8.5px] font-mono text-[#5B8DEF] font-medium tracking-tight">{cat?.name || 'Unsorted'}</span>
                         <span className="text-gray-700 text-[8px]">•</span>
                         <div className="flex items-center gap-1">
-                          <span className={`text-[8px] font-mono font-bold ${p.quantity < 5 ? 'text-amber-500 animate-pulse' : 'text-gray-400'}`}>
+                          <span className={`text-[8.5px] font-mono font-bold ${p.quantity < 5 ? 'text-amber-500 animate-pulse' : 'text-gray-400'}`}>
                             {p.quantity} IN STOCK
                           </span>
                           {p.defectiveQuantity && p.defectiveQuantity > 0 ? (
@@ -1807,43 +1972,47 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <div className="text-right flex flex-col items-end mr-1">
-                      <span className="text-[10px] font-mono font-bold text-[#2DD4BF]">₹{Math.round(p.recommendedSellPrice)}</span>
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    <div className="text-right flex flex-col items-end mr-0.5 sm:mr-1">
+                      <span className="text-[11px] font-mono font-bold text-[#2DD4BF]">₹{Math.round(p.recommendedSellPrice)}</span>
                       {isAdmin && (
-                        <span className="text-[7px] font-mono text-gray-600 tracking-tighter">COST: ₹{Math.round(p.purchaseCost)}</span>
+                        <span className="text-[8px] font-mono text-gray-500 tracking-tighter">COST: ₹{Math.round(p.purchaseCost)}</span>
                       )}
                     </div>
 
                     {canManage && (
-                      <button
-                        onClick={() => handleOpenRestock(p)}
-                        className="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-[8px] font-bold font-mono px-2 py-1 rounded border border-emerald-500/20 active:scale-95 transition-all flex items-center gap-1 shrink-0"
-                        title="Restock this product (नया स्टॉक ख़रीदें)"
-                      >
-                        <PlusCircle size={9} />
-                        <span>RESTOCK</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenRestock(p)}
+                          className="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-[8.5px] font-bold font-mono px-2 py-1.5 rounded-lg border border-emerald-500/25 active:scale-95 transition-all flex items-center gap-1 shrink-0 cursor-pointer"
+                          title="Restock this product (नया स्टॉक ख़रीदें)"
+                        >
+                          <PlusCircle size={11} />
+                          <span className="hidden sm:inline">RESTOCK</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleEditClick(p)}
+                          className="p-1.5 sm:px-2 sm:py-1.5 bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/25 text-[#8AB4FF] hover:text-white rounded-lg transition-all active:scale-90 border border-[#5B8DEF]/25 flex items-center gap-1 shrink-0 cursor-pointer"
+                          title="Edit Product (संपादित करें)"
+                        >
+                          <Edit3 size={13} />
+                          <span className="hidden md:inline text-[9px] font-mono font-bold uppercase">Edit</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteClick(p.id, p.name)}
+                          className="p-1.5 sm:px-2 sm:py-1.5 bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 hover:text-rose-300 rounded-lg transition-all active:scale-90 border border-rose-500/25 flex items-center gap-1 shrink-0 cursor-pointer"
+                          title="Delete Product (हटाएं)"
+                        >
+                          <Trash2 size={13} />
+                          <span className="hidden md:inline text-[9px] font-mono font-bold uppercase">Del</span>
+                        </button>
+                      </>
                     )}
-                    
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0">
-                      {canManage && (
-                        <>
-                          <button
-                            onClick={() => handleEditClick(p)}
-                            className="p-1.5 text-gray-500 hover:text-[#5B8DEF] hover:bg-[#0F1117] rounded-md transition-all active:scale-90 border border-transparent hover:border-[#202533]"
-                          >
-                            <Edit3 size={10} />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteClick(p.id, p.name)}
-                            className="p-1.5 text-gray-500 hover:text-rose-400 hover:bg-[#0F1117] rounded-md transition-all active:scale-90 border border-transparent hover:border-[#202533]"
-                          >
-                            <Trash2 size={10} />
-                          </button>
-                        </>
-                      )}
-                    </div>
                   </div>
                 </div>
               );

@@ -551,52 +551,102 @@ export function useStorage(
     return newProduct;
   };
 
+  const sanitizeProductForCloud = (prod: Product, uid: string) => {
+    const safeNum = (val: unknown, fallback = 0) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const payload: Record<string, any> = {
+      id: String(prod.id).slice(0, 100),
+      name: (prod.name || 'Unnamed Product').trim().slice(0, 200) || 'Unnamed Product',
+      sku: (prod.sku || '').trim().slice(0, 80),
+      categoryKey: (prod.categoryKey || 'other').trim().slice(0, 80) || 'other',
+      quantity: Math.min(1000000, Math.max(-100000, Math.round(safeNum(prod.quantity, 0)))),
+      purchaseCost: Math.min(100000000, Math.max(0, safeNum(prod.purchaseCost, 0))),
+      minSellPrice: prod.minSellPrice !== undefined && prod.minSellPrice !== null && Number.isFinite(Number(prod.minSellPrice))
+        ? Math.max(0, Number(prod.minSellPrice))
+        : null,
+      recommendedSellPrice: Math.min(100000000, Math.max(0, safeNum(prod.recommendedSellPrice, 0))),
+      lastUpdated: (prod.lastUpdated || new Date().toISOString()).slice(0, 64),
+      warrantyMonths: Math.max(0, Math.round(safeNum(prod.warrantyMonths, 0))),
+      defectiveQuantity: Math.max(0, Math.round(safeNum(prod.defectiveQuantity, 0))),
+      isFolder: !!prod.isFolder,
+      userId: uid
+    };
+
+    if (prod.isFolder) {
+      if (prod.brand) payload.brand = prod.brand.trim().slice(0, 80);
+      if (prod.primaryModel) payload.primaryModel = prod.primaryModel.trim().slice(0, 120);
+      if (Array.isArray(prod.compatibility)) {
+        payload.compatibility = prod.compatibility.map((c) => String(c).trim()).filter(Boolean).slice(0, 100);
+      }
+      if (Array.isArray(prod.variants)) {
+        payload.variants = prod.variants.slice(0, 50).map((v) => ({
+          quality: v.quality || 'OG',
+          color: (v.color || 'Black').trim().slice(0, 40),
+          costPrice: Math.max(0, safeNum(v.costPrice, 0)),
+          sellingPrice: Math.max(0, safeNum(v.sellingPrice, 0)),
+          stock: Math.max(0, Math.round(safeNum(v.stock, 0)))
+        }));
+      }
+    }
+
+    return cleanFirestoreData(payload);
+  };
+
   const updateProduct = (id: string, updatedFields: Partial<Product>) => {
     if (!id) return;
-    setProducts((prev) =>
-      prev.map((p) => {
-        if (p.id === id) {
-          const finalProduct: Product = {
-            ...p,
-            ...updatedFields,
-            id,
-            lastUpdated: new Date().toISOString()
-          };
+    const existing = products.find((p) => p.id === id);
+    if (!existing) return;
 
-          DbRepository.updateProductFields(id, updatedFields).catch(console.error);
+    const finalProduct: Product = {
+      ...existing,
+      ...updatedFields,
+      id,
+      name: (updatedFields.name !== undefined ? updatedFields.name : existing.name).trim().slice(0, 200) || existing.name,
+      sku: (updatedFields.sku !== undefined ? updatedFields.sku : existing.sku).trim().slice(0, 80),
+      lastUpdated: new Date().toISOString()
+    };
 
-          if (isCloudAuthenticated && user && db) {
-            const docId = `${user.uid}_${id}`;
-            setDoc(doc(db, 'products', docId), cleanFirestoreData({ ...finalProduct, id, userId: user.uid }), { merge: true })
-              .catch(err => handleFirestoreError(err, OperationType.UPDATE, `products/${docId}`));
-          }
+    if (updatedFields.isFolder === false) {
+      finalProduct.brand = undefined;
+      finalProduct.primaryModel = undefined;
+      finalProduct.compatibility = undefined;
+      finalProduct.variants = undefined;
+    }
 
-          if (updatedFields.quantity !== undefined && updatedFields.quantity > p.quantity) {
-            const addedQty = updatedFields.quantity - p.quantity;
-            const newTx: Transaction = {
-              id: `tx_${Math.random().toString(36).substring(2, 9)}`,
-              type: 'procurement',
-              productId: id,
-              productName: finalProduct.name,
-              categoryKey: finalProduct.categoryKey,
-              quantity: addedQty,
-              unitPrice: finalProduct.purchaseCost,
-              date: new Date().toISOString(),
-              notes: `Manual stock level adjustment / procurement`
-            };
-            setTransactions((t) => [newTx, ...t]);
-            DbRepository.recordProcurementTransaction(newTx, false).catch(console.error);
-            if (isCloudAuthenticated && user && db) {
-              setDoc(doc(db, 'transactions', `${user.uid}_${newTx.id}`), cleanFirestoreData({ ...newTx, userId: user.uid }))
-                .catch(err => handleFirestoreError(err, OperationType.CREATE, `transactions/${user.uid}_${newTx.id}`));
-            }
-          }
+    setProducts((prev) => prev.map((p) => (p.id === id ? finalProduct : p)));
 
-          return finalProduct;
-        }
-        return p;
-      })
-    );
+    // Use UPSERT (saveProduct) so SQLite updates even if row wasn't previously persisted
+    DbRepository.saveProduct(finalProduct).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      const docId = id.startsWith(`${user.uid}_`) ? id : `${user.uid}_${id}`;
+      setDoc(doc(db, 'products', docId), sanitizeProductForCloud(finalProduct, user.uid))
+        .catch(err => handleFirestoreError(err, OperationType.UPDATE, `products/${docId}`));
+    }
+
+    if (updatedFields.quantity !== undefined && updatedFields.quantity > existing.quantity) {
+      const addedQty = updatedFields.quantity - existing.quantity;
+      const newTx: Transaction = {
+        id: `tx_${Math.random().toString(36).substring(2, 9)}`,
+        type: 'procurement',
+        productId: id,
+        productName: finalProduct.name,
+        categoryKey: finalProduct.categoryKey,
+        quantity: addedQty,
+        unitPrice: finalProduct.purchaseCost,
+        date: new Date().toISOString(),
+        notes: `Manual stock level adjustment / procurement`
+      };
+      setTransactions((t) => [newTx, ...t]);
+      DbRepository.recordProcurementTransaction(newTx, false).catch(console.error);
+      if (isCloudAuthenticated && user && db) {
+        setDoc(doc(db, 'transactions', `${user.uid}_${newTx.id}`), cleanFirestoreData({ ...newTx, userId: user.uid }))
+          .catch(err => handleFirestoreError(err, OperationType.CREATE, `transactions/${user.uid}_${newTx.id}`));
+      }
+    }
+
     refreshDbStats();
   };
 
@@ -610,8 +660,9 @@ export function useStorage(
     DbRepository.deleteProduct(id).catch(console.error);
 
     if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'products', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `products/${user.uid}_${id}`)
+      const docId = id.startsWith(`${user.uid}_`) ? id : `${user.uid}_${id}`;
+      deleteDoc(doc(db, 'products', docId)).catch(err =>
+        handleFirestoreError(err, OperationType.DELETE, `products/${docId}`)
       );
       if (relatedTxIds.length > 0) {
         (async () => {
@@ -620,7 +671,8 @@ export function useStorage(
             for (let i = 0; i < relatedTxIds.length; i += CHUNK_SIZE) {
               const batch = writeBatch(db);
               relatedTxIds.slice(i, i + CHUNK_SIZE).forEach((txId) => {
-                batch.delete(doc(db, 'transactions', `${user.uid}_${txId}`));
+                const txDocId = txId.startsWith(`${user.uid}_`) ? txId : `${user.uid}_${txId}`;
+                batch.delete(doc(db, 'transactions', txDocId));
               });
               await batch.commit();
             }
@@ -1660,6 +1712,7 @@ export function useStorage(
     updateShopProfile,
     restoreDatabase,
     isSynced,
+    isDbInitialized,
     markAsSynced,
     // SQLite Desktop Engine & Backup Tools
     isLocalDesktopDB: true,
