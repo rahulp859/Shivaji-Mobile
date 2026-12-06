@@ -1,12 +1,10 @@
 {
-  "projectId": "spring-paratext-9sjh2",
-  "appId": "1:988884634704:web:14cf024026b81cdb96d555",
-  "apiKey": "AIzaSyDsA7rep1tvlL6TzUu9sP5vK93q5hyNQXw",
-  "authDomain": "spring-paratext-9sjh2.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-shivajimobilesto-732b414e-f11e-488e-b9c1-322a42f188f3",
-  "storageBucket": "spring-paratext-9sjh2.firebasestorage.app",
-  "messagingSenderId": "988884634704",
-  "measurementId": "",
-  "oAuthClientId": "988884634704-fpg0kramoecnvlt5l18ejt97c6c5s2hd.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "projectId": "shivaji-20469",
+  "appId": "1:965639830339:web:5f972b9af0c57e4a570df6",
+  "apiKey": "AIzaSyChbJlNWBAAvMeBK-p91XpyvnDEi9EWbTA",
+  "authDomain": "shivaji-20469.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "shivaji-20469.firebasestorage.app",
+  "messagingSenderId": "965639830339",
+  "measurementId": "G-83T8KFJK5K"
 }
