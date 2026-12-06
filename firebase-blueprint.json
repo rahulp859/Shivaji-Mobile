@@ -101,6 +101,136 @@
         "userId": { "type": "string" }
       },
       "required": ["key", "name"]
+    },
+    "KhataParty": {
+      "title": "KhataParty",
+      "description": "Customer, dealer, or shopkeeper credit account in the Udhaar / Khata Book",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "name": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "partyType": { "type": "string", "enum": ["customer", "dealer", "shopkeeper"] },
+        "shopName": { "type": "string", "maxLength": 150 },
+        "address": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "name", "partyType", "createdAt", "updatedAt", "userId"]
+    },
+    "KhataEntry": {
+      "title": "KhataEntry",
+      "description": "Individual Udhaar (credit given) or Payment (partial/full recovery) ledger entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "partyId": { "type": "string", "maxLength": 100 },
+        "partyName": { "type": "string", "maxLength": 150 },
+        "entryType": { "type": "string", "enum": ["udhaar", "payment"] },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer", "Card", "Adjustment"] },
+        "description": { "type": "string", "maxLength": 400 },
+        "referenceTxId": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 64 },
+        "recordedBy": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "partyId", "partyName", "entryType", "amount", "date", "userId"]
+    },
+    "ShopExpense": {
+      "title": "ShopExpense",
+      "description": "Daily shop operational expenses (rent, electricity, chai, salary, courier, tools)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "enum": ["Cash", "UPI", "Bank Transfer", "Card"] },
+        "date": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "recordedBy": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "title", "category", "amount", "paymentMode", "date", "userId"]
+    },
+    "GallaClosing": {
+      "title": "GallaClosing",
+      "description": "Daily cash drawer (Galla) reconciliation record comparing expected vs counted physical cash",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "dateKey": { "type": "string", "maxLength": 32 },
+        "openingCash": { "type": "number" },
+        "cashSales": { "type": "number" },
+        "upiSales": { "type": "number" },
+        "creditSales": { "type": "number" },
+        "khataCashIn": { "type": "number" },
+        "khataUpiIn": { "type": "number" },
+        "cashExpenses": { "type": "number" },
+        "upiExpenses": { "type": "number" },
+        "expectedCashInDrawer": { "type": "number" },
+        "actualCashCounted": { "type": "number" },
+        "difference": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "closedBy": { "type": "string", "maxLength": 120 },
+        "closedAt": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "dateKey", "openingCash", "expectedCashInDrawer", "actualCashCounted", "difference", "closedAt", "userId"]
+    },
+    "RepairJob": {
+      "title": "RepairJob",
+      "description": "Mobile repair workshop job card with status tracking, advance payment, and delivery billing",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "jobToken": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 150 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "deviceBrand": { "type": "string", "maxLength": 80 },
+        "deviceModel": { "type": "string", "maxLength": 120 },
+        "imeiOrSerial": { "type": "string", "maxLength": 80 },
+        "passcodeNote": { "type": "string", "maxLength": 80 },
+        "problemDescription": { "type": "string", "maxLength": 500 },
+        "accessoriesReceived": { "type": "array" },
+        "estimatedCost": { "type": "number" },
+        "advancePaid": { "type": "number" },
+        "advanceMode": { "type": "string", "enum": ["Cash", "UPI", "Card", "Bank Transfer"] },
+        "finalCost": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Waiting Parts", "Ready", "Delivered", "Cancelled"] },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "technicianNotes": { "type": "string", "maxLength": 600 },
+        "expectedDeliveryDate": { "type": "string", "maxLength": 32 },
+        "deliveredAt": { "type": "string", "maxLength": 64 },
+        "billedTransactionId": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "jobToken", "customerName", "deviceBrand", "deviceModel", "problemDescription", "status", "createdAt", "updatedAt", "userId"]
+    },
+    "ShopProfile": {
+      "title": "ShopProfile",
+      "description": "Shop branding, address, contact, GSTIN, UPI ID, and receipt footer synced across devices",
+      "type": "object",
+      "properties": {
+        "shopName": { "type": "string", "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "gstin": { "type": "string", "maxLength": 32 },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "receiptFooter": { "type": "string", "maxLength": 240 },
+        "instagramHandle": { "type": "string", "maxLength": 80 },
+        "instagramUrl": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["shopName", "userId"]
     }
   },
   "firestore": {
@@ -123,6 +253,30 @@
     "/categories/{categoryId}": {
       "schema": "#/entities/Category",
       "description": "Product categories"
+    },
+    "/khata_parties/{partyId}": {
+      "schema": "#/entities/KhataParty",
+      "description": "Customer and dealer credit accounts (Udhaar / Khata Book)"
+    },
+    "/khata_entries/{entryId}": {
+      "schema": "#/entities/KhataEntry",
+      "description": "Individual Udhaar credit and payment collection ledger entries"
+    },
+    "/shop_expenses/{expenseId}": {
+      "schema": "#/entities/ShopExpense",
+      "description": "Daily shop expenses (cash and online)"
+    },
+    "/galla_closings/{closingId}": {
+      "schema": "#/entities/GallaClosing",
+      "description": "Daily cash drawer (Galla) closing reconciliation logs"
+    },
+    "/repair_jobs/{jobId}": {
+      "schema": "#/entities/RepairJob",
+      "description": "Mobile repair workshop job cards"
+    },
+    "/shop_profiles/{profileId}": {
+      "schema": "#/entities/ShopProfile",
+      "description": "Shop branding, address, GSTIN, UPI ID, and receipt footer"
     }
   }
 }

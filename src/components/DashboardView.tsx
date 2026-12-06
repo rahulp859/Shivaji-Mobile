@@ -1,10 +1,16 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import html2canvas from 'html2canvas';
-import { Product, Transaction, Category, MOBILE_BRANDS } from '../types';
+import { Product, Transaction, Category, RepairJob, FrpRecord, KhataParty, KhataEntry, ShopProfile, DEFAULT_SHOP_PROFILE, MOBILE_BRANDS } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { User } from 'firebase/auth';
 import { LocalSnapshot } from '../lib/localDb';
 import { escapeHtml } from '../utils/security';
+import { printThermalReceipt, printHtmlViaHiddenIframe, ThermalPaperWidth } from '../utils/thermalPrint';
+import { generateUpiQrDataUrl } from '../utils/offlineQr';
+import { buildSaleWhatsAppReceipt, ReceiptLanguage } from '../utils/whatsappReceipt';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { PosFrpSoftwareForm } from './PosFrpSoftwareForm';
+import { CategorySalesBreakdown } from './dashboard/CategorySalesBreakdown';
+import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -38,7 +44,9 @@ import {
   HardDrive,
   History,
   ShieldCheck,
-  Clock
+  Clock,
+  ScanBarcode,
+  MessageCircle
 } from 'lucide-react';
 
 interface DashboardViewProps {
@@ -46,11 +54,22 @@ interface DashboardViewProps {
   products: Product[];
   transactions: Transaction[];
   categories: Category[];
-  addTransaction: (tx: Omit<Transaction, 'id' | 'date'>) => void;
+  addTransaction: (tx: Omit<Transaction, 'id' | 'date'> & { date?: string; skipProductQuantityUpdate?: boolean }) => Transaction | void;
   updateProduct: (id: string, updatedFields: Partial<Product>) => void;
   setActiveTab: (tab: string) => void;
   setSelectedProductForEdit?: (product: Product) => void;
-  restoreDatabase: (newCategories: Category[], newProducts: Product[], newTransactions: Transaction[]) => void;
+  restoreDatabase: (
+    newCategories: Category[] | null,
+    newProducts: Product[] | null,
+    newTransactions: Transaction[] | null,
+    newFrpRecords?: any[] | null,
+    newKhataParties?: any[] | null,
+    newKhataEntries?: any[] | null,
+    newShopExpenses?: any[] | null,
+    newGallaClosings?: any[] | null,
+    newRepairJobs?: any[] | null,
+    newShopProfile?: ShopProfile | null
+  ) => void;
   markAsSynced?: () => void;
   // Local Desktop DB Props
   snapshots?: LocalSnapshot[];
@@ -87,6 +106,29 @@ interface DashboardViewProps {
   setSelectedYear?: React.Dispatch<React.SetStateAction<number>>;
   filterMode?: 'monthly' | 'all';
   setFilterMode?: React.Dispatch<React.SetStateAction<'monthly' | 'all'>>;
+  activeUserName?: string;
+  recordCreditSaleToKhata?: (params: {
+    customerName: string;
+    customerPhone?: string;
+    amount: number;
+    description: string;
+    referenceTxId?: string;
+    recordedBy?: string;
+    paidNow?: number;
+    paidNowMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Card' | 'Adjustment';
+  }) => void;
+  shopUpiId?: string;
+  shopProfile?: ShopProfile;
+  onExportFullBackup?: () => void;
+  onImportFullBackup?: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  repairJobs?: RepairJob[];
+  updateRepairJob?: (id: string, updates: Partial<RepairJob>) => void;
+  addFrpRecord?: (
+    record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
+    addToLedger?: boolean
+  ) => FrpRecord;
+  khataParties?: KhataParty[];
+  khataEntries?: KhataEntry[];
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -122,9 +164,193 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   selectedYear: propSelectedYear,
   setSelectedYear: propSetSelectedYear,
   filterMode: propFilterMode,
-  setFilterMode: propSetFilterMode
+  setFilterMode: propSetFilterMode,
+  activeUserName,
+  recordCreditSaleToKhata,
+  shopUpiId,
+  shopProfile,
+  onExportFullBackup,
+  onImportFullBackup,
+  repairJobs = [],
+  updateRepairJob,
+  addFrpRecord,
+  khataParties = [],
+  khataEntries = []
 }) => {
+  const { notify, confirmAction } = useAppDialog();
+  const resolvedShop: ShopProfile = useMemo(
+    () => ({
+      ...DEFAULT_SHOP_PROFILE,
+      ...(shopProfile || {}),
+      address: (shopProfile?.address || '').trim() || DEFAULT_SHOP_PROFILE.address,
+      phone: (shopProfile?.phone || '').trim() || DEFAULT_SHOP_PROFILE.phone,
+      instagramHandle: (shopProfile?.instagramHandle || '').trim() || DEFAULT_SHOP_PROFILE.instagramHandle,
+      instagramUrl: (shopProfile?.instagramUrl || '').trim() || DEFAULT_SHOP_PROFILE.instagramUrl,
+      upiId: (shopProfile?.upiId || shopUpiId || '').trim()
+    }),
+    [shopProfile, shopUpiId]
+  );
   const canSell = true;
+  const [showPosBarcodeScanner, setShowPosBarcodeScanner] = useState<boolean>(false);
+  const [kpiPeriod, setKpiPeriod] = useState<'today' | 'monthly' | 'all'>('today');
+  const [selectedChartDayIdx, setSelectedChartDayIdx] = useState<number>(6);
+  const [receiptLang, setReceiptLang] = useState<ReceiptLanguage>(() => {
+    try {
+      return localStorage.getItem('shivaji_receipt_lang') === 'hi' ? 'hi' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [showReceiptPreviewBox, setShowReceiptPreviewBox] = useState<boolean>(false);
+
+  // Ready Repair Jobs for Home Quick Billing
+  const readyRepairJobs = useMemo(
+    () => repairJobs.filter((j) => j.status === 'Ready'),
+    [repairJobs]
+  );
+  const [homeDeliverJob, setHomeDeliverJob] = useState<RepairJob | null>(null);
+  const [homeDeliverFinalCost, setHomeDeliverFinalCost] = useState('');
+  const [homeDeliverMode, setHomeDeliverMode] = useState<
+    'Cash' | 'UPI' | 'Card' | 'Bank Transfer' | 'Partial + Udhaar' | 'Store Credit'
+  >('Cash');
+  const [homeDeliverPartialPaid, setHomeDeliverPartialPaid] = useState('');
+  const [homeDeliverPartialMode, setHomeDeliverPartialMode] = useState<'Cash' | 'UPI' | 'Card' | 'Bank Transfer'>('Cash');
+  const [homeDeliverNotes, setHomeDeliverNotes] = useState('');
+  const [homeDeliverPrint, setHomeDeliverPrint] = useState(true);
+  const [homeDeliverPaperWidth, setHomeDeliverPaperWidth] = useState<ThermalPaperWidth>('58mm');
+
+  const openHomeDeliverModal = (job: RepairJob) => {
+    setHomeDeliverJob(job);
+    const defaultBill = job.finalCost > 0 ? job.finalCost : job.estimatedCost;
+    setHomeDeliverFinalCost(String(defaultBill || ''));
+    setHomeDeliverMode('Cash');
+    setHomeDeliverPartialPaid('');
+    setHomeDeliverPartialMode('Cash');
+    setHomeDeliverNotes(job.technicianNotes || '');
+    setHomeDeliverPrint(true);
+    setHomeDeliverPaperWidth('58mm');
+  };
+
+  const handleConfirmHomeRepairBill = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!homeDeliverJob) return;
+
+    const finalAmount = Math.max(0, Number(homeDeliverFinalCost) || 0);
+    const advPaid = Math.max(0, Number(homeDeliverJob.advancePaid) || 0);
+    const netDueAtDelivery = Math.max(0, finalAmount - advPaid);
+    const nowIso = new Date().toISOString();
+
+    const isPartialMode = homeDeliverMode === 'Partial + Udhaar';
+    const isFullCreditMode = homeDeliverMode === 'Store Credit';
+    const paidNowAtDelivery = isPartialMode
+      ? Math.min(netDueAtDelivery, Math.max(0, Number(homeDeliverPartialPaid) || 0))
+      : isFullCreditMode
+      ? 0
+      : netDueAtDelivery;
+    const udhaarBaaki = Math.max(0, Math.round((netDueAtDelivery - paidNowAtDelivery) * 100) / 100);
+    const totalPaidOverall = Math.min(finalAmount, advPaid + paidNowAtDelivery);
+
+    const effectiveTxMode =
+      udhaarBaaki > 0
+        ? 'Store Credit'
+        : isPartialMode
+        ? homeDeliverPartialMode
+        : homeDeliverMode;
+
+    const noteParts = [
+      `Job ${homeDeliverJob.jobToken}`,
+      homeDeliverJob.problemDescription.slice(0, 60),
+      advPaid > 0 ? `Advance ₹${advPaid} (${homeDeliverJob.advanceMode || 'Cash'})` : '',
+      udhaarBaaki > 0 && paidNowAtDelivery > 0
+        ? `Jama ₹${paidNowAtDelivery} (${homeDeliverPartialMode}) | Udhaar Baaki ₹${udhaarBaaki}`
+        : udhaarBaaki > 0
+        ? `Udhaar Baaki ₹${udhaarBaaki}`
+        : '',
+      homeDeliverNotes.trim()
+    ].filter(Boolean);
+
+    const createdTx = addTransaction({
+      type: 'sale',
+      productId: 'repair_service',
+      productName: `${homeDeliverJob.jobToken} · ${homeDeliverJob.deviceBrand} ${homeDeliverJob.deviceModel} Repair`,
+      categoryKey: 'repairing',
+      quantity: 1,
+      unitPrice: finalAmount,
+      date: nowIso,
+      paymentMode: effectiveTxMode,
+      customerName: homeDeliverJob.customerName,
+      customerPhone: homeDeliverJob.customerPhone,
+      notes: noteParts.join(' | ').slice(0, 480),
+      skipProductQuantityUpdate: true
+    });
+
+    if (udhaarBaaki > 0 && netDueAtDelivery > 0 && recordCreditSaleToKhata) {
+      recordCreditSaleToKhata({
+        customerName: homeDeliverJob.customerName,
+        customerPhone: homeDeliverJob.customerPhone,
+        amount: netDueAtDelivery,
+        paidNow: paidNowAtDelivery,
+        paidNowMode: homeDeliverPartialMode,
+        description: `Repair ${homeDeliverJob.jobToken}: ${homeDeliverJob.deviceBrand} ${homeDeliverJob.deviceModel}`,
+        referenceTxId: createdTx ? createdTx.id : homeDeliverJob.jobToken,
+        recordedBy: activeUserName || 'Counter'
+      });
+    }
+
+    if (updateRepairJob) {
+      updateRepairJob(homeDeliverJob.id, {
+        status: 'Delivered',
+        finalCost: finalAmount,
+        technicianNotes: homeDeliverNotes.trim(),
+        deliveredAt: nowIso,
+        billedTransactionId: createdTx ? createdTx.id : ''
+      });
+    }
+
+    if (homeDeliverPrint) {
+      printThermalReceipt(
+        {
+          invoiceId: homeDeliverJob.jobToken,
+          date: nowIso,
+          customerName: homeDeliverJob.customerName,
+          customerPhone: homeDeliverJob.customerPhone,
+          paymentMode:
+            udhaarBaaki > 0 && paidNowAtDelivery > 0
+              ? `Partial (${homeDeliverPartialMode} + Udhaar)`
+              : effectiveTxMode,
+          notes:
+            advPaid > 0
+              ? `Advance Paid: ₹${advPaid.toLocaleString('en-IN')}`
+              : homeDeliverNotes.trim() || undefined,
+          totalAmount: finalAmount,
+          paidAmount: totalPaidOverall,
+          paidMode: isPartialMode ? homeDeliverPartialMode : effectiveTxMode,
+          balanceDue: udhaarBaaki,
+          items: [
+            {
+              name: `${homeDeliverJob.deviceBrand} ${homeDeliverJob.deviceModel} — ${homeDeliverJob.problemDescription}`,
+              quantity: 1,
+              unitPrice: finalAmount
+            }
+          ]
+        },
+        homeDeliverPaperWidth,
+        resolvedShop.upiId || shopUpiId,
+        resolvedShop
+      );
+    }
+
+    const doneToken = homeDeliverJob.jobToken;
+    setHomeDeliverJob(null);
+    setSaleSuccessMessage(
+      udhaarBaaki > 0 && paidNowAtDelivery > 0
+        ? `${doneToken} billed! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${homeDeliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata me add ho gaya.`
+        : udhaarBaaki > 0
+        ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add ho gaya.`
+        : `${doneToken} delivered & ₹${finalAmount.toLocaleString('en-IN')} bill POS Ledger me post ho gaya!`
+    );
+    window.setTimeout(() => setSaleSuccessMessage(''), 4500);
+  };
 
   // --- STATE FOR QUICK SALES TERMINAL ---
   const [activeCategoryKey, setActiveCategoryKey] = useState<string>(categories[0]?.key || '');
@@ -165,9 +391,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     purchaseCost: number;
     warrantyMonths?: number;
     isRepair: boolean;
+    frpRecordId?: string;
+    frpTokenNo?: string;
   }[]>([]);
 
   const [paymentMode, setPaymentMode] = useState<string>('Cash');
+  const [partialPaidInput, setPartialPaidInput] = useState<string>('');
+  const [partialPaidMode, setPartialPaidMode] = useState<'Cash' | 'UPI' | 'Card' | 'Bank Transfer'>('Cash');
   const [sendWhatsApp, setSendWhatsApp] = useState<boolean>(false);
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [customerName, setCustomerName] = useState<string>('');
@@ -179,9 +409,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     unitPrice: number;
     totalPrice: number;
     paymentMode: string;
+    paidAmount?: number;
+    paidMode?: string;
+    balanceDue?: number;
     customerName: string;
     customerPhone: string;
     date: string;
+    notes?: string;
     items?: {
       productName: string;
       quantity: number;
@@ -193,18 +427,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     warrantyExpiry?: string;
     warrantyMonths?: number;
   } | null>(null);
+  const [receiptQrDataUrl, setReceiptQrDataUrl] = useState<string>('');
   const [customReceiptText, setCustomReceiptText] = useState<string>('');
   const [repairWork, setRepairWork] = useState<string>('');
+
+  // Generate UPI QR code 100% offline whenever digital receipt opens
+  useEffect(() => {
+    let active = true;
+    const activeUpi = (resolvedShop.upiId || shopUpiId || '').trim();
+    if (!receiptDetails || !activeUpi) {
+      setReceiptQrDataUrl('');
+      return;
+    }
+    const payableAmount =
+      typeof receiptDetails.balanceDue === 'number' && receiptDetails.balanceDue > 0
+        ? receiptDetails.balanceDue
+        : receiptDetails.totalPrice;
+    generateUpiQrDataUrl(activeUpi, resolvedShop.shopName, payableAmount, 150).then((url) => {
+      if (active) setReceiptQrDataUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [receiptDetails, resolvedShop.upiId, resolvedShop.shopName, shopUpiId]);
 
   const addToCart = () => {
     const salePrice = parseFloat(salePriceInput) || 0;
     if (isRepairingCategory) {
       if (!repairWork.trim()) {
-        alert("⚠️ Please describe what repair work was done (काम का विवरण लिखें).");
+        notify("Please describe what repair work was done (काम का विवरण लिखें).", 'warning');
         return;
       }
       if (salePrice <= 0) {
-        alert("⚠️ Please enter a valid repairing charge (रिपेयरिंग चार्ज दर्ज करें).");
+        notify("Please enter a valid repairing charge (रिपेयरिंग चार्ज दर्ज करें).", 'warning');
         return;
       }
       
@@ -226,21 +481,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       // Clear repair inputs
       setRepairWork('');
       setSalePriceInput('');
+      window.setTimeout(() => {
+        document.getElementById('pos-final-bill-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
     } else {
       if (!selectedProduct) {
-        alert("⚠️ Please select a product first.");
+        notify("Please select a product first.", 'warning');
         return;
       }
       if (isBelowFloor) {
-        alert(`⚠️ Securing safeguards error: Price cannot be below secure floor of ₹${priceFloor}`);
+        notify(`Price cannot be below secure floor of ₹${priceFloor}`, 'warning');
         return;
       }
       if (isOutOfStock) {
-        alert(`⚠️ Stock deficit: Only ${selectedProduct.quantity} units are in stock`);
+        notify(`Stock deficit: Only ${selectedProduct.quantity} units are in stock`, 'warning');
         return;
       }
       if (isInvalidQty) {
-        alert("⚠️ Quantity must be greater than 0");
+        notify("Quantity must be greater than 0", 'warning');
         return;
       }
 
@@ -249,7 +507,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const newCart = [...cart];
         const newQty = newCart[existingIdx].quantity + saleQty;
         if (newQty > selectedProduct.quantity) {
-          alert(`⚠️ Stock deficit: Cannot add more than ${selectedProduct.quantity} units to cart.`);
+          notify(`Stock deficit: Cannot add more than ${selectedProduct.quantity} units to cart.`, 'warning');
           return;
         }
         newCart[existingIdx].quantity = newQty;
@@ -372,14 +630,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const handleExportBackup = () => {
+    if (onExportFullBackup) {
+      onExportFullBackup();
+      setBackupSuccessMessage("✅ Complete database JSON backup downloaded!");
+      setTimeout(() => setBackupSuccessMessage(''), 4000);
+      return;
+    }
     try {
       const backupData = {
         app: "AccessoryPro",
-        version: "2.4.1",
+        version: "2.8.0",
         timestamp: new Date().toISOString(),
         categories,
         products,
-        transactions
+        transactions,
+        repairJobs,
+        shopProfile: resolvedShop
       };
       const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(
         JSON.stringify(backupData, null, 2)
@@ -391,14 +657,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       downloadAnchor.click();
       downloadAnchor.remove();
       
-      setBackupSuccessMessage("✅ Database JSON backup downloaded to phone!");
+      setBackupSuccessMessage("✅ Database JSON backup downloaded!");
       setTimeout(() => setBackupSuccessMessage(''), 4000);
-    } catch (err) {
-      alert("❌ Backup export failed.");
+    } catch {
+      notify("Backup export failed.", 'error');
     }
   };
 
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (onImportFullBackup) {
+      onImportFullBackup(e);
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -408,19 +678,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const fileContent = event.target?.result as string;
         const backup = JSON.parse(fileContent);
         
-        if (backup && (backup.products || backup.transactions || backup.categories)) {
+        if (backup && (backup.products || backup.transactions || backup.categories || backup.frpRecords || backup.khataParties || backup.repairJobs)) {
           restoreDatabase(
             backup.categories || [],
             backup.products || [],
-            backup.transactions || []
+            backup.transactions || [],
+            backup.frpRecords || [],
+            backup.khataParties || [],
+            backup.khataEntries || [],
+            backup.shopExpenses || [],
+            backup.gallaClosings || [],
+            backup.repairJobs || [],
+            backup.shopProfile || null
           );
-          setBackupSuccessMessage("🎉 Database restored successfully from phone JSON backup!");
+          setBackupSuccessMessage("🎉 Database restored successfully from JSON backup!");
           setTimeout(() => setBackupSuccessMessage(''), 5000);
         } else {
-          alert("❌ Invalid backup file format! (यह सही बैकअप फाइल नहीं है)");
+          notify("Invalid backup file format! (यह सही बैकअप फाइल नहीं है)", 'error');
         }
-      } catch (err) {
-        alert("❌ Failed to parse backup file! Check if the JSON is valid.");
+      } catch {
+        notify("Failed to parse backup file! Check if the JSON is valid.", 'error');
       }
     };
     reader.readAsText(file);
@@ -457,37 +734,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleCopyReceiptAndWhatsApp = async (elementId: string, phone: string, text: string = '') => {
     const element = document.getElementById(elementId);
     if (!element) {
-      alert("Error: Receipt element not found in DOM");
+      notify("Error: Receipt element not found.", 'error');
       return;
     }
 
-    // CRITICAL: Open WhatsApp synchronously IMMEDIATELY in response to the user's click gesture
-    // This guarantees that browsers (Chrome, Safari, Firefox) will NEVER trigger the popup blocker!
     const formattedPhone = formatWhatsAppPhone(phone);
     const waUrl = formattedPhone 
       ? `https://api.whatsapp.com/send?phone=${formattedPhone}${text ? `&text=${encodeURIComponent(text)}` : ''}`
       : `https://api.whatsapp.com/send?${text ? `text=${encodeURIComponent(text)}` : ''}`;
-    
-    const waWindow = window.open(waUrl, '_blank');
-    if (!waWindow) {
-      console.warn("Popup blocked or failed to open synchronously. We will retry.");
-    }
 
     setIsCopyingImage(true);
     setCopySuccessNotification('');
 
     try {
-      // Small timeout to let any dynamic asset render completely
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      const [{ default: html2canvas }] = await Promise.all([
+        import('html2canvas'),
+        new Promise((resolve) => setTimeout(resolve, 150))
+      ]);
 
-      // Render the receipt card HTML directly into a canvas
       const canvas = await html2canvas(element, {
         useCORS: true,
         backgroundColor: '#ffffff',
-        scale: 3, // Ultra-high resolution for professional printing
+        scale: 3,
         logging: false,
         onclone: (clonedDoc) => {
-          // Force visibility of the capture area in the cloned document
           const clonedElement = clonedDoc.getElementById(elementId);
           if (clonedElement) {
             clonedElement.style.position = 'relative';
@@ -503,11 +773,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       canvas.toBlob(async (blob) => {
         if (!blob) {
-          throw new Error("Could not generate image blob");
+          setIsCopyingImage(false);
+          notify("Could not generate receipt image.", 'error');
+          return;
         }
 
         try {
-          // Check if clipboard writing is supported
           if (navigator.clipboard && navigator.clipboard.write) {
             await navigator.clipboard.write([
               new ClipboardItem({
@@ -524,10 +795,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         } catch (clipErr) {
           console.warn("Clipboard writing failed, falling back to instant download:", clipErr);
           
-          // Browser fallback: instant direct PNG download
           const link = document.createElement('a');
           const timestamp = new Date().getTime();
-          link.download = `Shivaji_Receipt_${timestamp}.png`;
+          link.download = `Receipt_${timestamp}.png`;
           link.href = canvas.toDataURL('image/png');
           link.click();
 
@@ -536,17 +806,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           );
         } finally {
           setIsCopyingImage(false);
-          // If the synchronous window failed to open, try opening it now
-          if (!waWindow || waWindow.closed) {
-             window.open(waUrl, '_blank');
-          }
+          openSafeUrl(waUrl);
         }
       }, 'image/png');
 
     } catch (err) {
       console.error("Image rendering failed: ", err);
       setIsCopyingImage(false);
-      alert("Image rendering failed. Try standard print/PDF option instead.");
+      notify("Image rendering failed. Try standard print/PDF option instead.", 'error');
     }
   };
 
@@ -574,14 +841,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const handleProcessWarrantyClaim = (selectedTx: Transaction | null, customerNameVal: string = '', customerPhoneVal: string = '') => {
     if (!claimProductId) {
-      alert("⚠️ Select product to replace first.");
+      notify("Select product to replace first.", 'warning');
       return;
     }
     const targetProduct = products.find(p => p.id === claimProductId);
     if (!targetProduct) return;
 
     if (targetProduct.quantity <= 0) {
-      alert(`⚠️ Stock Deficit Alert: Active stock is empty (0 units) for "${targetProduct.name}". Cannot issue replacement until inventory is refilled.`);
+      notify(`Stock Deficit: Active stock is empty (0 units) for "${targetProduct.name}". Refill inventory first.`, 'warning');
       return;
     }
 
@@ -604,7 +871,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const todayDate = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
     // Generate custom WhatsApp Receipt text for claim replacement
-    const replacementReceiptText = `*SHIVAJI TECH SOLUTIONS* 🛡️🔄
+    const replacementReceiptText = `*${resolvedShop.shopName.toUpperCase()}* 🛡️🔄
 ----------------------------------------
 *Warranty Replacement Receipt*
 ----------------------------------------
@@ -621,7 +888,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 *Status:* ✅ WARRANTY REPLACEMENT SUCCESSFUL
 📢 *Note:* Your original purchase warranty remains valid!
 ----------------------------------------
-Thank you for trusting Shivaji Tech Solutions! 🙏
+Thank you for trusting ${resolvedShop.shopName}! 🙏
 _Visit again soon!_`;
 
     setClaimReceiptDetails({
@@ -648,26 +915,26 @@ _Visit again soon!_`;
   };
 
   // --- PREMIUM INVOICE PRINT HANDLERS ---
-  const handlePrintSaleReceipt = (details: any) => {
-    const upiId = 'shivajimobile@okaxis';
+  const handlePrintSaleReceipt = async (details: any) => {
+    const upiId = (resolvedShop.upiId || shopUpiId || '').trim();
     const totalPrice = details.totalPrice;
+    const hasGstin = Boolean(resolvedShop.gstin?.trim());
     const subtotal = Math.round(totalPrice / 1.18);
     const gstAmount = totalPrice - subtotal;
-    const upiUrl = `upi://pay?pa=${upiId}&pn=Shivaji%20Mobile%20%26%20Tech%20Solutions&am=${totalPrice}&cu=INR`;
-    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(upiUrl)}`;
-
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert("⚠️ Please allow popups to print the receipt.");
-      return;
-    }
+    const payableAmount =
+      typeof details.balanceDue === 'number' && details.balanceDue > 0
+        ? details.balanceDue
+        : totalPrice;
+    const qrCodeUrl = upiId
+      ? await generateUpiQrDataUrl(upiId, resolvedShop.shopName, payableAmount, 160)
+      : '';
 
     const itemsHtml = details.items && details.items.length > 0
       ? details.items.map((item: any) => `
         <tr>
           <td>
             <div style="font-weight: bold; color: #111827;">${escapeHtml(item.productName)}</div>
-            ${item.warrantyExpiry ? `<div style="font-size: 10px; color: #059669; margin-top: 2px;">🛡️ Warranty till: ${escapeHtml(item.warrantyExpiry)} (${escapeHtml(item.warrantyMonths)} Months)</div>` : ''}
+            ${item.warrantyExpiry ? `<div style="font-size: 10px; color: #059669; margin-top: 2px;">Warranty till: ${escapeHtml(item.warrantyExpiry)} (${escapeHtml(item.warrantyMonths)} Months)</div>` : ''}
           </td>
           <td style="text-align: center;">${escapeHtml(item.quantity)}</td>
           <td style="text-align: right;">₹${escapeHtml(item.unitPrice)}</td>
@@ -687,7 +954,7 @@ _Visit again soon!_`;
     if (details.items && details.items.length > 0) {
       const warrantedItems = details.items.filter((i: any) => i.warrantyExpiry);
       if (warrantedItems.length > 0) {
-        warrantyBlock = `<strong>🛡️ Warranty Coverage:</strong><br>` + warrantedItems.map((i: any) => 
+        warrantyBlock = `<strong>Warranty Coverage:</strong><br>` + warrantedItems.map((i: any) => 
           `• <strong>${escapeHtml(i.productName)}</strong> is covered under store warranty of <strong>${escapeHtml(i.warrantyMonths)} Months</strong>, valid till <strong>${escapeHtml(i.warrantyExpiry)}</strong>.`
         ).join('<br>');
       } else {
@@ -699,10 +966,12 @@ _Visit again soon!_`;
         : 'No standard warranty is applicable for this service/product unless specified.';
     }
 
-    printWindow.document.write(`
+    const html = `
+      <!doctype html>
       <html>
         <head>
-          <title>Invoice - Shivaji Mobile</title>
+          <meta charset="utf-8" />
+          <title>Invoice - ${escapeHtml(resolvedShop.shopName)}</title>
           <style>
             * { box-sizing: border-box; margin: 0; padding: 0; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1F2937; padding: 25px; background: #fff; }
@@ -741,11 +1010,17 @@ _Visit again soon!_`;
           <div class="receipt-container">
             <div class="header">
               <div>
-                <h1 class="brand-title">Shivaji Mobile &<br>Shivaji Tech Solutions</h1>
-                <p class="brand-desc">Mobile Sales, Repairing, Accessories & Tech Services</p>
+                <h1 class="brand-title">${escapeHtml(resolvedShop.shopName)}</h1>
+                ${resolvedShop.tagline ? `<p class="brand-desc">${escapeHtml(resolvedShop.tagline)}</p>` : ''}
               </div>
               <div class="meta">
-                <span class="badge">PAID RECEIPT</span>
+                <span class="badge">${
+                  details.balanceDue && details.balanceDue > 0
+                    ? details.paidAmount && details.paidAmount > 0
+                      ? 'PARTIAL PAID RECEIPT'
+                      : 'UDHAAR / CREDIT BILL'
+                    : 'PAID RECEIPT'
+                }</span>
                 <div>Order ID: <strong>${escapeHtml(details.id)}</strong></div>
                 <div>Date: <strong>${escapeHtml(details.date)}</strong></div>
                 <div>Payment: <strong>${escapeHtml(details.paymentMode)}</strong></div>
@@ -760,8 +1035,8 @@ _Visit again soon!_`;
               </div>
               <div style="text-align: right;">
                 <div class="customer-title">Billed By</div>
-                <div class="customer-name" style="color: #0B468C;">Shivaji POS</div>
-                <div>GSTIN: 27SHIVAJI9999P1ZX</div>
+                <div class="customer-name" style="color: #0B468C;">${escapeHtml(resolvedShop.shopName)}</div>
+                ${hasGstin ? `<div>GSTIN: ${escapeHtml(resolvedShop.gstin)}</div>` : ''}
               </div>
             </div>
 
@@ -781,18 +1056,34 @@ _Visit again soon!_`;
 
             <div class="summary">
               <div class="summary-table">
-                <div class="summary-row">
-                  <span>Subtotal</span>
-                  <span>₹${escapeHtml(subtotal)}</span>
-                </div>
-                <div class="summary-row">
-                  <span>GST (18% Included)</span>
-                  <span>₹${escapeHtml(gstAmount)}</span>
-                </div>
+                ${
+                  hasGstin
+                    ? `<div class="summary-row">
+                         <span>Subtotal</span>
+                         <span>₹${escapeHtml(subtotal)}</span>
+                       </div>
+                       <div class="summary-row">
+                         <span>GST (18% Included)</span>
+                         <span>₹${escapeHtml(gstAmount)}</span>
+                       </div>`
+                    : ''
+                }
                 <div class="summary-row total">
                   <span>Grand Total</span>
                   <span>₹${escapeHtml(totalPrice)}</span>
                 </div>
+                ${
+                  details.balanceDue && details.balanceDue > 0
+                    ? `<div class="summary-row" style="color: #059669; font-weight: 700; padding-top: 6px;">
+                         <span>Paid / Jama${details.paidMode ? ` (${escapeHtml(details.paidMode)})` : ''}</span>
+                         <span>₹${escapeHtml(Math.round(details.paidAmount || 0))}</span>
+                       </div>
+                       <div class="summary-row" style="color: #DC2626; font-weight: 800;">
+                         <span>Udhaar Baaki</span>
+                         <span>₹${escapeHtml(Math.round(details.balanceDue))}</span>
+                       </div>`
+                    : ''
+                }
               </div>
             </div>
 
@@ -800,43 +1091,39 @@ _Visit again soon!_`;
               ${warrantyBlock}
             </div>
 
-            <div class="upi">
-              <div class="upi-title">⚡ SCAN TO PAY (UPI Instant Transfer) ⚡</div>
-              <img class="qr" src="${escapeHtml(qrCodeUrl)}" alt="UPI QR">
-              <div style="font-size: 10px; color: #4B5563; margin-top: 4px;">
-                UPI ID: <strong style="font-family: monospace; color: #111827;">${escapeHtml(upiId)}</strong>
-              </div>
-            </div>
+            ${
+              upiId && qrCodeUrl
+                ? `<div class="upi">
+                     <div class="upi-title">SCAN TO PAY (UPI Instant Transfer)</div>
+                     <img class="qr" src="${qrCodeUrl}" alt="UPI QR">
+                     <div style="font-size: 10px; color: #4B5563; margin-top: 4px;">
+                       UPI ID: <strong style="font-family: monospace; color: #111827;">${escapeHtml(upiId)}</strong>
+                     </div>
+                   </div>`
+                : ''
+            }
 
             <div class="footer">
-              <p style="font-weight: bold; color: #1F2937; margin-bottom: 5px;">🙏 Thank you for trusting Shivaji Mobile! 🙏</p>
-              <p>Opposite Railway Station, Main Bazaar, Shivaji Chowk</p>
-              <p>Phone: +91 98765 43210 | Email: support@shivajimobile.com</p>
+              <p style="font-weight: bold; color: #1F2937; margin-bottom: 5px;">${escapeHtml(resolvedShop.receiptFooter || `Thank you for visiting ${resolvedShop.shopName}!`)}</p>
+              ${resolvedShop.address ? `<p>${escapeHtml(resolvedShop.address)}</p>` : ''}
+              ${resolvedShop.phone ? `<p>Phone: ${escapeHtml(resolvedShop.phone)}</p>` : ''}
+              ${resolvedShop.instagramHandle ? `<p style="color: #DB2777; font-weight: 600; margin-top: 4px;">Follow for New Offers & Updates on Instagram: ${escapeHtml(resolvedShop.instagramHandle)}</p>` : ''}
             </div>
           </div>
-          <script>
-            window.onload = function() {
-              window.print();
-              setTimeout(function() { window.close(); }, 500);
-            };
-          </script>
         </body>
       </html>
-    `);
-    printWindow.document.close();
+    `;
+    printHtmlViaHiddenIframe(html);
   };
 
   const handlePrintClaimReceipt = (details: any) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert("⚠️ Please allow popups to print the receipt.");
-      return;
-    }
-
-    printWindow.document.write(`
+    const hasGstin = Boolean(resolvedShop.gstin?.trim());
+    const html = `
+      <!doctype html>
       <html>
         <head>
-          <title>Warranty Replacement Receipt - Shivaji Mobile</title>
+          <meta charset="utf-8" />
+          <title>Warranty Replacement Receipt - ${escapeHtml(resolvedShop.shopName)}</title>
           <style>
             * { box-sizing: border-box; margin: 0; padding: 0; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1F2937; padding: 25px; background: #fff; }
@@ -868,8 +1155,8 @@ _Visit again soon!_`;
           <div class="receipt-container">
             <div class="header">
               <div>
-                <h1 class="brand-title">Shivaji Mobile &<br>Shivaji Tech Solutions</h1>
-                <p class="brand-desc">Mobile Sales, Repairing, Accessories & Tech Services</p>
+                <h1 class="brand-title">${escapeHtml(resolvedShop.shopName)}</h1>
+                ${resolvedShop.tagline ? `<p class="brand-desc">${escapeHtml(resolvedShop.tagline)}</p>` : ''}
               </div>
               <div class="meta">
                 <span class="badge">WARRANTY EXCHANGE</span>
@@ -885,8 +1172,8 @@ _Visit again soon!_`;
               </div>
               <div style="text-align: right;">
                 <div class="customer-title">Billed By</div>
-                <div class="customer-name" style="color: #0B468C;">Shivaji POS</div>
-                <div>GSTIN: 27SHIVAJI9999P1ZX</div>
+                <div class="customer-name" style="color: #0B468C;">${escapeHtml(resolvedShop.shopName)}</div>
+                ${hasGstin ? `<div>GSTIN: ${escapeHtml(resolvedShop.gstin)}</div>` : ''}
               </div>
             </div>
 
@@ -911,34 +1198,77 @@ _Visit again soon!_`;
             </table>
 
             <div class="policy">
-              <strong>🛡️ Status: WARRANTY REPLACEMENT SUCCESSFUL</strong><br>
-              This swap is processed completely free of charge under Shivaji Mobile's active warranty coverage. Your original purchase warranty benefits remain fully applicable.
+              <strong>Status: WARRANTY REPLACEMENT SUCCESSFUL</strong><br>
+              This swap is processed completely free of charge under ${escapeHtml(resolvedShop.shopName)}'s active warranty coverage. Your original purchase warranty benefits remain fully applicable.
             </div>
 
             <div class="footer">
-              <p style="font-weight: bold; color: #1F2937; margin-bottom: 5px;">🙏 Thank you for trusting Shivaji Mobile! 🙏</p>
-              <p>Opposite Railway Station, Main Bazaar, Shivaji Chowk</p>
-              <p>Phone: +91 98765 43210 | Email: support@shivajimobile.com</p>
+              <p style="font-weight: bold; color: #1F2937; margin-bottom: 5px;">${escapeHtml(resolvedShop.receiptFooter || `Thank you for visiting ${resolvedShop.shopName}!`)}</p>
+              ${resolvedShop.address ? `<p>${escapeHtml(resolvedShop.address)}</p>` : ''}
+              ${resolvedShop.phone ? `<p>Phone: ${escapeHtml(resolvedShop.phone)}</p>` : ''}
             </div>
           </div>
-          <script>
-            window.onload = function() {
-              window.print();
-              setTimeout(function() { window.close(); }, 500);
-            };
-          </script>
         </body>
       </html>
-    `);
-    printWindow.document.close();
+    `;
+    printHtmlViaHiddenIframe(html);
   };
+
+  // Check if current active category is a Software / FRP category
+  const isSoftwareCategory = useMemo(() => {
+    if (!activeCategoryKey) return false;
+    const keyLower = activeCategoryKey.toLowerCase();
+    if (keyLower.includes('software') || keyLower.includes('frp')) return true;
+    const cat = categories.find(c => c.key === activeCategoryKey);
+    const nameLower = (cat?.name || '').toLowerCase();
+    return nameLower.includes('software') || nameLower.includes('frp');
+  }, [activeCategoryKey, categories]);
 
   // Check if current active category is a Repairing category
   const isRepairingCategory = useMemo(() => {
-    if (!activeCategoryKey) return false;
+    if (!activeCategoryKey || isSoftwareCategory) return false;
     const cat = categories.find(c => c.key === activeCategoryKey);
     return cat ? cat.name.toLowerCase().includes('repair') : false;
-  }, [activeCategoryKey, categories]);
+  }, [activeCategoryKey, categories, isSoftwareCategory]);
+
+  const handleSavePosFrpAndAddToCart = (recordInput: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'>) => {
+    const saved = addFrpRecord ? addFrpRecord(recordInput, false) : null;
+    const tokenLabel = saved?.tokenNo || 'FRP';
+    const itemName = `${tokenLabel} · ${recordInput.workType} (${recordInput.mobileBrand} ${recordInput.modelName})`;
+
+    setCart((prev) => [
+      ...prev,
+      {
+        id: `frp_cart_${Date.now()}`,
+        productId: 'repairing_frp_service',
+        productName: itemName,
+        categoryKey: activeCategoryKey || 'repairing',
+        quantity: 1,
+        unitPrice: recordInput.charge,
+        purchaseCost: 0,
+        isRepair: true,
+        frpRecordId: saved?.id,
+        frpTokenNo: saved?.tokenNo
+      }
+    ]);
+
+    if (!customerName.trim() && recordInput.customerName) {
+      setCustomerName(recordInput.customerName);
+    }
+    if (!customerPhone.trim() && recordInput.customerMobile) {
+      setCustomerPhone(recordInput.customerMobile.replace(/\D/g, '').slice(-10));
+    }
+
+    setSaleSuccessMessage(
+      saved
+        ? `${saved.tokenNo} FRP Register me save ho gaya aur bill me add kar diya gaya!`
+        : `${itemName} bill me add ho gaya!`
+    );
+    window.setTimeout(() => setSaleSuccessMessage(''), 4000);
+    window.setTimeout(() => {
+      document.getElementById('pos-final-bill-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 80);
+  };
 
   // Get products of active category or global search
   const terminalProducts = useMemo(() => {
@@ -1012,50 +1342,98 @@ _Visit again soon!_`;
     }).format(val);
   };
 
-  // Filtered transactions based on month/year selection
+  // Compact INR formatter for mobile-friendly chart bar labels
+  const formatCompactInr = (val: number) => {
+    if (!val || val <= 0) return '₹0';
+    if (val >= 100000) return `₹${(val / 100000).toFixed(1).replace(/\.0$/, '')}L`;
+    if (val >= 1000) return `₹${(val / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    return `₹${Math.round(val)}`;
+  };
+
+  // Filtered transactions based on Home Top KPI Period (Today / Selected Month / All Time)
   const filteredTransactionsForStats = useMemo(() => {
-    if (filterMode === 'all') return transactions;
-    
-    return transactions.filter(t => {
+    if (kpiPeriod === 'all') return transactions;
+
+    if (kpiPeriod === 'today') {
+      const now = new Date();
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      return transactions.filter((t) => {
+        const d = new Date(t.date);
+        if (isNaN(d.getTime())) return false;
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        return key === todayKey;
+      });
+    }
+
+    return transactions.filter((t) => {
       const d = new Date(t.date);
       return d.getMonth() === selectedMonth && d.getFullYear() === selectedYear;
     });
-  }, [transactions, selectedMonth, selectedYear, filterMode]);
+  }, [transactions, selectedMonth, selectedYear, kpiPeriod]);
+
+  // Live Market Udhaar summary across all Khata parties
+  const marketUdhaarSummary = useMemo(() => {
+    const balanceMap = new Map<string, number>();
+    khataParties.forEach((p) => balanceMap.set(p.id, 0));
+    khataEntries.forEach((e) => {
+      const current = balanceMap.get(e.partyId) || 0;
+      const amt = Number(e.amount) || 0;
+      balanceMap.set(e.partyId, e.entryType === 'udhaar' ? current + amt : current - amt);
+    });
+    let totalReceivable = 0;
+    let activeParties = 0;
+    balanceMap.forEach((bal) => {
+      if (bal > 0) {
+        totalReceivable += bal;
+        activeParties += 1;
+      }
+    });
+    return { totalReceivable: Math.round(totalReceivable), activeParties };
+  }, [khataParties, khataEntries]);
 
   const stats = useMemo(() => {
-    // 1. Revenue = Quantity Sold * Actual Sale Price
-    const revenue = filteredTransactionsForStats
-      .filter(t => t.type === 'sale')
-      .reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
+    const periodSales = filteredTransactionsForStats.filter(t => t.type === 'sale');
 
-    // 2. Net Profit = (Actual Sale Price - Unit Purchase Cost) * Quantity Sold
-    const netProfit = filteredTransactionsForStats
-      .filter(t => t.type === 'sale')
-      .reduce((sum, t) => {
-        // Find product to get its unit purchase cost
-        const prod = products.find(p => p.id === t.productId);
-        // Fallback purchase cost: if product is deleted, look for procurement transactions,
-        // otherwise assume a default cost factor of 65% of sale price.
-        // For repairing services, purchase cost is 0 (pure service revenue)
-        let purchaseCost = prod ? prod.purchaseCost : 0;
-        if (!prod) {
-          const isRepair = t.productId === 'repair_service' || 
-                           t.productId === 'repairing_frp_service' ||
-                           t.categoryKey?.toLowerCase().includes('repair') ||
-                           categories.find(c => c.key === t.categoryKey)?.name.toLowerCase().includes('repair');
-          if (isRepair) {
-            purchaseCost = 0;
+    // 1. Revenue = Quantity Sold * Actual Sale Price
+    const revenue = periodSales.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
+
+    // Cash vs UPI split for quick counter visibility
+    let cashSales = 0;
+    let upiSales = 0;
+    periodSales.forEach((t) => {
+      const amt = t.quantity * t.unitPrice;
+      const mode = (t.paymentMode || 'Cash').toLowerCase();
+      if (mode.includes('upi') || mode.includes('online') || mode.includes('bank') || mode.includes('card')) {
+        upiSales += amt;
+      } else if (!mode.includes('credit') && !mode.includes('udhaar')) {
+        cashSales += amt;
+      }
+    });
+
+    // 2. Net Profit = (Actual Sale Price - Unit Purchase Cost) * Quantity Sold (Shop Expenses NOT deducted)
+    const netProfit = periodSales.reduce((sum, t) => {
+      const prod = products.find(p => p.id === t.productId);
+      let purchaseCost = prod ? prod.purchaseCost : 0;
+      if (!prod) {
+        const isRepair = t.productId === 'repair_service' ||
+                         t.productId === 'repairing_frp_service' ||
+                         t.categoryKey?.toLowerCase().includes('repair') ||
+                         t.categoryKey?.toLowerCase().includes('software') ||
+                         categories.find(c => c.key === t.categoryKey)?.name.toLowerCase().includes('repair') ||
+                         categories.find(c => c.key === t.categoryKey)?.name.toLowerCase().includes('software');
+        if (isRepair) {
+          purchaseCost = 0;
+        } else {
+          const procs = transactions.filter(pt => pt.type === 'procurement' && pt.productId === t.productId);
+          if (procs.length > 0) {
+            purchaseCost = procs[0].unitPrice;
           } else {
-            const procs = transactions.filter(pt => pt.type === 'procurement' && pt.productId === t.productId);
-            if (procs.length > 0) {
-              purchaseCost = procs[0].unitPrice;
-            } else {
-              purchaseCost = t.unitPrice * 0.65;
-            }
+            purchaseCost = t.unitPrice * 0.65;
           }
         }
-        return sum + ((t.unitPrice - purchaseCost) * t.quantity);
-      }, 0);
+      }
+      return sum + ((t.unitPrice - purchaseCost) * t.quantity);
+    }, 0);
 
     // 3. Stock Valuation = Remaining Quantity * Unit Purchase Cost
     const valuation = products.reduce((sum, p) => sum + (p.quantity * p.purchaseCost), 0);
@@ -1068,6 +1446,9 @@ _Visit again soon!_`;
 
     return {
       revenue,
+      cashSales,
+      upiSales,
+      billCount: periodSales.length,
       netProfit,
       valuation,
       lowStockCount: lowStockItems.length,
@@ -1105,45 +1486,18 @@ _Visit again soon!_`;
     e.preventDefault();
     
     if (cart.length === 0) {
-      alert("⚠️ Your cart is empty. Please add items to the bill first!");
+      notify("Your cart is empty. Please add items to the bill first!", 'warning');
       return;
     }
 
     // Check if WhatsApp option is enabled and phone is provided
     if (sendWhatsApp && !customerPhone.trim()) {
-      alert("⚠️ Please enter a customer mobile number to send the WhatsApp receipt.");
+      notify("Please enter a customer mobile number to send the WhatsApp receipt.", 'warning');
       return;
     }
 
     const generatedId = `TX-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
     const todayDate = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-    // Process transactions sequentially
-    cart.forEach((item) => {
-      const warrantyExpiryDate = (!item.isRepair && item.warrantyMonths) 
-        ? (() => {
-            const d = new Date();
-            d.setMonth(d.getMonth() + item.warrantyMonths);
-            return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-          })()
-        : undefined;
-
-      addTransaction({
-        type: 'sale',
-        productId: item.productId,
-        productName: item.productName,
-        categoryKey: item.categoryKey,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        notes: item.isRepair 
-          ? `${item.productName} (${paymentMode})` 
-          : (saleNotes || `POS Terminal Sale via ${paymentMode}`),
-        paymentMode: paymentMode,
-        customerPhone: sendWhatsApp ? customerPhone : undefined,
-        customerName: customerName || undefined,
-        warrantyExpiry: warrantyExpiryDate
-      });
-    });
 
     const receiptItems = cart.map((item) => {
       const warrantyExpiryDate = (!item.isRepair && item.warrantyMonths) 
@@ -1166,62 +1520,117 @@ _Visit again soon!_`;
 
     const grandTotal = receiptItems.reduce((sum, item) => sum + item.totalPrice, 0);
 
+    // Compute Partial / Udhaar Split Settlement
+    const isPartialMode = paymentMode === 'Partial + Udhaar';
+    const isFullCreditMode = paymentMode === 'Store Credit';
+    const rawPaidNow = isPartialMode ? Math.max(0, parseFloat(partialPaidInput) || 0) : 0;
+    const paidNowAmount = isPartialMode ? Math.min(grandTotal, Math.round(rawPaidNow * 100) / 100) : (isFullCreditMode ? 0 : grandTotal);
+    const balanceDueAmount = Math.max(0, Math.round((grandTotal - paidNowAmount) * 100) / 100);
+
+    // If user picked Partial + Udhaar but paid full amount, treat cleanly as full payment in partialPaidMode
+    const effectiveTxPaymentMode =
+      balanceDueAmount > 0
+        ? 'Store Credit'
+        : isPartialMode
+        ? partialPaidMode
+        : paymentMode;
+
+    const displayPaymentLabel =
+      balanceDueAmount > 0 && paidNowAmount > 0
+        ? `Partial (${partialPaidMode} ₹${paidNowAmount} + Udhaar ₹${balanceDueAmount})`
+        : balanceDueAmount > 0
+        ? 'Store Credit (Udhaar)'
+        : effectiveTxPaymentMode;
+
+    const splitNoteSuffix =
+      balanceDueAmount > 0 && paidNowAmount > 0
+        ? ` | Jama: ₹${paidNowAmount} (${partialPaidMode}), Udhaar Baaki: ₹${balanceDueAmount}`
+        : balanceDueAmount > 0
+        ? ` | Full Udhaar: ₹${balanceDueAmount}`
+        : '';
+
+    // Process transactions sequentially
+    cart.forEach((item) => {
+      const warrantyExpiryDate = (!item.isRepair && item.warrantyMonths) 
+        ? (() => {
+            const d = new Date();
+            d.setMonth(d.getMonth() + item.warrantyMonths);
+            return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+          })()
+        : undefined;
+
+      const baseNote = item.isRepair
+        ? `${item.productName} (${displayPaymentLabel})`
+        : (saleNotes || `POS Terminal Sale via ${displayPaymentLabel}`);
+
+      addTransaction({
+        type: 'sale',
+        productId: item.productId,
+        productName: item.productName,
+        categoryKey: item.categoryKey,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        notes: `${baseNote}${splitNoteSuffix}`.slice(0, 480),
+        paymentMode: effectiveTxPaymentMode,
+        customerPhone: customerPhone.trim() || undefined,
+        customerName: customerName.trim() || undefined,
+        warrantyExpiry: warrantyExpiryDate,
+        frpRecordId: item.frpRecordId,
+        frpTokenNo: item.frpTokenNo,
+        skipProductQuantityUpdate: item.isRepair
+      });
+    });
+
+    // Auto-log Full Udhaar OR Partial Payment + Udhaar directly into Khata Book
+    // Logs full bill as Udhaar and immediate Jama as Payment so Khata balance & Daily Galla stay 100% exact
+    if (balanceDueAmount > 0 && recordCreditSaleToKhata && grandTotal > 0) {
+      recordCreditSaleToKhata({
+        customerName: customerName.trim() || 'Walk-in Credit Customer',
+        customerPhone: customerPhone.trim() || '',
+        amount: grandTotal,
+        paidNow: paidNowAmount,
+        paidNowMode: partialPaidMode,
+        description: `POS Bill ${generatedId}: ${receiptItems.map(i => `${i.productName} (x${i.quantity})`).join(', ')}`,
+        referenceTxId: generatedId,
+        recordedBy: activeUserName || 'Counter'
+      });
+    }
+
     const receipt = {
       id: generatedId,
       productName: receiptItems.map(i => `${i.productName} (${i.quantity}x)`).join(', '),
       quantity: 1,
       unitPrice: grandTotal,
       totalPrice: grandTotal,
-      paymentMode: paymentMode,
+      paymentMode: displayPaymentLabel,
+      paidAmount: paidNowAmount,
+      paidMode: isPartialMode ? partialPaidMode : effectiveTxPaymentMode,
+      balanceDue: balanceDueAmount,
       customerName: customerName.trim() || 'Valued Customer',
       customerPhone: customerPhone.trim(),
       date: todayDate,
+      notes: saleNotes.trim() || undefined,
       items: receiptItems
     };
 
     setReceiptDetails(receipt);
-
-    // Multi-item dynamic template
-    let defaultText = `*SHIVAJI TECH SOLUTIONS* 📱🧾\n`;
-    defaultText += `----------------------------------------\n`;
-    defaultText += `*Invoice / Digital Receipt*\n`;
-    defaultText += `----------------------------------------\n`;
-    defaultText += `👤 *Customer:* ${receipt.customerName}\n`;
-    defaultText += `📅 *Date:* ${receipt.date}\n\n`;
-    defaultText += `*Items Sold:*\n`;
-    
-    receiptItems.forEach((item, index) => {
-      defaultText += `${index + 1}. *${item.productName}*\n`;
-      defaultText += `   🔢 *Qty:* ${item.quantity} unit(s)\n`;
-      defaultText += `   💰 *Rate:* ₹${item.unitPrice} | *Total:* ₹${item.totalPrice}\n`;
-      if (item.warrantyExpiry) {
-        defaultText += `   🛡️ *Warranty:* ${item.warrantyMonths} Months (Till ${item.warrantyExpiry})\n`;
-      }
-      defaultText += `\n`;
-    });
-
-    defaultText += `----------------------------------------\n`;
-    defaultText += `💵 *Grand Total:* ₹${grandTotal}\n`;
-    defaultText += `💳 *Payment Mode:* ${paymentMode}\n`;
-    if (saleNotes.trim()) {
-      defaultText += `📝 *Notes:* ${saleNotes.trim()}\n`;
-    }
-    defaultText += `----------------------------------------\n`;
-    defaultText += `*Status:* ✅ SUCCESS / PAID\n\n`;
-    defaultText += `Thank you for your business! 🙏\n`;
-    defaultText += `For any support, contact Shivaji Tech Solutions.\n`;
-    defaultText += `_Visit again soon!_`;
-
-    setCustomReceiptText(defaultText);
+    setCustomReceiptText(buildSaleWhatsAppReceipt(receipt, resolvedShop, receiptLang));
+    setShowReceiptPreviewBox(false);
 
     if (sendWhatsApp) {
       setShowReceiptModal(true);
     } else {
-      setSaleSuccessMessage(`Successfully completed sale of ${cart.length} items for ₹${grandTotal}!`);
+      setSaleSuccessMessage(
+        balanceDueAmount > 0 && paidNowAmount > 0
+          ? `Bill ₹${grandTotal} saved! ₹${paidNowAmount} Jama (${partialPaidMode}) & ₹${balanceDueAmount} Udhaar Khata Book me add ho gaya.`
+          : balanceDueAmount > 0
+          ? `Bill ₹${grandTotal} saved! ₹${balanceDueAmount} Udhaar Khata Book me add ho gaya.`
+          : `Successfully completed sale of ${cart.length} items for ₹${grandTotal}!`
+      );
       // Auto-clear message after 4 seconds
       setTimeout(() => {
         setSaleSuccessMessage('');
-      }, 4000);
+      }, 4500);
     }
 
     // Clear selections & cart
@@ -1233,6 +1642,8 @@ _Visit again soon!_`;
     setSaleNotes('');
     setRepairWork('');
     setPaymentMode('Cash');
+    setPartialPaidInput('');
+    setPartialPaidMode('Cash');
     setSendWhatsApp(false);
     setCustomerPhone('');
     setCustomerName('');
@@ -1240,29 +1651,54 @@ _Visit again soon!_`;
 
   // --- INTERACTIVE CHART DATA (LAST 7 DAYS) ---
   const chartData = useMemo(() => {
-    const days = [];
+    const days: {
+      name: string;
+      fullDate: string;
+      amount: number;
+      billCount: number;
+      isToday: boolean;
+    }[] = [];
     const now = new Date();
     
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
+      const d = new Date(now);
       d.setDate(now.getDate() - i);
-      const dateString = d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
+      const dateString = d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' });
+      const fullDate = d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
       const rawDate = d.toDateString();
       
-      // Calculate daily sales revenue
-      const dailySales = transactions
-        .filter(t => t.type === 'sale' && new Date(t.date).toDateString() === rawDate)
-        .reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
+      const dayTx = transactions.filter(t => t.type === 'sale' && new Date(t.date).toDateString() === rawDate);
+      const dailySales = dayTx.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
         
-      days.push({ name: dateString, amount: dailySales });
+      days.push({
+        name: i === 0 ? 'Aaj' : dateString,
+        fullDate: i === 0 ? `Aaj (${fullDate})` : fullDate,
+        amount: dailySales,
+        billCount: dayTx.length,
+        isToday: i === 0
+      });
     }
     return days;
   }, [transactions]);
 
   const maxAmount = Math.max(...chartData.map(d => d.amount), 1000);
+  const sevenDayTotal = useMemo(() => chartData.reduce((s, d) => s + d.amount, 0), [chartData]);
+  const todayChartAmount = chartData[6]?.amount || 0;
+  const yesterdayChartAmount = chartData[5]?.amount || 0;
+  const vsYesterdayPct = yesterdayChartAmount > 0
+    ? Math.round(((todayChartAmount - yesterdayChartAmount) / yesterdayChartAmount) * 100)
+    : null;
+  const activeChartDay = chartData[selectedChartDayIdx] || chartData[6];
+
+  const kpiPeriodLabel = useMemo(() => {
+    if (kpiPeriod === 'today') return 'Aaj ka Hisaab';
+    if (kpiPeriod === 'all') return 'All Time Hisaab';
+    const d = new Date(selectedYear, selectedMonth, 1);
+    return `${d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })} Hisaab`;
+  }, [kpiPeriod, selectedMonth, selectedYear]);
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       {/* SUCCESS BANNER */}
       {saleSuccessMessage && (
         <div className="bg-[#10B981]/15 border border-[#10B981] text-[#2DD4BF] p-3.5 rounded-xl flex items-center gap-3 animate-pulse">
@@ -1271,121 +1707,346 @@ _Visit again soon!_`;
         </div>
       )}
 
+      {/* TOP KPI PERIOD SWITCHER + LIVE MARKET UDHAAR BAR */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center flex-wrap gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-display font-bold text-white">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF]" />
+            {kpiPeriodLabel}
+          </span>
+          {marketUdhaarSummary.totalReceivable > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('khata')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-[10px] font-mono text-amber-300 transition-colors cursor-pointer"
+              title="Open Khata Book to collect pending Udhaar"
+            >
+              <span>Market Udhaar: <strong className="text-amber-200">{formatCurrency(marketUdhaarSummary.totalReceivable)}</strong></span>
+              <span className="text-amber-400/80">({marketUdhaarSummary.activeParties}) →</span>
+            </button>
+          )}
+        </div>
+
+        {/* Period Switcher: Aaj / Mahina / All */}
+        <div className="inline-flex items-center bg-[#171A24] border border-[#202533] rounded-xl p-0.5">
+          {(
+            [
+              { id: 'today', label: 'Aaj' },
+              { id: 'monthly', label: 'Is Mahine' },
+              { id: 'all', label: 'All Time' }
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setKpiPeriod(opt.id)}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-semibold transition-all cursor-pointer ${
+                kpiPeriod === opt.id
+                  ? 'bg-[#5B8DEF] text-[#0F1117] shadow-sm'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* OPERATIONAL HIGH-LEVEL STATISTICS */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* REVENUE */}
-        <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[85px] sm:min-h-[90px] shadow-md hover:border-[#3b435b] transition-all duration-300">
+        <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[88px] sm:min-h-[94px] shadow-md hover:border-[#3b435b] transition-all duration-300">
           <div className="absolute top-0 right-0 w-8 h-8 bg-[#5B8DEF]/10 rounded-bl-full flex items-center justify-center pointer-events-none">
             <TrendingUp className="text-[#5B8DEF]" size={11} />
           </div>
           <div>
-            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">Revenue</p>
-            <h3 className="text-sm sm:text-base lg:text-lg font-display font-bold text-white mt-1 leading-none tracking-tight">
+            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">
+              {kpiPeriod === 'today' ? 'Aaj ki Sale' : 'Revenue'}
+            </p>
+            <h3 className="text-base sm:text-lg font-display font-bold text-white mt-1 leading-none tracking-tight tabular-nums">
               {formatCurrency(stats.revenue)}
             </h3>
           </div>
-          <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-[#2DD4BF] bg-[#2DD4BF]/10 px-2 py-0.5 rounded-full font-mono leading-none border border-emerald-500/15">
-            <span className="w-1 h-1 rounded-full bg-[#2DD4BF] animate-ping"></span>
-            POS Active
-          </span>
+          <div className="mt-1.5 flex items-center justify-between gap-1 text-[8px] font-mono">
+            <span className="text-[#2DD4BF] bg-[#2DD4BF]/10 px-1.5 py-0.5 rounded-md border border-emerald-500/15 truncate">
+              {stats.billCount} {stats.billCount === 1 ? 'bill' : 'bills'}
+            </span>
+            {(stats.cashSales > 0 || stats.upiSales > 0) && (
+              <span className="text-gray-400 truncate">
+                C {formatCompactInr(stats.cashSales)} · U {formatCompactInr(stats.upiSales)}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* NET PROFIT */}
-        <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[85px] sm:min-h-[90px] shadow-md hover:border-[#3b435b] transition-all duration-300">
+        {/* NET PROFIT (Visible to all, Shop Expenses NOT deducted) */}
+        <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[88px] sm:min-h-[94px] shadow-md hover:border-[#3b435b] transition-all duration-300">
           <div className="absolute top-0 right-0 w-8 h-8 bg-[#2DD4BF]/10 rounded-bl-full flex items-center justify-center pointer-events-none">
             <IndianRupee className="text-[#2DD4BF]" size={11} />
           </div>
           <div>
-            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">Net Profit</p>
-            <h3 className="text-sm sm:text-base lg:text-lg font-display font-bold text-[#2DD4BF] mt-1 leading-none tracking-tight">
+            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">
+              {kpiPeriod === 'today' ? 'Aaj ka Profit' : 'Net Profit'}
+            </p>
+            <h3 className="text-base sm:text-lg font-display font-bold text-[#2DD4BF] mt-1 leading-none tracking-tight tabular-nums">
               {formatCurrency(stats.netProfit)}
             </h3>
           </div>
-          <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-gray-400 bg-[#1F2433] px-2 py-0.5 rounded-full font-mono leading-none border border-white/5">
+          <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-gray-300 bg-[#1F2433] px-2 py-0.5 rounded-md font-mono leading-none border border-white/5">
             Margin: {stats.profitMargin.toFixed(0)}%
           </span>
         </div>
 
-        {/* STOCK VALUATION */}
-        <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[85px] sm:min-h-[90px] shadow-md hover:border-[#3b435b] transition-all duration-300">
+        {/* STOCK VALUATION (Clickable -> Inventory) */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('inventory')}
+          className="text-left bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[88px] sm:min-h-[94px] shadow-md hover:border-purple-500/40 transition-all duration-300 cursor-pointer group"
+        >
           <div className="absolute top-0 right-0 w-8 h-8 bg-purple-500/10 rounded-bl-full flex items-center justify-center pointer-events-none">
             <Package className="text-purple-400" size={11} />
           </div>
           <div>
-            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">Valuation</p>
-            <h3 className="text-sm sm:text-base lg:text-lg font-display font-bold text-white mt-1 leading-none tracking-tight">
+            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">Stock Value</p>
+            <h3 className="text-base sm:text-lg font-display font-bold text-white mt-1 leading-none tracking-tight tabular-nums group-hover:text-purple-200 transition-colors">
               {formatCurrency(stats.valuation)}
             </h3>
           </div>
-          <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-purple-300 bg-purple-500/10 px-2 py-0.5 rounded-full font-mono leading-none border border-purple-500/10">
-            {stats.totalInventoryCount} items
-          </span>
-        </div>
+          <div className="mt-1.5 flex items-center justify-between gap-1 text-[8px] font-mono">
+            <span className="text-purple-300 bg-purple-500/10 px-1.5 py-0.5 rounded-md border border-purple-500/15">
+              {stats.totalInventoryCount} items
+            </span>
+            <span className="text-gray-500 group-hover:text-purple-300 transition-colors">Stock →</span>
+          </div>
+        </button>
 
-        {/* DEFICIT LEVEL ALERT */}
-        <div className={`bg-gradient-to-br from-[#171A24] to-[#11131a] border p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[85px] sm:min-h-[90px] shadow-md transition-all duration-300 ${stats.lowStockCount > 0 ? 'border-amber-500/30 hover:border-amber-500/50' : 'border-[#202533] hover:border-[#3b435b]'}`}>
+        {/* DEFICIT LEVEL ALERT (Clickable -> Inventory) */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('inventory')}
+          className={`text-left bg-gradient-to-br from-[#171A24] to-[#11131a] border p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[88px] sm:min-h-[94px] shadow-md transition-all duration-300 cursor-pointer group ${stats.lowStockCount > 0 ? 'border-amber-500/35 hover:border-amber-400/60' : 'border-[#202533] hover:border-emerald-500/40'}`}
+        >
           <div className="absolute top-0 right-0 w-8 h-8 bg-amber-500/10 rounded-bl-full flex items-center justify-center pointer-events-none">
             <AlertTriangle className={`text-amber-400 ${stats.lowStockCount > 0 && 'animate-bounce'}`} size={11} />
           </div>
           <div>
-            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">Deficits</p>
-            <h3 className={`text-sm sm:text-base lg:text-lg font-display font-bold mt-1 leading-none tracking-tight ${stats.lowStockCount > 0 ? 'text-amber-400' : 'text-white'}`}>
+            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">Low Stock</p>
+            <h3 className={`text-base sm:text-lg font-display font-bold mt-1 leading-none tracking-tight tabular-nums ${stats.lowStockCount > 0 ? 'text-amber-400' : 'text-white'}`}>
               {stats.lowStockCount} Items
             </h3>
           </div>
-          {stats.lowStockCount > 0 ? (
-            <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-full font-mono animate-pulse leading-none border border-amber-500/20">
-              ⚠️ Critical Restock
-            </span>
-          ) : (
-            <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-[#2DD4BF] bg-emerald-500/10 px-2 py-0.5 rounded-full font-mono leading-none border border-emerald-500/10">
-              Healthy Stock
-            </span>
-          )}
-        </div>
+          <div className="mt-1.5 flex items-center justify-between gap-1">
+            {stats.lowStockCount > 0 ? (
+              <span className="inline-flex items-center gap-1 text-[8px] text-amber-300 bg-amber-500/15 px-1.5 py-0.5 rounded-md font-mono leading-none border border-amber-500/20">
+                Restock Soon
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[8px] text-[#2DD4BF] bg-emerald-500/10 px-1.5 py-0.5 rounded-md font-mono leading-none border border-emerald-500/15">
+                Healthy Stock
+              </span>
+            )}
+            <span className="text-[8px] font-mono text-gray-500 group-hover:text-white transition-colors">View →</span>
+          </div>
+        </button>
       </div>
 
-      {/* MAIN TWO-COLUMN RESPONSIVE LAYOUT */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start mt-4">
-        {/* LEFT COLUMN: OPERATIONS, TRACKERS, AND BACKUPS */}
-        <div className="lg:col-span-5 xl:col-span-5 space-y-4">
+      {/* READY REPAIR JOBS — QUICK PICKUP & BILLING STRIP ON HOME */}
+      {readyRepairJobs.length > 0 && (
+        <div className="bg-[#171A24] border border-emerald-500/35 rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                <Wrench size={14} />
+              </div>
+              <div className="min-w-0">
+                <h4 className="font-display font-bold text-white text-xs sm:text-sm truncate">
+                  Ready Repair Jobs ({readyRepairJobs.length}) — Pickup &amp; Quick Bill
+                </h4>
+                <p className="text-[10px] text-gray-400 truncate">
+                  Customer aaye to yahin Home se 1-click me Deliver &amp; Bill karein
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('frp')}
+              className="text-[11px] font-semibold text-[#8AB4FF] hover:text-white shrink-0 cursor-pointer"
+            >
+              All Repairs →
+            </button>
+          </div>
 
-          {/* REAL-TIME METRICS & TELEMETRY GRAPH */}
-          <div className="bg-[#171A24] border border-[#202533] p-3 rounded-xl shadow-lg flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-mono text-[#5B8DEF] font-semibold tracking-wider uppercase">Sales Telemetry (Past 7 Days)</span>
-              <span className="text-[9px] text-gray-400 font-mono">Live</span>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {readyRepairJobs.map((job) => {
+              const bill = Math.round(Number(job.finalCost > 0 ? job.finalCost : job.estimatedCost) || 0);
+              const adv = Math.round(Number(job.advancePaid) || 0);
+              const bal = Math.max(0, bill - adv);
+              const cleanPhone = (job.customerPhone || '').replace(/\D/g, '');
+              const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+              const activeUpi = resolvedShop.upiId || shopUpiId || '';
+              const waMsg = `Namaste ${job.customerName} ji, aapka *${job.deviceBrand} ${job.deviceModel}* (${job.jobToken}) repair hokar *READY* hai. Balance: ₹${bal.toLocaleString('en-IN')}${activeUpi && bal > 0 ? ` | UPI: ${activeUpi}` : ''} — ${resolvedShop.shopName}`;
+
+              return (
+                <div
+                  key={job.id}
+                  className="bg-[#0F1117] border border-[#202533] hover:border-emerald-500/40 rounded-xl p-3 flex flex-col justify-between gap-2.5 transition-colors"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono text-[11px] font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
+                          {job.jobToken}
+                        </span>
+                        <span className="text-xs font-bold text-white truncate">{job.customerName}</span>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-[#2DD4BF] tabular-nums shrink-0">
+                        ₹{bal.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-[#8AB4FF] font-semibold truncate">
+                        {job.deviceBrand} {job.deviceModel}
+                      </span>
+                      {adv > 0 && (
+                        <span className="text-[10px] font-mono text-gray-400 tabular-nums shrink-0">
+                          Adv ₹{adv.toLocaleString('en-IN')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-gray-400 truncate">{job.problemDescription}</p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 pt-1 border-t border-[#202533]">
+                    <button
+                      type="button"
+                      onClick={() => openHomeDeliverModal(job)}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] font-bold text-[11px] transition-colors cursor-pointer"
+                    >
+                      Deliver &amp; Bill
+                    </button>
+                    {waPhone && (
+                      <a
+                        href={`https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Send WhatsApp Ready Alert"
+                        className="p-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 transition-colors"
+                      >
+                        <MessageCircle size={14} />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* MAIN TWO-COLUMN RESPONSIVE LAYOUT (Mobile: POS Terminal First | Desktop: Telemetry Left, POS Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start mt-3">
+        {/* TELEMETRY, TRACKERS & WARRANTY (Desktop Left, Mobile Below POS) */}
+        <div className="order-2 lg:order-1 lg:col-span-5 xl:col-span-5 space-y-4">
+
+          {/* REAL-TIME METRICS & TELEMETRY GRAPH (MOBILE-FRIENDLY DIRECT LABELS) */}
+          <div className="bg-[#171A24] border border-[#202533] p-3.5 rounded-xl shadow-lg flex flex-col justify-between space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-mono text-[#5B8DEF] font-semibold tracking-wider uppercase block">
+                  7-Day Sales Trend
+                </span>
+                <span className="text-[10px] font-mono text-gray-400">
+                  7d Total: <strong className="text-white">{formatCurrency(sevenDayTotal)}</strong>
+                </span>
+              </div>
+              {vsYesterdayPct !== null ? (
+                <span
+                  className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                    vsYesterdayPct >= 0
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                      : 'bg-rose-500/10 text-rose-400 border-rose-500/25'
+                  }`}
+                >
+                  {vsYesterdayPct >= 0 ? '▲' : '▼'} {Math.abs(vsYesterdayPct)}% vs Kal
+                </span>
+              ) : (
+                <span className="text-[9px] text-gray-400 font-mono bg-[#0F1117] px-2 py-0.5 rounded-md border border-[#202533]">
+                  Tap bar
+                </span>
+              )}
             </div>
             
-            {/* Custom SVG Line Chart */}
-            <div className="w-full h-24 flex items-end justify-between pt-3 pb-1 px-1 relative">
+            {/* Interactive Bar Chart with Direct Amount Labels Above Every Bar */}
+            <div className="w-full h-32 flex items-end justify-between pt-4 pb-1 px-0.5 relative gap-1">
               {/* Background Grid Lines */}
-              <div className="absolute inset-x-0 top-3 border-t border-gray-800/40"></div>
-              <div className="absolute inset-x-0 top-1/2 border-t border-gray-800/40"></div>
-              <div className="absolute inset-x-0 bottom-5 border-t border-gray-800/40"></div>
+              <div className="absolute inset-x-0 top-5 border-t border-gray-800/40 pointer-events-none"></div>
+              <div className="absolute inset-x-0 top-1/2 border-t border-gray-800/40 pointer-events-none"></div>
+              <div className="absolute inset-x-0 bottom-6 border-t border-gray-800/40 pointer-events-none"></div>
 
               {chartData.map((d, idx) => {
-                const heightPct = d.amount > 0 ? (d.amount / maxAmount) * 75 : 4;
+                const heightPct = d.amount > 0 ? Math.max(12, Math.round((d.amount / maxAmount) * 100)) : 5;
+                const isSelected = selectedChartDayIdx === idx;
                 return (
-                  <div key={idx} className="flex flex-col items-center flex-1 group z-10">
-                    <div className="relative w-full flex justify-center h-14 items-end">
-                      {/* Glowing Bar */}
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setSelectedChartDayIdx(idx)}
+                    className="flex flex-col items-center flex-1 group z-10 cursor-pointer focus:outline-none"
+                  >
+                    <span
+                      className={`text-[8px] font-mono mb-1 tabular-nums leading-none ${
+                        d.isToday
+                          ? 'text-[#2DD4BF] font-bold'
+                          : isSelected
+                            ? 'text-white font-bold'
+                            : d.amount > 0
+                              ? 'text-gray-300'
+                              : 'text-gray-600'
+                      }`}
+                    >
+                      {formatCompactInr(d.amount)}
+                    </span>
+                    <div className="relative w-full flex justify-center h-16 items-end">
                       <div 
                         style={{ height: `${heightPct}%` }}
-                        className="w-3 bg-gradient-to-t from-[#5B8DEF]/30 to-[#5B8DEF] rounded-t-sm group-hover:to-[#2DD4BF] group-hover:from-[#2DD4BF]/30 transition-all duration-300 relative"
-                      >
-                        {/* Tooltip */}
-                        <div className="opacity-0 group-hover:opacity-100 absolute bottom-full mb-1 left-1/2 -translate-x-1/2 bg-[#0F1117] border border-[#202533] text-[9px] font-mono text-white px-1.5 py-0.5 rounded shadow-xl whitespace-nowrap transition-opacity pointer-events-none">
-                          {formatCurrency(d.amount)}
-                        </div>
-                      </div>
+                        className={`w-4 sm:w-5 rounded-t-md transition-all duration-300 ${
+                          d.isToday
+                            ? 'bg-gradient-to-t from-[#2DD4BF]/35 to-[#2DD4BF] shadow-sm shadow-[#2DD4BF]/25'
+                            : isSelected
+                              ? 'bg-gradient-to-t from-orange-500/40 to-orange-400'
+                              : d.amount > 0
+                                ? 'bg-gradient-to-t from-[#5B8DEF]/30 to-[#5B8DEF] group-hover:to-[#8AB4FF]'
+                                : 'bg-[#202533]'
+                        } ${isSelected ? 'ring-1 ring-white/50' : ''}`}
+                      />
                     </div>
-                    <span className="text-[8px] font-mono text-gray-500 mt-1.5">{d.name}</span>
-                  </div>
+                    <span
+                      className={`text-[8px] font-mono mt-1.5 leading-none ${
+                        d.isToday
+                          ? 'text-[#2DD4BF] font-bold'
+                          : isSelected
+                            ? 'text-white font-semibold'
+                            : 'text-gray-500'
+                      }`}
+                    >
+                      {d.name}
+                    </span>
+                  </button>
                 );
               })}
             </div>
+
+            {/* Selected Day Exact Detail Strip */}
+            {activeChartDay && (
+              <div className="flex items-center justify-between bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-[10px] font-mono">
+                <span className="text-gray-300 truncate">{activeChartDay.fullDate}</span>
+                <span className="text-gray-400 shrink-0">
+                  {activeChartDay.billCount} {activeChartDay.billCount === 1 ? 'bill' : 'bills'} ·{' '}
+                  <strong className="text-[#2DD4BF]">{formatCurrency(activeChartDay.amount)}</strong>
+                </span>
+              </div>
+            )}
           </div>
 
           {/* 🛠️ 7-DAY REPAIR TRACKER (7-दिन रिपेयरिंगं ट्रैकर) */}
@@ -1591,9 +2252,13 @@ _Visit again soon!_`;
                             </div>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
                                 if (!isStillValid) {
-                                  const proceed = window.confirm("⚠️ This purchase's warranty period has expired. Do you still want to issue a complimentary replacement swap?");
+                                  const proceed = await confirmAction({
+                                    title: 'Warranty Period Expired',
+                                    message: "This purchase's warranty period has expired. Do you still want to issue a complimentary replacement swap?",
+                                    confirmLabel: 'Issue Replacement'
+                                  });
                                   if (!proceed) return;
                                 }
                                 handleProcessWarrantyClaim(tx);
@@ -1675,8 +2340,8 @@ _Visit again soon!_`;
       </div>
     </div>
 
-        {/* RIGHT COLUMN: QUICK SALES TERMINAL */}
-        <div id="quick-sales-terminal-section" className="lg:col-span-7 xl:col-span-7 space-y-5">
+        {/* RIGHT COLUMN: QUICK SALES TERMINAL (Mobile First via order-1) */}
+        <div id="quick-sales-terminal-section" className="order-1 lg:order-2 lg:col-span-7 xl:col-span-7 space-y-5">
           {/* QUICK SALES TERMINAL */}
           <div className="bg-[#171A24] border border-[#202533] p-3.5 rounded-2xl relative overflow-hidden ring-1 ring-orange-500/20">
         <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-[#5B8DEF]/5 to-[#2DD4BF]/5 pointer-events-none"></div>
@@ -1697,36 +2362,47 @@ _Visit again soon!_`;
             <label className="block text-[10px] font-mono uppercase tracking-wider text-[#5B8DEF] font-semibold">
               🔍 Smart Product Search (Name, Model, or Compatibility)
             </label>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={14} />
-              <input
-                id="pos-terminal-search-input"
-                type="text"
-                placeholder="Search Model or Scan Barcode (e.g. Realme C3, Oppo A5s, Battery...)"
-                value={globalSearchQuery}
-                onChange={(e) => {
-                  setGlobalSearchQuery(e.target.value);
-                  if (e.target.value.trim()) {
-                    setActiveCategoryKey(''); // Temporarily disable category filter
-                  } else {
-                    setActiveCategoryKey(categories[0]?.key || '');
-                  }
-                  setSelectedProductId('');
-                }}
-                className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-4 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
-              />
-              {globalSearchQuery && (
-                <button 
-                  type="button"
-                  onClick={() => {
-                    setGlobalSearchQuery('');
-                    setActiveCategoryKey(categories[0]?.key || '');
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={14} />
+                <input
+                  id="pos-terminal-search-input"
+                  type="text"
+                  placeholder="Search Model or Scan Barcode (e.g. Realme C3, Oppo A5s, Battery...)"
+                  value={globalSearchQuery}
+                  onChange={(e) => {
+                    setGlobalSearchQuery(e.target.value);
+                    if (e.target.value.trim()) {
+                      setActiveCategoryKey(''); // Temporarily disable category filter
+                    } else {
+                      setActiveCategoryKey(categories[0]?.key || '');
+                    }
+                    setSelectedProductId('');
                   }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
-                >
-                  <X size={12} />
-                </button>
-              )}
+                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-8 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                />
+                {globalSearchQuery && (
+                  <button 
+                    type="button"
+                    onClick={() => {
+                      setGlobalSearchQuery('');
+                      setActiveCategoryKey(categories[0]?.key || '');
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPosBarcodeScanner(true)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                title="Scan product barcode with camera or USB scanner"
+              >
+                <ScanBarcode size={15} />
+                <span className="hidden sm:inline">Scan</span>
+              </button>
             </div>
           </div>
 
@@ -1816,7 +2492,12 @@ _Visit again soon!_`;
 
           {/* CHOOSE CORRESPONDING PRODUCT */}
           {activeCategoryKey && (
-            isRepairingCategory ? (
+            isSoftwareCategory ? (
+              <PosFrpSoftwareForm
+                activeUserName={activeUserName}
+                onSaveAndAddToCart={handleSavePosFrpAndAddToCart}
+              />
+            ) : isRepairingCategory ? (
               <div className="space-y-3.5 pt-1">
                 <div className="flex justify-between items-center">
                   <label className="block text-[10px] font-mono uppercase tracking-wider text-[#2DD4BF] font-semibold">
@@ -1833,7 +2514,6 @@ _Visit again soon!_`;
                       value={repairWork}
                       onChange={(e) => setRepairWork(e.target.value)}
                       className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
-                      required
                     />
                   </div>
 
@@ -1881,7 +2561,6 @@ _Visit again soon!_`;
                     value={salePriceInput}
                     onChange={(e) => setSalePriceInput(e.target.value)}
                     className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
-                    required
                   />
                 </div>
 
@@ -2061,7 +2740,6 @@ _Visit again soon!_`;
                     value={saleQty}
                     onChange={(e) => setSaleQty(parseInt(e.target.value) || 0)}
                     className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
-                    required
                   />
                 </div>
                 <div>
@@ -2072,7 +2750,6 @@ _Visit again soon!_`;
                     value={salePriceInput}
                     onChange={(e) => setSalePriceInput(e.target.value)}
                     className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
-                    required
                   />
                 </div>
               </div>
@@ -2137,7 +2814,7 @@ _Visit again soon!_`;
 
           {/* 🛒 CURRENT BILL / CART DISPLAY */}
           {cart.length > 0 && (
-            <div className="bg-[#0F1117]/60 border border-[#202533] rounded-xl p-3.5 space-y-3">
+            <div id="pos-final-bill-section" className="bg-[#0F1117]/60 border border-[#202533] rounded-xl p-3.5 space-y-3">
               <div className="flex justify-between items-center border-b border-gray-800 pb-2">
                 <span className="text-[11px] font-mono uppercase text-[#2DD4BF] font-semibold flex items-center gap-1.5">
                   🛒 Final Bill Items ({cart.length})
@@ -2188,40 +2865,141 @@ _Visit again soon!_`;
           {/* PAYMENT MODE, CUSTOMER DETAILS & WHATSAPP RECEIPT */}
           {cart.length > 0 && (
             <div className="space-y-4 pt-3 border-t border-[#202533]">
-              {/* PAYMENT MODE (5 Professional Options) */}
+              {/* PAYMENT MODE (6 Professional Options incl. Partial + Udhaar) */}
               <div>
                 <label className="block text-[10px] font-mono uppercase text-gray-400 mb-2">
                   💳 Payment Mode
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                  {['Cash', 'UPI', 'Card', 'Bank Transfer', 'Store Credit'].map((mode) => (
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                  {['Cash', 'UPI', 'Card', 'Bank Transfer', 'Partial + Udhaar', 'Store Credit'].map((mode) => (
                     <button
                       key={mode}
                       type="button"
-                      onClick={() => setPaymentMode(mode)}
-                      className={`py-2 px-2 rounded-xl text-[10px] font-semibold text-center transition-all border ${
+                      onClick={() => {
+                        setPaymentMode(mode);
+                        if (mode !== 'Partial + Udhaar') setPartialPaidInput('');
+                      }}
+                      className={`py-2 px-1.5 rounded-xl text-[10px] font-semibold text-center transition-all border cursor-pointer ${
                         paymentMode === mode
-                          ? 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117] shadow-lg shadow-[#2DD4BF]/10 font-bold'
+                          ? mode === 'Partial + Udhaar' || mode === 'Store Credit'
+                            ? 'bg-amber-400 border-amber-400 text-[#0F1117] font-bold'
+                            : 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117] shadow-lg shadow-[#2DD4BF]/10 font-bold'
                           : 'bg-[#0F1117] border-[#202533] text-gray-300 hover:bg-gray-800'
                       }`}
                     >
-                      {mode}
+                      {mode === 'Partial + Udhaar' ? 'Partial / Udhaar' : mode}
                     </button>
                   ))}
                 </div>
               </div>
 
+              {/* PARTIAL PAYMENT (JAMA + BAAKI UDHAAR) LIVE BREAKDOWN */}
+              {(paymentMode === 'Partial + Udhaar' || paymentMode === 'Store Credit') && (() => {
+                const liveTotal = cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+                const livePaid =
+                  paymentMode === 'Partial + Udhaar'
+                    ? Math.min(liveTotal, Math.max(0, parseFloat(partialPaidInput) || 0))
+                    : 0;
+                const liveUdhaar = Math.max(0, Math.round((liveTotal - livePaid) * 100) / 100);
+
+                return (
+                  <div className="bg-[#0F1117] border border-amber-500/35 rounded-xl p-3 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-amber-300">
+                        {paymentMode === 'Partial + Udhaar'
+                          ? 'Jama & Udhaar Split (Part Payment)'
+                          : 'Full Udhaar → Auto Khata Book'}
+                      </span>
+                      {paymentMode === 'Store Credit' && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMode('Partial + Udhaar')}
+                          className="text-[10px] font-semibold text-[#5B8DEF] hover:underline cursor-pointer"
+                        >
+                          + Kuch Jama Mila? Split Karein
+                        </button>
+                      )}
+                    </div>
+
+                    {paymentMode === 'Partial + Udhaar' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                            Abhi Jama Kiya (Paid Now ₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max={liveTotal}
+                            step="any"
+                            placeholder={`e.g. ${Math.round(liveTotal / 2)}`}
+                            value={partialPaidInput}
+                            onChange={(e) => setPartialPaidInput(e.target.value)}
+                            className="w-full bg-[#171A24] border border-[#202533] focus:border-amber-400 rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
+                            Jama Kis Mode Me Mila?
+                          </label>
+                          <select
+                            value={partialPaidMode}
+                            onChange={(e) =>
+                              setPartialPaidMode(e.target.value as 'Cash' | 'UPI' | 'Card' | 'Bank Transfer')
+                            }
+                            className="w-full bg-[#171A24] border border-[#202533] focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                          >
+                            <option value="Cash">Cash (Galla)</option>
+                            <option value="UPI">UPI</option>
+                            <option value="Card">Card</option>
+                            <option value="Bank Transfer">Bank Transfer</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3-Column Live Summary */}
+                    <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#202533] text-center">
+                      <div className="bg-[#171A24] rounded-lg p-2 border border-[#202533]">
+                        <div className="text-[9px] text-gray-400 uppercase font-mono">Total Bill</div>
+                        <div className="font-mono text-xs font-bold text-white tabular-nums">
+                          ₹{liveTotal.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="bg-[#171A24] rounded-lg p-2 border border-emerald-500/25">
+                        <div className="text-[9px] text-emerald-400 uppercase font-mono">Jama (Paid)</div>
+                        <div className="font-mono text-xs font-bold text-emerald-400 tabular-nums">
+                          ₹{livePaid.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="bg-[#171A24] rounded-lg p-2 border border-rose-500/30">
+                        <div className="text-[9px] text-rose-400 uppercase font-mono">Udhaar Baaki</div>
+                        <div className="font-mono text-xs font-bold text-rose-400 tabular-nums">
+                          ₹{liveUdhaar.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-[10px] text-gray-400">
+                      Bill banne par <strong className="text-emerald-400">₹{livePaid.toLocaleString('en-IN')}</strong> ({partialPaidMode}) aapke Galla/Ledger me aur{' '}
+                      <strong className="text-rose-400">₹{liveUdhaar.toLocaleString('en-IN')}</strong> Khata Book me Udhaar auto-add ho jayega.
+                    </p>
+                  </div>
+                );
+              })()}
+
               {/* CUSTOMER DETAILS */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">
-                    👤 Customer Name
+                    👤 Customer Name {(paymentMode === 'Partial + Udhaar' || paymentMode === 'Store Credit') ? '(Khata ke liye Zaroori *)' : ''}
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Rahul Kumar (Optional)"
+                    placeholder="e.g. Rahul Kumar"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
+                    required={paymentMode === 'Partial + Udhaar' || paymentMode === 'Store Credit'}
                     className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
                   />
                 </div>
@@ -2247,7 +3025,9 @@ _Visit again soon!_`;
                       type="button"
                       onClick={() => {
                         setSendWhatsApp(false);
-                        setCustomerPhone('');
+                        if (paymentMode !== 'Partial + Udhaar' && paymentMode !== 'Store Credit') {
+                          setCustomerPhone('');
+                        }
                       }}
                       className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition-all ${
                         !sendWhatsApp
@@ -2261,11 +3041,11 @@ _Visit again soon!_`;
                 </div>
               </div>
 
-              {/* WHATSAPP PHONE NUMBER INPUT */}
-              {sendWhatsApp && (
+              {/* PHONE NUMBER INPUT (Always shown for WhatsApp OR Udhaar / Partial bills) */}
+              {(sendWhatsApp || paymentMode === 'Partial + Udhaar' || paymentMode === 'Store Credit') && (
                 <div className="bg-[#10B981]/5 border border-dashed border-[#10B981]/30 p-3 rounded-xl space-y-2 animate-fadeIn">
                   <label className="block text-[10px] font-mono uppercase text-[#2DD4BF] font-semibold">
-                    📱 Customer Mobile Number (WhatsApp)
+                    📱 Customer Mobile Number {sendWhatsApp ? '(WhatsApp *)' : '(Khata Match / Reminder ke liye)'}
                   </label>
                   <div className="flex">
                     <span className="bg-[#0F1117] border border-[#202533] border-r-0 rounded-l-xl px-3 py-2 text-xs text-gray-500 font-mono flex items-center">
@@ -2282,7 +3062,9 @@ _Visit again soon!_`;
                     />
                   </div>
                   <p className="text-[9px] text-gray-400">
-                    Entering a 10-digit number will let you trigger standard WhatsApp delivery for *Shivaji Tech Solutions*.
+                    {paymentMode === 'Partial + Udhaar' || paymentMode === 'Store Credit'
+                      ? 'Number dalne par Khata Book me purane customer se auto-match hoga aur WhatsApp Udhaar reminder chalega.'
+                      : `Entering a 10-digit number will let you trigger WhatsApp delivery for ${resolvedShop.shopName}.`}
                   </p>
                 </div>
               )}
@@ -2362,10 +3144,19 @@ _Visit again soon!_`;
         </div>
       </div>
 
+      {/* CATEGORY-WISE KAMAI & SALES REPORT (BOTTOM OF HOME) */}
+      <CategorySalesBreakdown
+        transactions={transactions}
+        products={products}
+        categories={categories}
+        isAdmin={isAdmin}
+        formatCurrency={formatCurrency}
+      />
+
       {/* SHIVAJI TECH SOLUTIONS DIGITAL RECEIPT POP-UP */}
       {showReceiptModal && receiptDetails && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-[#171A24] border-2 border-emerald-500/20 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl relative animate-fadeIn text-white">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-[#171A24] border-2 border-emerald-500/20 rounded-2xl w-full max-w-md max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-3.5 shadow-2xl relative animate-fadeIn text-white">
             {/* Close button */}
             <button 
               onClick={() => {
@@ -2379,7 +3170,7 @@ _Visit again soon!_`;
 
             {/* Header */}
             <div className="text-center pb-2 border-b border-[#202533]">
-              <h3 className="font-display font-extrabold text-white text-lg tracking-tight uppercase">Shivaji Mobile & Solutions</h3>
+              <h3 className="font-display font-extrabold text-white text-lg tracking-tight uppercase">{resolvedShop.shopName}</h3>
               <p className="text-xs text-emerald-400 font-mono mt-1">✓ Digital Bill Generated Successfully</p>
             </div>
 
@@ -2401,8 +3192,96 @@ _Visit again soon!_`;
               </div>
               <div className="flex justify-between border-t border-gray-800 pt-2.5 text-sm font-extrabold text-[#2DD4BF]">
                 <span>Total Amount (कुल राशि):</span>
-                <span className="font-mono text-[15px]">₹{receiptDetails.totalPrice}</span>
+                <span className="font-mono text-[15px] tabular-nums">₹{receiptDetails.totalPrice}</span>
               </div>
+              {typeof receiptDetails.balanceDue === 'number' && receiptDetails.balanceDue > 0 && (
+                <div className="border-t border-gray-800 pt-2 space-y-1 text-xs">
+                  <div className="flex justify-between text-emerald-400 font-semibold">
+                    <span>Jama / Paid Now ({receiptDetails.paidMode || 'Cash'}):</span>
+                    <span className="font-mono tabular-nums">₹{receiptDetails.paidAmount || 0}</span>
+                  </div>
+                  <div className="flex justify-between text-rose-400 font-bold">
+                    <span>Udhaar Baaki (Khata Book):</span>
+                    <span className="font-mono tabular-nums">₹{receiptDetails.balanceDue}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* BILL LANGUAGE SWITCHER (ENGLISH / हिंदी) + MESSAGE PREVIEW */}
+            <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-[#5B8DEF] font-semibold">
+                  🌐 Bill Language (भाषा चुनें)
+                </span>
+                <div className="inline-flex items-center bg-[#171A24] border border-[#2B344D] rounded-lg p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReceiptLang('en');
+                      try { localStorage.setItem('shivaji_receipt_lang', 'en'); } catch {}
+                      setCustomReceiptText(buildSaleWhatsAppReceipt(receiptDetails, resolvedShop, 'en'));
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                      receiptLang === 'en'
+                        ? 'bg-[#5B8DEF] text-[#0F1117]'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    English
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReceiptLang('hi');
+                      try { localStorage.setItem('shivaji_receipt_lang', 'hi'); } catch {}
+                      setCustomReceiptText(buildSaleWhatsAppReceipt(receiptDetails, resolvedShop, 'hi'));
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      receiptLang === 'hi'
+                        ? 'bg-orange-500 text-[#0F1117]'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    हिंदी
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[10px] pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptPreviewBox((prev) => !prev)}
+                  className="text-gray-400 hover:text-white font-mono underline cursor-pointer"
+                >
+                  {showReceiptPreviewBox ? 'Hide Bill Preview' : 'Preview / Edit Bill Message'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(customReceiptText).then(() => {
+                      notify(
+                        receiptLang === 'hi'
+                          ? 'हिंदी बिल मैसेज कॉपी हो गया!'
+                          : 'Bill message copied to clipboard!',
+                        'success'
+                      );
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-mono cursor-pointer"
+                >
+                  <Copy size={11} /> Copy Text
+                </button>
+              </div>
+
+              {showReceiptPreviewBox && (
+                <textarea
+                  rows={8}
+                  value={customReceiptText}
+                  onChange={(e) => setCustomReceiptText(e.target.value)}
+                  className="w-full bg-[#171A24] border border-[#2B344D] rounded-lg p-2.5 text-[11px] font-mono text-gray-200 leading-relaxed focus:outline-none focus:border-[#5B8DEF] resize-y"
+                />
+              )}
             </div>
 
             {/* Editable Phone Input Section inside the Modal */}
@@ -2455,7 +3334,7 @@ _Visit again soon!_`;
                   const waUrl = formattedPhone 
                     ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(customReceiptText)}`
                     : `https://api.whatsapp.com/send?text=${encodeURIComponent(customReceiptText)}`;
-                  window.open(waUrl, '_blank');
+                  openSafeUrl(waUrl);
                   
                   setSaleSuccessMessage(`Successfully launched WhatsApp text receipt!`);
                   setShowReceiptModal(false);
@@ -2467,13 +3346,64 @@ _Visit again soon!_`;
                 <span>💬 Send Text Receipt Only (मैसेज रसीद भेजें)</span>
               </button>
 
+              {/* THERMAL RECEIPT PRINT (58mm & 80mm) */}
+              <div className="grid grid-cols-2 gap-2">
+                {(['58mm', '80mm'] as ThermalPaperWidth[]).map((width) => (
+                  <button
+                    key={width}
+                    type="button"
+                    onClick={() => {
+                      const itemsList =
+                        receiptDetails.items && receiptDetails.items.length > 0
+                          ? receiptDetails.items.map((it) => ({
+                              name: it.productName,
+                              quantity: it.quantity,
+                              unitPrice: it.unitPrice,
+                              warrantyMonths: it.warrantyMonths,
+                              warrantyExpiry: it.warrantyExpiry
+                            }))
+                          : [
+                              {
+                                name: receiptDetails.productName,
+                                quantity: receiptDetails.quantity,
+                                unitPrice: receiptDetails.unitPrice,
+                                warrantyMonths: receiptDetails.warrantyMonths,
+                                warrantyExpiry: receiptDetails.warrantyExpiry
+                              }
+                            ];
+                      printThermalReceipt(
+                        {
+                          invoiceId: receiptDetails.id,
+                          date: receiptDetails.date,
+                          customerName: receiptDetails.customerName,
+                          customerPhone: modalPhone || receiptDetails.customerPhone,
+                          paymentMode: receiptDetails.paymentMode,
+                          totalAmount: receiptDetails.totalPrice,
+                          paidAmount: receiptDetails.paidAmount,
+                          paidMode: receiptDetails.paidMode,
+                          balanceDue: receiptDetails.balanceDue,
+                          items: itemsList
+                        },
+                        width,
+                        resolvedShop.upiId || shopUpiId,
+                        resolvedShop
+                      );
+                    }}
+                    className="bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 text-[#8AB4FF] border border-[#5B8DEF]/35 font-bold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <Printer size={13} />
+                    <span>{width} Thermal</span>
+                  </button>
+                ))}
+              </div>
+
               {/* PRINT PDF */}
               <button
                 type="button"
                 onClick={() => handlePrintSaleReceipt(receiptDetails)}
                 className="w-full bg-[#1F2937] hover:bg-gray-700 text-gray-300 border border-gray-850 font-bold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all"
               >
-                <Printer size={13} /> Print Invoice (PDF) 🖨️
+                <Printer size={13} /> Print A4 Invoice (PDF)
               </button>
             </div>
 
@@ -2544,7 +3474,7 @@ _Visit again soon!_`;
 
             {/* Header */}
             <div className="text-center pb-2 border-b border-[#202533]">
-              <h3 className="font-display font-extrabold text-white text-lg tracking-tight uppercase">Shivaji Mobile & Solutions</h3>
+              <h3 className="font-display font-extrabold text-white text-lg tracking-tight uppercase">{resolvedShop.shopName}</h3>
               <p className="text-xs text-amber-400 font-mono mt-1">🛡️ Warranty Exchange Successful</p>
             </div>
 
@@ -2618,7 +3548,7 @@ _Visit again soon!_`;
                   const waUrl = formattedPhone 
                     ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(claimReceiptText)}`
                     : `https://api.whatsapp.com/send?text=${encodeURIComponent(claimReceiptText)}`;
-                  window.open(waUrl, '_blank');
+                  openSafeUrl(waUrl);
                   
                   setShowClaimReceiptModal(false);
                   setClaimReceiptText('');
@@ -2700,14 +3630,21 @@ _Visit again soon!_`;
             {/* Branding Header */}
             <div className="text-center pb-4 border-b-2 border-[#0B468C]">
               <h2 className="text-[17px] font-extrabold text-[#0B468C] tracking-tight leading-tight uppercase">
-                SHIVAJI MOBILE & SOLUTIONS
+                {resolvedShop.shopName}
               </h2>
-              <p className="text-[10px] text-gray-500 font-medium tracking-wide mt-1">
-                Mobile Sales, Repairing, Accessories & Tech Services
-              </p>
-              <p className="text-[9px] text-gray-400 mt-1">
-                Main Bazaar, Shivaji Chowk | Contact: +91 98765 43210
-              </p>
+              {resolvedShop.tagline && (
+                <p className="text-[10px] text-gray-500 font-medium tracking-wide mt-1">
+                  {resolvedShop.tagline}
+                </p>
+              )}
+              {(resolvedShop.address || resolvedShop.phone) && (
+                <p className="text-[9px] text-gray-400 mt-1">
+                  {[resolvedShop.address, resolvedShop.phone ? `Contact: ${resolvedShop.phone}` : ''].filter(Boolean).join(' | ')}
+                </p>
+              )}
+              {resolvedShop.gstin && (
+                <p className="text-[8px] text-gray-400 font-mono mt-0.5">GSTIN: {resolvedShop.gstin}</p>
+              )}
             </div>
 
             {/* Invoice Metadata Row */}
@@ -2753,40 +3690,62 @@ _Visit again soon!_`;
             {/* Summary Block */}
             <div className="flex justify-end pt-2">
               <div className="w-48 space-y-1.5 border-t border-gray-100 pt-3 text-[10px]">
-                <div className="flex justify-between text-gray-500 font-medium">
-                  <span>Subtotal:</span>
-                  <span className="font-mono">₹{Math.round(receiptDetails.totalPrice / 1.18)}</span>
-                </div>
-                <div className="flex justify-between text-gray-500 font-medium">
-                  <span>GST (18% Incl):</span>
-                  <span className="font-mono">₹{receiptDetails.totalPrice - Math.round(receiptDetails.totalPrice / 1.18)}</span>
-                </div>
+                {resolvedShop.gstin && (
+                  <>
+                    <div className="flex justify-between text-gray-500 font-medium">
+                      <span>Subtotal:</span>
+                      <span className="font-mono">₹{Math.round(receiptDetails.totalPrice / 1.18)}</span>
+                    </div>
+                    <div className="flex justify-between text-gray-500 font-medium">
+                      <span>GST (18% Incl):</span>
+                      <span className="font-mono">₹{receiptDetails.totalPrice - Math.round(receiptDetails.totalPrice / 1.18)}</span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between font-extrabold text-[#0B468C] text-[12px] border-t border-gray-200 pt-2">
                   <span>Grand Total:</span>
                   <span className="font-mono text-[13px]">₹{receiptDetails.totalPrice}</span>
                 </div>
+                {typeof receiptDetails.balanceDue === 'number' && receiptDetails.balanceDue > 0 && (
+                  <>
+                    <div className="flex justify-between text-emerald-700 font-semibold">
+                      <span>Paid / Jama:</span>
+                      <span className="font-mono">₹{receiptDetails.paidAmount || 0}</span>
+                    </div>
+                    <div className="flex justify-between text-red-600 font-bold">
+                      <span>Udhaar Baaki:</span>
+                      <span className="font-mono">₹{receiptDetails.balanceDue}</span>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* Scan To Pay Section */}
-            <div className="border-t border-dashed border-gray-200 pt-4 text-center space-y-2">
-              <p className="text-[9px] font-bold text-[#0B468C] uppercase tracking-wider">SCAN TO PAY (UPI)</p>
-              <div className="inline-block p-1.5 bg-white border-2 border-gray-100 rounded-xl shadow-sm">
-                <img 
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(`upi://pay?pa=shivajimobile@okaxis&pn=Shivaji%20Mobile%20%26%20Tech%20Solutions&am=${receiptDetails.totalPrice}&cu=INR`)}`} 
-                  alt="UPI QR Code" 
-                  className="w-28 h-28 mx-auto animate-fadeIn"
-                  referrerPolicy="no-referrer"
-                />
+            {/* Scan To Pay Section (100% Offline QR) */}
+            {resolvedShop.upiId && receiptQrDataUrl && (
+              <div className="border-t border-dashed border-gray-200 pt-4 text-center space-y-2">
+                <p className="text-[9px] font-bold text-[#0B468C] uppercase tracking-wider">SCAN TO PAY (UPI)</p>
+                <div className="inline-block p-1.5 bg-white border-2 border-gray-100 rounded-xl shadow-sm">
+                  <img 
+                    src={receiptQrDataUrl}
+                    alt="UPI QR Code" 
+                    className="w-28 h-28 mx-auto animate-fadeIn"
+                  />
+                </div>
+                <p className="text-[8px] text-gray-500 font-mono tracking-wide">UPI ID: <span className="font-bold text-gray-800">{resolvedShop.upiId}</span></p>
               </div>
-              <p className="text-[8px] text-gray-500 font-mono tracking-wide">UPI ID: <span className="font-bold text-gray-800">shivajimobile@okaxis</span></p>
-            </div>
+            )}
 
             {/* Professional Footer */}
             <div className="border-t border-gray-100 pt-4 text-center space-y-1 text-gray-400 text-[8px]">
-              <p className="text-gray-500 font-semibold uppercase tracking-wider">Thank you for your business!</p>
+              <p className="text-gray-500 font-semibold uppercase tracking-wider">{resolvedShop.receiptFooter || 'Thank you for your business!'}</p>
+              {resolvedShop.instagramHandle && (
+                <p className="text-pink-600 font-semibold">
+                  Follow for New Offers &amp; Updates: Instagram {resolvedShop.instagramHandle}
+                </p>
+              )}
               <p>Goods once sold cannot be returned. Only warranty exchanges available.</p>
-              <p className="text-gray-400">Shivaji Mobile & Solutions</p>
+              <p className="text-gray-400">{resolvedShop.shopName}</p>
             </div>
           </div>
         </div>
@@ -2802,14 +3761,18 @@ _Visit again soon!_`;
             {/* Branding Header */}
             <div className="text-center pb-4 border-b-2 border-amber-500">
               <h2 className="text-[17px] font-extrabold text-[#0B468C] tracking-tight leading-tight uppercase">
-                SHIVAJI MOBILE & SOLUTIONS
+                {resolvedShop.shopName}
               </h2>
-              <p className="text-[10px] text-gray-500 font-medium tracking-wide mt-1">
-                Mobile Sales, Repairing, Accessories & Tech Services
-              </p>
-              <p className="text-[9px] text-gray-400 mt-1">
-                Main Bazaar, Shivaji Chowk | Contact: +91 98765 43210
-              </p>
+              {resolvedShop.tagline && (
+                <p className="text-[10px] text-gray-500 font-medium tracking-wide mt-1">
+                  {resolvedShop.tagline}
+                </p>
+              )}
+              {(resolvedShop.address || resolvedShop.phone) && (
+                <p className="text-[9px] text-gray-400 mt-1">
+                  {[resolvedShop.address, resolvedShop.phone ? `Contact: ${resolvedShop.phone}` : ''].filter(Boolean).join(' | ')}
+                </p>
+              )}
             </div>
 
             {/* Swap Details Metadata */}
@@ -2858,13 +3821,262 @@ _Visit again soon!_`;
 
             {/* Footer */}
             <div className="border-t border-gray-100 pt-4 text-center space-y-1 text-gray-400 text-[8px]">
-              <p className="text-gray-500 font-semibold uppercase tracking-wider">Thank you for your loyalty!</p>
+              <p className="text-gray-500 font-semibold uppercase tracking-wider">{resolvedShop.receiptFooter || 'Thank you for your loyalty!'}</p>
               <p>Your satisfaction is our primary concern. Visit again for quality mobile products.</p>
-              <p className="text-gray-400">Shivaji Mobile & Solutions</p>
+              <p className="text-gray-400">{resolvedShop.shopName}</p>
             </div>
           </div>
         </div>
       )}
+      {/* HOME QUICK DELIVER & BILL MODAL FOR READY REPAIR JOBS */}
+      {homeDeliverJob && (() => {
+        const finalNum = Math.max(0, Number(homeDeliverFinalCost) || 0);
+        const advNum = Math.max(0, Number(homeDeliverJob.advancePaid) || 0);
+        const balNum = Math.max(0, finalNum - advNum);
+        const paidNowNum =
+          homeDeliverMode === 'Partial + Udhaar'
+            ? Math.min(balNum, Math.max(0, Number(homeDeliverPartialPaid) || 0))
+            : homeDeliverMode === 'Store Credit'
+            ? 0
+            : balNum;
+        const udhaarNum = Math.max(0, Math.round((balNum - paidNowNum) * 100) / 100);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
+            onClick={() => setHomeDeliverJob(null)}
+          >
+            <form
+              onSubmit={handleConfirmHomeRepairBill}
+              className="w-full max-w-md bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533]">
+                <div>
+                  <h3 className="text-sm font-display font-bold text-white">
+                    Deliver &amp; Bill — {homeDeliverJob.jobToken}
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    {homeDeliverJob.customerName} · {homeDeliverJob.deviceBrand} {homeDeliverJob.deviceModel}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHomeDeliverJob(null)}
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-white cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                      Final Bill Amount (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={homeDeliverFinalCost}
+                      onChange={(e) => setHomeDeliverFinalCost(e.target.value)}
+                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-sm font-mono font-bold text-white outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                      Payment Mode
+                    </label>
+                    <select
+                      value={homeDeliverMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value as
+                          | 'Cash'
+                          | 'UPI'
+                          | 'Card'
+                          | 'Bank Transfer'
+                          | 'Partial + Udhaar'
+                          | 'Store Credit';
+                        setHomeDeliverMode(nextMode);
+                        if (nextMode !== 'Partial + Udhaar') setHomeDeliverPartialPaid('');
+                      }}
+                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white outline-none"
+                    >
+                      <option value="Cash">Cash (Full Paid)</option>
+                      <option value="UPI">UPI (Full Paid)</option>
+                      <option value="Card">Card (Full Paid)</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Partial + Udhaar">Partial Paid + Baaki Udhaar</option>
+                      <option value="Store Credit">Full Udhaar (Store Credit)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {homeDeliverMode === 'Partial + Udhaar' && (
+                  <div className="grid grid-cols-2 gap-3 bg-[#0F1117] border border-amber-500/35 rounded-xl p-3">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-amber-300 mb-1">
+                        Abhi Jama Kiya (Paid Now ₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max={balNum}
+                        placeholder={`e.g. ${Math.round(balNum / 2)}`}
+                        value={homeDeliverPartialPaid}
+                        onChange={(e) => setHomeDeliverPartialPaid(e.target.value)}
+                        className="w-full bg-[#171A24] border border-[#202533] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-white outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-300 mb-1">
+                        Jama Mode
+                      </label>
+                      <select
+                        value={homeDeliverPartialMode}
+                        onChange={(e) =>
+                          setHomeDeliverPartialMode(
+                            e.target.value as 'Cash' | 'UPI' | 'Card' | 'Bank Transfer'
+                          )
+                        }
+                        className="w-full bg-[#171A24] border border-[#202533] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                      >
+                        <option value="Cash">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="Card">Card</option>
+                        <option value="Bank Transfer">Bank Transfer</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div className="bg-[#0F1117] border border-[#202533] rounded-xl p-3 space-y-1.5 text-xs">
+                  <div className="flex justify-between text-gray-400">
+                    <span>Final Repair Charge</span>
+                    <span className="font-mono text-white tabular-nums">
+                      ₹{finalNum.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-gray-400">
+                    <span>Advance Already Paid</span>
+                    <span className="font-mono text-emerald-400 tabular-nums">
+                      - ₹{advNum.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  {homeDeliverMode === 'Partial + Udhaar' && (
+                    <div className="flex justify-between text-emerald-400 font-semibold">
+                      <span>Abhi Jama ({homeDeliverPartialMode})</span>
+                      <span className="font-mono tabular-nums">
+                        - ₹{paidNowNum.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  )}
+                  <div className="border-t border-[#202533] pt-1.5 flex justify-between font-bold text-sm">
+                    <span className="text-white">
+                      {udhaarNum > 0 ? 'Udhaar Baaki (Khata Book)' : 'Net Balance to Collect'}
+                    </span>
+                    <span
+                      className={`font-mono tabular-nums ${
+                        udhaarNum > 0 ? 'text-rose-400' : 'text-[#2DD4BF]'
+                      }`}
+                    >
+                      ₹{(udhaarNum > 0 ? udhaarNum : balNum).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                    Delivery / Warranty Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={homeDeliverNotes}
+                    onChange={(e) => setHomeDeliverNotes(e.target.value)}
+                    placeholder="e.g. 1 month folder testing warranty"
+                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2">
+                  <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={homeDeliverPrint}
+                      onChange={(e) => setHomeDeliverPrint(e.target.checked)}
+                      className="accent-[#2DD4BF]"
+                    />
+                    <span>Print Thermal Bill</span>
+                  </label>
+                  {homeDeliverPrint && (
+                    <div className="flex items-center gap-1">
+                      {(['58mm', '80mm'] as const).map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setHomeDeliverPaperWidth(w)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer ${
+                            homeDeliverPaperWidth === w
+                              ? 'bg-[#5B8DEF] text-[#0F1117]'
+                              : 'bg-[#171A24] text-gray-400'
+                          }`}
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-[#202533] flex items-center justify-end gap-2 bg-[#131620]">
+                <button
+                  type="button"
+                  onClick={() => setHomeDeliverJob(null)}
+                  className="px-3.5 py-2 rounded-lg bg-[#0F1117] border border-[#202533] text-xs font-semibold text-gray-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] text-xs font-bold cursor-pointer"
+                >
+                  Confirm &amp; Post Bill
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
+      <BarcodeScannerModal
+        isOpen={showPosBarcodeScanner}
+        onClose={() => setShowPosBarcodeScanner(false)}
+        onScanSuccess={(code) => {
+          const normalized = code.trim().toLowerCase();
+          const exactMatch = products.find(
+            (p) => (p.sku || '').trim().toLowerCase() === normalized
+          );
+          if (exactMatch) {
+            setGlobalSearchQuery('');
+            setActiveCategoryKey(exactMatch.categoryKey);
+            setSelectedProductId(exactMatch.id);
+            setSaleQty(1);
+            if (exactMatch.recommendedSellPrice) {
+              setSalePriceInput(String(exactMatch.recommendedSellPrice));
+            }
+            setSaleSuccessMessage(`Barcode matched: ${exactMatch.name} (SKU: ${exactMatch.sku})`);
+            window.setTimeout(() => setSaleSuccessMessage(''), 3500);
+          } else {
+            setGlobalSearchQuery(code.trim());
+            setActiveCategoryKey('');
+            setSelectedProductId('');
+          }
+        }}
+        title="Scan Product Barcode (POS)"
+        helperText="Exact SKU matches auto-select the product for instant billing."
+      />
     </div>
   );
 };

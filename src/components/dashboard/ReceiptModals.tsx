@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Printer, Share2 } from 'lucide-react';
 import { IndianRupee } from 'lucide-react';
+import { openSafeUrl } from '../AppDialogProvider';
 
 interface ReceiptModalProps {
   showReceiptModal: boolean;
@@ -18,6 +19,7 @@ interface ReceiptModalProps {
   handleCopyReceiptAndWhatsApp: (id: string, phone: string, text: string) => void;
   handlePrintSaleReceipt: (details: any) => void;
   formatWhatsAppPhone: (phone: string) => string;
+  shopName?: string;
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({
@@ -35,7 +37,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   copySuccessNotification,
   handleCopyReceiptAndWhatsApp,
   handlePrintSaleReceipt,
-  formatWhatsAppPhone
+  formatWhatsAppPhone,
+  shopName = 'SHIVAJI MOBILE'
 }) => {
   if (!showReceiptModal || !receiptDetails) return null;
 
@@ -59,7 +62,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <img src="/logo.png" alt="Shivaji Mobile" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
           </div>
           <div>
-            <h3 className="font-display font-extrabold text-white text-base tracking-tight uppercase">Shivaji Mobile & Solutions</h3>
+            <h3 className="font-display font-extrabold text-white text-base tracking-tight uppercase">{shopName}</h3>
             <p className="text-xs text-emerald-400 font-mono">✓ Digital Bill Generated Successfully</p>
           </div>
         </div>
@@ -136,7 +139,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               const waUrl = formattedPhone 
                 ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(customReceiptText)}`
                 : `https://api.whatsapp.com/send?text=${encodeURIComponent(customReceiptText)}`;
-              window.open(waUrl, '_blank');
+              openSafeUrl(waUrl);
               setShowReceiptModal(false);
               setReceiptDetails(null);
             }}
@@ -216,6 +219,7 @@ interface WarrantyClaimModalProps {
   handleCopyReceiptAndWhatsApp: (id: string, phone: string, text: string) => void;
   handlePrintClaimReceipt: (details: any) => void;
   formatWhatsAppPhone: (phone: string) => string;
+  shopName?: string;
 }
 
 export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
@@ -230,7 +234,8 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
   setClaimReceiptText,
   handleCopyReceiptAndWhatsApp,
   handlePrintClaimReceipt,
-  formatWhatsAppPhone
+  formatWhatsAppPhone,
+  shopName = 'SHIVAJI MOBILE'
 }) => {
   if (!showClaimReceiptModal || !claimReceiptDetails) return null;
 
@@ -253,7 +258,7 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
             <img src="/logo.png" alt="Shivaji Mobile" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
           </div>
           <div>
-            <h3 className="font-display font-extrabold text-white text-base tracking-tight uppercase">Shivaji Mobile & Solutions</h3>
+            <h3 className="font-display font-extrabold text-white text-base tracking-tight uppercase">{shopName}</h3>
             <p className="text-xs text-amber-400 font-mono">🛡️ Warranty Exchange Successful</p>
           </div>
         </div>
@@ -322,7 +327,7 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
               const waUrl = formattedPhone 
                 ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(claimReceiptText)}`
                 : `https://api.whatsapp.com/send?text=${encodeURIComponent(claimReceiptText)}`;
-              window.open(waUrl, '_blank');
+              openSafeUrl(waUrl);
               setShowClaimReceiptModal(false);
               setClaimReceiptText('');
               setClaimReceiptDetails(null);

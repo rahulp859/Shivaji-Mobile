@@ -1,14 +1,34 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { useStorage } from './hooks/useStorage';
 import { useFirebase } from './hooks/useFirebase';
 import { DEFAULT_CATEGORIES } from './types';
 import { DashboardView } from './components/DashboardView';
-import { InventoryView } from './components/InventoryView';
-import { HistoryView } from './components/HistoryView';
-import { MarketingView } from './components/MarketingView';
-import { FrpRegisterView } from './components/FrpRegisterView';
 import { PinLockModal } from './components/PinLockModal';
-import { UserManagementModal } from './components/UserManagementModal';
+import { useAppDialog } from './components/AppDialogProvider';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+
+const InventoryView = lazy(() =>
+  import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+const MarketingView = lazy(() =>
+  import('./components/MarketingView').then((m) => ({ default: m.MarketingView }))
+);
+const ServiceHubView = lazy(() =>
+  import('./components/ServiceHubView').then((m) => ({ default: m.ServiceHubView }))
+);
+const AccountsHubView = lazy(() =>
+  import('./components/AccountsHubView').then((m) => ({ default: m.AccountsHubView }))
+);
+const UserManagementModal = lazy(() =>
+  import('./components/UserManagementModal').then((m) => ({ default: m.UserManagementModal }))
+);
+const ShopProfileModal = lazy(() =>
+  import('./components/ShopProfileModal').then((m) => ({ default: m.ShopProfileModal }))
+);
 import { 
   AppUser, 
   getActiveSessionUser, 
@@ -42,7 +62,10 @@ import {
   ChevronRight,
   IndianRupee,
   Moon,
-  Layers
+  Layers,
+  BookOpen,
+  Wrench,
+  Store
 } from 'lucide-react';
 
 // --- MEMOIZED CLOCK COMPONENT TO PREVENT WHOLE-APP RE-RENDERS ---
@@ -78,6 +101,12 @@ export default function App() {
     fbProducts,
     fbTransactions,
     fbFrpRecords,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    fbRepairJobs,
+    fbShopProfile,
     dbLoaded,
     login: fbLogin,
     logout: fbLogout,
@@ -85,6 +114,7 @@ export default function App() {
     isConfigured
   } = useFirebase();
 
+  const { notify, confirmAction } = useAppDialog();
   const [activeUser, setActiveUser] = useState<AppUser>(() => getActiveSessionUser());
   const [isLocked, setIsLocked] = useState<boolean>(() => {
     const cfg = getStoredSecurityConfig();
@@ -92,6 +122,7 @@ export default function App() {
   });
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
   const [showPinLockModal, setShowPinLockModal] = useState<boolean>(false);
+  const [showShopProfileModal, setShowShopProfileModal] = useState<boolean>(false);
 
   // Inactivity Auto-Lock Timer
   useEffect(() => {
@@ -125,6 +156,13 @@ export default function App() {
     products,
     transactions,
     frpRecords,
+    khataParties,
+    khataEntries,
+    shopExpenses,
+    gallaClosings,
+    repairJobs,
+    shopUpiId,
+    shopProfile,
     addProduct,
     updateProduct,
     deleteProduct,
@@ -137,6 +175,21 @@ export default function App() {
     addFrpRecord,
     updateFrpRecord,
     deleteFrpRecord,
+    addKhataParty,
+    updateKhataParty,
+    deleteKhataParty,
+    addKhataEntry,
+    deleteKhataEntry,
+    recordCreditSaleToKhata,
+    addShopExpense,
+    deleteShopExpense,
+    saveGallaClosing,
+    deleteGallaClosing,
+    updateShopUpiId,
+    updateShopProfile,
+    addRepairJob,
+    updateRepairJob,
+    deleteRepairJob,
     restoreDatabase,
     markAsSynced,
     snapshots,
@@ -148,50 +201,101 @@ export default function App() {
     exportEncryptedBackup,
     restoreEncryptedBackup,
     checkDbIntegrity
-  } = useStorage(user, fbCategories, fbProducts, fbTransactions, dbLoaded, fbFrpRecords);
+  } = useStorage(
+    user,
+    fbCategories,
+    fbProducts,
+    fbTransactions,
+    dbLoaded,
+    fbFrpRecords,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    fbRepairJobs,
+    fbShopProfile
+  );
 
   // --- AUTO-PULL ON LOGIN (If local is empty) ---
   useEffect(() => {
     if (user && !fbLoading) {
-      const isLocalEmpty = products.length === 0 && categories.length <= DEFAULT_CATEGORIES.length && frpRecords.length <= 2;
-      const hasCloudData = fbProducts.length > 0 || (fbFrpRecords && fbFrpRecords.length > 0);
+      const isLocalEmpty = products.length === 0 && categories.length <= DEFAULT_CATEGORIES.length && frpRecords.length <= 2 && repairJobs.length === 0;
+      const hasCloudData = fbProducts.length > 0 || (fbFrpRecords && fbFrpRecords.length > 0) || (fbKhataParties && fbKhataParties.length > 0) || (fbRepairJobs && fbRepairJobs.length > 0);
       
       if (isLocalEmpty && hasCloudData) {
         console.log("Auto-restoring from cloud...");
-        restoreDatabase(fbCategories, fbProducts, fbTransactions, fbFrpRecords);
+        restoreDatabase(
+          fbCategories,
+          fbProducts,
+          fbTransactions,
+          fbFrpRecords,
+          fbKhataParties,
+          fbKhataEntries,
+          fbShopExpenses,
+          fbGallaClosings,
+          fbRepairJobs
+        );
       }
     }
-  }, [user, fbLoading, fbProducts.length, fbCategories.length, products.length, categories.length, frpRecords.length, restoreDatabase, fbCategories, fbProducts, fbTransactions, fbFrpRecords]);
+  }, [
+    user,
+    fbLoading,
+    fbProducts.length,
+    fbCategories.length,
+    products.length,
+    categories.length,
+    frpRecords.length,
+    repairJobs.length,
+    restoreDatabase,
+    fbCategories,
+    fbProducts,
+    fbTransactions,
+    fbFrpRecords,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    fbRepairJobs
+  ]);
 
   // --- DISASTER RECOVERY & SAFETY MONITORING ---
   useEffect(() => {
-    // If major data seems missing but mirror exists, offer recovery
+    let cancelled = false;
     const productsEmpty = products.length === 0;
     const transactionsEmpty = transactions.length === 0;
     
     if (productsEmpty && transactionsEmpty) {
-      try {
-        const mirrorStr = sessionStorage.getItem('session_mirror_accessories_products');
-        if (mirrorStr) {
+      (async () => {
+        try {
+          const mirrorStr = sessionStorage.getItem('session_mirror_accessories_products');
+          if (!mirrorStr) return;
           const mirrorProducts = JSON.parse(mirrorStr);
-          if (mirrorProducts.length > 0) {
-             const recover = window.confirm("🚨 DATA RECOVERY ALERT: It looks like your browser storage was cleared. Would you like to restore your data from the active session backup? (डेटा रिकवरी: क्या आप अपना डेटा फिर से प्राप्त करना चाहते हैं?)");
-             if (recover) {
-               const catStr = sessionStorage.getItem('session_mirror_accessories_categories');
-               const txStr = sessionStorage.getItem('session_mirror_accessories_transactions');
-               restoreDatabase(
-                 catStr ? JSON.parse(catStr) : null,
-                 mirrorProducts,
-                 txStr ? JSON.parse(txStr) : []
-               );
-             }
+          if (!Array.isArray(mirrorProducts) || mirrorProducts.length === 0 || cancelled) return;
+
+          const recover = await confirmAction({
+            title: 'Data Recovery Available',
+            message: 'Browser storage appears cleared, but a session backup was detected. Restore your products and transactions now?',
+            confirmLabel: 'Restore Session Data'
+          });
+          if (recover && !cancelled) {
+            const catStr = sessionStorage.getItem('session_mirror_accessories_categories');
+            const txStr = sessionStorage.getItem('session_mirror_accessories_transactions');
+            restoreDatabase(
+              catStr ? JSON.parse(catStr) : null,
+              mirrorProducts,
+              txStr ? JSON.parse(txStr) : []
+            );
+            notify('Session data restored successfully.', 'success');
           }
+        } catch (e) {
+          console.error("Recovery check failed", e);
         }
-      } catch (e) {
-        console.error("Recovery check failed", e);
-      }
+      })();
     }
-  }, [products.length, transactions.length, restoreDatabase]);
+    return () => {
+      cancelled = true;
+    };
+  }, [products.length, transactions.length, restoreDatabase, confirmAction, notify]);
 
   // --- VIEW ROUTING TAB ---
   const [activeTab, setActiveTab] = useState<string>('dashboard');
@@ -331,7 +435,18 @@ export default function App() {
     }
     try {
       setCloudSyncState('syncing');
-      await pushLocalToCloud(categories, products, transactions, frpRecords);
+      await pushLocalToCloud(
+        categories,
+        products,
+        transactions,
+        frpRecords,
+        khataParties,
+        khataEntries,
+        shopExpenses,
+        gallaClosings,
+        repairJobs,
+        shopProfile
+      );
       setCloudSyncState('synced');
       setTimeout(() => setCloudSyncState('idle'), 2500);
     } catch {
@@ -380,26 +495,32 @@ export default function App() {
     try {
       const backupData = {
         app: "AccessoryPro",
-        version: "2.5.0",
+        version: "2.8.0",
         timestamp: new Date().toISOString(),
         categories,
         products,
         transactions,
-        frpRecords
+        frpRecords,
+        khataParties,
+        khataEntries,
+        shopExpenses,
+        gallaClosings,
+        repairJobs,
+        shopProfile
       };
       const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(
         JSON.stringify(backupData, null, 2)
       )}`;
       const downloadAnchor = document.createElement('a');
       downloadAnchor.setAttribute("href", jsonString);
-      downloadAnchor.setAttribute("download", `ShivajiMobile_Desktop_Backup_${new Date().toISOString().slice(0,10)}.json`);
+      downloadAnchor.setAttribute("download", `ShivajiMobile_Full_Backup_${new Date().toISOString().slice(0,10)}.json`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
       
-      alert("✅ Cockpit Backup file successfully exported! Store this safely. (सफलतापूर्वक बैकअप फ़ाइल डाउनलोड हो गई!)");
-    } catch (err) {
-      alert("❌ Backup export failed.");
+      notify("Complete shop backup JSON exported successfully! (सफलतापूर्वक बैकअप फ़ाइल डाउनलोड हो गई)", 'success');
+    } catch {
+      notify("Backup export failed.", 'error');
     }
   };
 
@@ -413,19 +534,25 @@ export default function App() {
         const fileContent = event.target?.result as string;
         const backup = JSON.parse(fileContent);
         
-        if (backup && (backup.products || backup.transactions || backup.categories || backup.frpRecords)) {
+        if (backup && (backup.products || backup.transactions || backup.categories || backup.frpRecords || backup.khataParties || backup.repairJobs)) {
           restoreDatabase(
             backup.categories || [],
             backup.products || [],
             backup.transactions || [],
-            backup.frpRecords || []
+            backup.frpRecords || [],
+            backup.khataParties || [],
+            backup.khataEntries || [],
+            backup.shopExpenses || [],
+            backup.gallaClosings || [],
+            backup.repairJobs || [],
+            backup.shopProfile || null
           );
-          alert("🎉 System restored successfully from JSON backup! (बैकअप से डेटा सफलतापूर्वक रीस्टोर हो गया!)");
+          notify("System restored successfully from JSON backup! (बैकअप से पूरा डेटा रीस्टोर हो गया)", 'success');
         } else {
-          alert("❌ Invalid backup file format! (गलत बैकअप फाइल फॉर्मेट है)");
+          notify("Invalid backup file format! (गलत बैकअप फाइल फॉर्मेट है)", 'error');
         }
-      } catch (err) {
-        alert("❌ Failed to parse backup file!");
+      } catch {
+        notify("Failed to parse backup file! Check if the JSON is valid.", 'error');
       }
     };
     reader.readAsText(file);
@@ -452,10 +579,18 @@ export default function App() {
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-white tracking-wide uppercase flex items-center gap-1 whitespace-nowrap">
-                SHIVAJI<span className="text-orange-500">MOBILE</span>
+              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-white tracking-wide uppercase flex items-center gap-1 whitespace-nowrap truncate max-w-[140px] sm:max-w-[200px]">
+                {shopProfile.shopName.toUpperCase() === 'SHIVAJI MOBILE' ? (
+                  <>
+                    SHIVAJI<span className="text-orange-500">MOBILE</span>
+                  </>
+                ) : (
+                  shopProfile.shopName
+                )}
               </h1>
-              <p className="text-[9px] font-mono text-gray-400 uppercase tracking-widest font-bold hidden sm:block">Repair • Accessories • Software</p>
+              <p className="text-[9px] font-mono text-gray-400 uppercase tracking-widest font-bold hidden sm:block truncate max-w-[210px]">
+                {shopProfile.tagline || 'Repair • Accessories • Software'}
+              </p>
             </div>
           </div>
 
@@ -487,7 +622,20 @@ export default function App() {
               <span className="text-xs font-mono uppercase tracking-wider">Inventory</span>
             </button>
 
-            {/* TAB 3: SOFTWARE */}
+            {/* TAB 3: KHATA & GALLA */}
+            <button
+              onClick={() => setActiveTab('khata')}
+              className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+                activeTab === 'khata'
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md'
+                  : 'text-gray-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <BookOpen size={14} />
+              <span className="text-xs font-mono uppercase tracking-wider">Khata</span>
+            </button>
+
+            {/* TAB 4: REPAIRS & SOFTWARE */}
             <button
               onClick={() => setActiveTab('frp')}
               className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer relative ${
@@ -496,12 +644,12 @@ export default function App() {
                   : 'text-[#2DD4BF]/90 hover:text-[#2DD4BF] hover:bg-[#2DD4BF]/10'
               }`}
             >
-              <ShieldCheck size={14} className={activeTab === 'frp' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'} />
-              <span className="text-xs font-mono uppercase tracking-wider">Software</span>
-              <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
+              <Wrench size={14} className={activeTab === 'frp' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'} />
+              <span className="text-xs font-mono uppercase tracking-wider">Repairs</span>
+              <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
                 activeTab === 'frp' ? 'bg-[#0F1117]/20 text-[#0F1117]' : 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
               }`}>
-                {frpRecords.length}
+                {repairJobs.filter((j) => j.status !== 'Delivered' && j.status !== 'Cancelled').length + frpRecords.length}
               </span>
             </button>
 
@@ -573,9 +721,23 @@ export default function App() {
               </span>
             </button>
 
-            {/* JSON Portability Suite (Admin-only Import) */}
+            {/* PWA Install Button (Auto-hides when installed) */}
+            <div className="hidden sm:flex">
+              <PWAInstallButton />
+            </div>
+
+            {/* Shop Profile Settings & JSON Import (Admin-only) */}
             {isAdmin && (
-              <div className="hidden sm:flex items-center bg-[#171A24] border border-[#202533] p-1 rounded-lg text-gray-400">
+              <div className="hidden sm:flex items-center gap-1 bg-[#171A24] border border-[#202533] p-1 rounded-lg text-gray-400">
+                <button
+                  type="button"
+                  onClick={() => setShowShopProfileModal(true)}
+                  className="p-0.5 hover:bg-[#202533] rounded hover:text-[#2DD4BF] transition-colors cursor-pointer"
+                  title="Shop Profile & Receipt Settings (Name, Address, Phone, GSTIN, UPI)"
+                >
+                  <Store size={13} />
+                </button>
+                <span className="w-px h-3 bg-[#202533]" />
                 <label className="p-0.5 hover:bg-[#202533] rounded hover:text-white transition-colors cursor-pointer" title="Import JSON backup (Admin only)">
                   <Upload size={12} />
                   <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
@@ -623,7 +785,15 @@ export default function App() {
                   <span className="text-[7px] font-mono text-[#2DD4BF] uppercase block tracking-wider font-bold">Cloud Connected</span>
                 </div>
                 <button 
-                  onClick={() => { if(window.confirm("Logout from Google account?")) fbLogout(); }}
+                  onClick={async () => {
+                    const ok = await confirmAction({
+                      title: 'Logout Google Cloud?',
+                      message: 'Your local SQLite shop data will stay safe on this device. Disconnect Google Cloud sync now?',
+                      confirmLabel: 'Logout',
+                      destructive: true
+                    });
+                    if (ok) fbLogout();
+                  }}
                   className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-[#0F1117] hover:bg-rose-500/10 border border-[#202533] rounded-lg text-gray-300 hover:text-rose-400 transition-all cursor-pointer"
                   title="Logout from Google"
                 >
@@ -716,34 +886,48 @@ export default function App() {
             </span>
           </button>
 
-          {/* Mobile Bento HUD Theme Switcher */}
-          <div className="flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Bento HUD Theme: Obsidian vs Slate">
-            <button
-              type="button"
-              onClick={() => handleSetTheme('obsidian')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
-                themeMode === 'obsidian'
-                  ? 'bg-black text-cyan-300 font-bold shadow-sm border border-cyan-500/40'
-                  : 'text-gray-400 hover:text-gray-200'
-              }`}
-            >
-              <Moon size={10} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-gray-400'} />
-              <span>Obsidian</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetTheme('slate')}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
-                themeMode === 'slate'
-                  ? 'bg-[#1E293B] text-sky-300 font-bold shadow-sm border border-sky-400/50'
-                  : 'text-gray-400 hover:text-gray-200'
-              }`}
-            >
-              <Layers size={10} className={themeMode === 'slate' ? 'text-sky-300' : 'text-gray-400'} />
-              <span>Slate</span>
-            </button>
+          {/* Mobile Quick Actions: Shop Profile + Install App + Theme Switcher */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton compact />
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowShopProfileModal(true)}
+                className="p-1.5 bg-[#171A24] border border-[#202533] rounded-lg text-gray-300 hover:text-[#2DD4BF] transition-colors cursor-pointer"
+                title="Shop Profile & Receipt Settings"
+              >
+                <Store size={12} />
+              </button>
+            )}
+            <div className="flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Bento HUD Theme: Obsidian vs Slate">
+              <button
+                type="button"
+                onClick={() => handleSetTheme('obsidian')}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                  themeMode === 'obsidian'
+                    ? 'bg-black text-cyan-300 font-bold shadow-sm border border-cyan-500/40'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <Moon size={10} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-gray-400'} />
+                <span>Obsidian</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetTheme('slate')}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                  themeMode === 'slate'
+                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-sm border border-sky-400/50'
+                    : 'text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <Layers size={10} className={themeMode === 'slate' ? 'text-sky-300' : 'text-gray-400'} />
+                <span>Slate</span>
+              </button>
+            </div>
           </div>
         </div>
+        <OfflineIndicator />
       </header>
 
       {/* ========================================================= */}
@@ -981,58 +1165,123 @@ export default function App() {
                 setSelectedYear={setStatsYear}
                 filterMode={statsFilterMode}
                 setFilterMode={setStatsFilterMode}
-              />
-            )}
-
-            {activeTab === 'frp' && (
-              <FrpRegisterView
-                isAdmin={isAdmin}
-                frpRecords={frpRecords}
+                // Phase 1 Khata POS Integration
+                activeUserName={activeUser.name}
+                recordCreditSaleToKhata={recordCreditSaleToKhata}
+                shopUpiId={shopUpiId}
+                shopProfile={shopProfile}
+                onExportFullBackup={handleExportBackup}
+                onImportFullBackup={handleImportBackup}
+                // Phase 2 Ready Repair Jobs on Home
+                repairJobs={repairJobs}
+                updateRepairJob={updateRepairJob}
                 addFrpRecord={addFrpRecord}
-                updateFrpRecord={updateFrpRecord}
-                deleteFrpRecord={deleteFrpRecord}
+                khataParties={khataParties}
+                khataEntries={khataEntries}
               />
             )}
 
-            {activeTab === 'inventory' && (
-              <InventoryView
-                isAdmin={isAdmin}
-                products={products}
-                categories={categories}
-                addProduct={addProduct}
-                updateProduct={updateProduct}
-                deleteProduct={deleteProduct}
-                addNewCategory={addNewCategory}
-                updateCategory={updateCategory}
-                deleteCategory={deleteCategory}
-                addTransaction={addTransaction}
-                selectedProductForEdit={selectedProductForEdit}
-                clearSelectedProductForEdit={clearSelectedProductForEdit}
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-20 text-xs font-mono text-gray-400 gap-2">
+                  <div className="w-4 h-4 border-2 border-[#5B8DEF] border-t-transparent rounded-full animate-spin" />
+                  <span>Loading module...</span>
+                </div>
+              }
+            >
+              {activeTab === 'khata' && (
+                <AccountsHubView
+                  isAdmin={isAdmin}
+                  activeUserName={activeUser.name}
+                  transactions={transactions}
+                  khataParties={khataParties}
+                  khataEntries={khataEntries}
+                  shopExpenses={shopExpenses}
+                  gallaClosings={gallaClosings}
+                  repairJobs={repairJobs}
+                  shopUpiId={shopUpiId}
+                  shopProfile={shopProfile}
+                  onUpdateShopUpiId={updateShopUpiId}
+                  onAddParty={addKhataParty}
+                  onUpdateParty={updateKhataParty}
+                  onDeleteParty={deleteKhataParty}
+                  onAddEntry={addKhataEntry}
+                  onDeleteEntry={deleteKhataEntry}
+                  onAddExpense={addShopExpense}
+                  onDeleteExpense={deleteShopExpense}
+                  onSaveClosing={saveGallaClosing}
+                  onDeleteClosing={deleteGallaClosing}
+                />
+              )}
 
-            {activeTab === 'history' && (
-              <HistoryView
-                isAdmin={isAdmin}
-                transactions={transactions}
-                categories={categories}
-                products={products}
-                deleteTransaction={deleteTransaction}
-                clearAllTransactions={() => {
-                  if (!isAdmin) return;
-                  if (window.confirm("⚠️ This will permanently wipe all transaction history from local & cloud storage. Proceed?")) {
-                    clearAllTransactions();
-                  }
-                }}
-                addTransaction={addTransaction}
-              />
-            )}
+              {activeTab === 'frp' && (
+                <ServiceHubView
+                  isAdmin={isAdmin}
+                  activeUserName={activeUser.name}
+                  shopUpiId={shopUpiId}
+                  shopProfile={shopProfile}
+                  repairJobs={repairJobs}
+                  onAddRepairJob={addRepairJob}
+                  onUpdateRepairJob={updateRepairJob}
+                  onDeleteRepairJob={deleteRepairJob}
+                  onAddTransaction={addTransaction}
+                  onRecordCreditSaleToKhata={recordCreditSaleToKhata}
+                  frpRecords={frpRecords}
+                  addFrpRecord={addFrpRecord}
+                  updateFrpRecord={updateFrpRecord}
+                  deleteFrpRecord={deleteFrpRecord}
+                />
+              )}
 
-            {activeTab === 'marketing' && (
-              <MarketingView
-                transactions={transactions}
-              />
-            )}
+              {activeTab === 'inventory' && (
+                <InventoryView
+                  isAdmin={isAdmin}
+                  products={products}
+                  categories={categories}
+                  addProduct={addProduct}
+                  updateProduct={updateProduct}
+                  deleteProduct={deleteProduct}
+                  addNewCategory={addNewCategory}
+                  updateCategory={updateCategory}
+                  deleteCategory={deleteCategory}
+                  addTransaction={addTransaction}
+                  selectedProductForEdit={selectedProductForEdit}
+                  clearSelectedProductForEdit={clearSelectedProductForEdit}
+                />
+              )}
+
+              {activeTab === 'history' && (
+                <HistoryView
+                  isAdmin={isAdmin}
+                  transactions={transactions}
+                  categories={categories}
+                  products={products}
+                  shopUpiId={shopUpiId}
+                  shopProfile={shopProfile}
+                  deleteTransaction={deleteTransaction}
+                  clearAllTransactions={async () => {
+                    if (!isAdmin) return;
+                    const confirmed = await confirmAction({
+                      title: 'Clear All Transaction History?',
+                      message: 'This will permanently wipe all transaction history from local & cloud storage. Proceed?',
+                      confirmLabel: 'Wipe All History',
+                      destructive: true
+                    });
+                    if (confirmed) {
+                      clearAllTransactions();
+                      notify('All transaction history cleared.', 'info');
+                    }
+                  }}
+                  addTransaction={addTransaction}
+                />
+              )}
+
+              {activeTab === 'marketing' && (
+                <MarketingView
+                  transactions={transactions}
+                />
+              )}
+            </Suspense>
           </div>
         </main>
       </div>
@@ -1040,85 +1289,83 @@ export default function App() {
       {/* ========================================================= */}
       {/* MOBILE & TABLET BOTTOM NAVIGATION BAR (Visible below xl) */}
       {/* ========================================================= */}
-      <nav className="xl:hidden fixed bottom-3 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[480px] bg-[#0F1117]/95 backdrop-blur-lg border border-[#202533] py-1.5 px-2 flex justify-around items-center select-none z-40 rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.7)] border-t border-white/5">
+      <nav className="xl:hidden fixed bottom-2.5 inset-x-2 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] bg-[#0F1117]/95 backdrop-blur-lg border border-[#202533] py-1.5 px-1.5 flex justify-around items-center select-none z-40 rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.7)] border-t border-white/5">
         {/* TAB 1: DASHBOARD */}
         <button
           onClick={() => setActiveTab('dashboard')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
             activeTab === 'dashboard' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
           }`}
         >
           <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'dashboard' ? 'bg-[#5B8DEF]/10' : ''}`}>
-            <LayoutDashboard size={18} />
+            <LayoutDashboard size={17} />
           </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Home</span>
-          {activeTab === 'dashboard' && (
-            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
-          )}
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Home</span>
         </button>
 
         {/* TAB 2: INVENTORY */}
         <button
           onClick={() => setActiveTab('inventory')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
             activeTab === 'inventory' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
           }`}
         >
           <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'inventory' ? 'bg-[#5B8DEF]/10' : ''}`}>
-            <Package size={18} />
+            <Package size={17} />
           </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Inventory</span>
-          {activeTab === 'inventory' && (
-            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
-          )}
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Stock</span>
         </button>
 
-        {/* TAB 3: SOFTWARE */}
+        {/* TAB 3: KHATA & GALLA */}
+        <button
+          onClick={() => setActiveTab('khata')}
+          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
+            activeTab === 'khata' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+          }`}
+        >
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'khata' ? 'bg-[#5B8DEF]/10' : ''}`}>
+            <BookOpen size={17} />
+          </div>
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Khata</span>
+        </button>
+
+        {/* TAB 4: REPAIRS & SOFTWARE */}
         <button
           onClick={() => setActiveTab('frp')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
             activeTab === 'frp' ? 'text-[#2DD4BF]' : 'text-gray-500 hover:text-[#2DD4BF]'
           }`}
         >
           <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'frp' ? 'bg-[#2DD4BF]/10' : ''}`}>
-            <ShieldCheck size={18} />
+            <Wrench size={17} />
           </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Software</span>
-          {activeTab === 'frp' && (
-            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#2DD4BF] shadow-[0_0_8px_#2DD4BF]"></span>
-          )}
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Repairs</span>
         </button>
 
-        {/* TAB 4: LEDGER HISTORY */}
+        {/* TAB 5: LEDGER HISTORY */}
         <button
           onClick={() => setActiveTab('history')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
             activeTab === 'history' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
           }`}
         >
           <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'history' ? 'bg-[#5B8DEF]/10' : ''}`}>
-            <History size={18} />
+            <History size={17} />
           </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Ledger</span>
-          {activeTab === 'history' && (
-            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
-          )}
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Ledger</span>
         </button>
 
-        {/* TAB 5: MARKETING */}
+        {/* TAB 6: MARKETING */}
         <button
           onClick={() => setActiveTab('marketing')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all active:scale-[0.95] relative ${
+          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
             activeTab === 'marketing' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
           }`}
         >
           <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'marketing' ? 'bg-[#5B8DEF]/10' : ''}`}>
-            <Megaphone size={18} />
+            <Megaphone size={17} />
           </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wider">Market</span>
-          {activeTab === 'marketing' && (
-            <span className="absolute bottom-0 w-1 h-1 rounded-full bg-[#5B8DEF] shadow-[0_0_8px_#5B8DEF]"></span>
-          )}
+          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Market</span>
         </button>
       </nav>
 
@@ -1138,14 +1385,30 @@ export default function App() {
         }}
       />
 
-      <UserManagementModal
-        isOpen={showUserModal}
-        onClose={() => setShowUserModal(false)}
-        onUserSwitched={(newUser) => {
-          setActiveUser(newUser);
-        }}
-        onRequestPinUnlock={() => setShowPinLockModal(true)}
-      />
+      <Suspense fallback={null}>
+        {showUserModal && (
+          <UserManagementModal
+            isOpen={showUserModal}
+            onClose={() => setShowUserModal(false)}
+            onUserSwitched={(newUser) => {
+              setActiveUser(newUser);
+            }}
+            onRequestPinUnlock={() => setShowPinLockModal(true)}
+          />
+        )}
+
+        {showShopProfileModal && (
+          <ShopProfileModal
+            isOpen={showShopProfileModal}
+            profile={shopProfile}
+            onSave={(updated) => {
+              updateShopProfile(updated);
+              notify('Shop profile updated across all bills, thermal slips & WhatsApp receipts!', 'success');
+            }}
+            onClose={() => setShowShopProfileModal(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

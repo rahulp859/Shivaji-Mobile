@@ -17,6 +17,7 @@ import {
   Settings
 } from 'lucide-react';
 import { LocalSnapshot } from '../../lib/localDb';
+import { useAppDialog } from '../AppDialogProvider';
 
 interface BackupSectionProps {
   handleExportData: () => void;
@@ -59,6 +60,7 @@ export const BackupSection: React.FC<BackupSectionProps> = ({
   checkDbIntegrity,
   dbStats
 }) => {
+  const { notify, confirmAction } = useAppDialog();
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [showEncryptedModal, setShowEncryptedModal] = useState(false);
   const [showRestoreEncModal, setShowRestoreEncModal] = useState(false);
@@ -78,7 +80,13 @@ export const BackupSection: React.FC<BackupSectionProps> = ({
   };
 
   const handleRestore = async (id: string, label: string) => {
-    if (window.confirm(`⚠️ Restore this snapshot: "${label}"?\nCurrent data will be replaced with this snapshot point.`)) {
+    const okConfirm = await confirmAction({
+      title: 'Restore Snapshot',
+      message: `Restore this snapshot: "${label}"?\nCurrent data will be replaced with this snapshot point.`,
+      confirmLabel: 'Restore Snapshot',
+      destructive: true
+    });
+    if (okConfirm) {
       if (restoreFromSnapshot) {
         const ok = await restoreFromSnapshot(id);
         if (ok) {
@@ -110,7 +118,7 @@ export const BackupSection: React.FC<BackupSectionProps> = ({
   const handleExportEncryptedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password || password.length < 4) {
-      alert('⚠️ Password must be at least 4 characters long.');
+      notify('Password must be at least 4 characters long.', 'warning');
       return;
     }
     if (exportEncryptedBackup) {
@@ -136,11 +144,11 @@ export const BackupSection: React.FC<BackupSectionProps> = ({
   const handleRestoreEncryptedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restoreFileContent) {
-      alert('⚠️ Please select an encrypted backup file (.db.enc).');
+      notify('Please select an encrypted backup file (.db.enc).', 'warning');
       return;
     }
     if (!restorePassword) {
-      alert('⚠️ Please enter the decryption password.');
+      notify('Please enter the decryption password.', 'warning');
       return;
     }
 
@@ -153,7 +161,7 @@ export const BackupSection: React.FC<BackupSectionProps> = ({
         setSnapshotMsg('✅ Encrypted database decrypted and restored to SQLite shop.db!');
         setTimeout(() => setSnapshotMsg(null), 4000);
       } else {
-        alert('❌ Decryption failed! Password incorrect or file is corrupted.');
+        notify('Decryption failed! Password incorrect or file is corrupted.', 'error');
       }
     }
   };

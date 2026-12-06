@@ -1,0 +1,254 @@
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
+import { CheckCircle2, AlertTriangle, Info, XCircle, X } from 'lucide-react';
+
+export type ToastTone = 'info' | 'success' | 'warning' | 'error';
+
+interface ToastItem {
+  id: number;
+  message: string;
+  tone: ToastTone;
+}
+
+export interface ConfirmOptions {
+  title?: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  destructive?: boolean;
+}
+
+interface PendingConfirm {
+  options: ConfirmOptions;
+  resolve: (value: boolean) => void;
+}
+
+interface AppDialogContextValue {
+  notify: (message: string, tone?: ToastTone) => void;
+  confirmAction: (options: string | ConfirmOptions) => Promise<boolean>;
+}
+
+const AppDialogContext = createContext<AppDialogContextValue | null>(null);
+
+/**
+ * Opens an external link (such as WhatsApp wa.me) safely via an anchor element
+ * without calling window.open(), avoiding iframe/popup blockers.
+ */
+export function openSafeUrl(url: string): void {
+  if (!url) return;
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      if (a.parentNode) a.parentNode.removeChild(a);
+    }, 100);
+  } catch {
+    // Silent fallback
+  }
+}
+
+function inferTone(message: string): ToastTone {
+  const lower = message.toLowerCase();
+  if (message.includes('❌') || lower.includes('failed') || lower.includes('error') || lower.includes('invalid')) {
+    return 'error';
+  }
+  if (message.includes('⚠️') || message.includes('🚨') || lower.includes('warning') || lower.includes('deficit') || lower.includes('restriction')) {
+    return 'warning';
+  }
+  if (message.includes('✅') || message.includes('🎉') || lower.includes('success') || lower.includes('restored')) {
+    return 'success';
+  }
+  return 'info';
+}
+
+export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const nextIdRef = useRef(1);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback((message: string, explicitTone?: ToastTone) => {
+    const id = nextIdRef.current++;
+    const tone = explicitTone || inferTone(message);
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  const confirmAction = useCallback((input: string | ConfirmOptions): Promise<boolean> => {
+    const options: ConfirmOptions =
+      typeof input === 'string'
+        ? {
+            title: 'Confirm Action',
+            message: input,
+            confirmLabel: 'Confirm',
+            cancelLabel: 'Cancel',
+            destructive: input.includes('🚨') || input.toLowerCase().includes('delete') || input.toLowerCase().includes('wipe') || input.toLowerCase().includes('permanently')
+          }
+        : input;
+
+    return new Promise<boolean>((resolve) => {
+      setPendingConfirm({ options, resolve });
+    });
+  }, []);
+
+  const settleConfirm = useCallback((result: boolean) => {
+    setPendingConfirm((current) => {
+      if (current) {
+        current.resolve(result);
+      }
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!pendingConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        settleConfirm(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingConfirm, settleConfirm]);
+
+  return (
+    <AppDialogContext.Provider value={{ notify, confirmAction }}>
+      {children}
+
+      {/* Floating Toast Stack */}
+      {toasts.length > 0 && (
+        <div
+          className="fixed top-4 right-4 z-[90] flex flex-col gap-2 w-[calc(100vw-2rem)] max-w-sm pointer-events-none"
+          role="status"
+          aria-live="polite"
+        >
+          {toasts.map((toast) => {
+            const palette =
+              toast.tone === 'success'
+                ? 'bg-[#171A24] border-emerald-500/40 text-emerald-200'
+                : toast.tone === 'error'
+                ? 'bg-[#171A24] border-rose-500/40 text-rose-200'
+                : toast.tone === 'warning'
+                ? 'bg-[#171A24] border-amber-500/40 text-amber-200'
+                : 'bg-[#171A24] border-[#5B8DEF]/40 text-gray-100';
+
+            const Icon =
+              toast.tone === 'success'
+                ? CheckCircle2
+                : toast.tone === 'error'
+                ? XCircle
+                : toast.tone === 'warning'
+                ? AlertTriangle
+                : Info;
+
+            const iconColor =
+              toast.tone === 'success'
+                ? 'text-emerald-400'
+                : toast.tone === 'error'
+                ? 'text-rose-400'
+                : toast.tone === 'warning'
+                ? 'text-amber-400'
+                : 'text-[#5B8DEF]';
+
+            return (
+              <div
+                key={toast.id}
+                className={`pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-2xl text-xs font-medium leading-relaxed ${palette}`}
+              >
+                <Icon size={15} className={`shrink-0 mt-0.5 ${iconColor}`} />
+                <span className="flex-1 whitespace-pre-line break-words">{toast.message}</span>
+                <button
+                  type="button"
+                  onClick={() => dismissToast(toast.id)}
+                  className="text-gray-400 hover:text-white shrink-0 cursor-pointer"
+                  aria-label="Close notification"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* In-App Confirmation Modal */}
+      {pendingConfirm && (
+        <div
+          className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => settleConfirm(false)}
+        >
+          <div
+            className="w-full max-w-md bg-[#171A24] border border-[#202533] rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-[#202533] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  size={16}
+                  className={pendingConfirm.options.destructive ? 'text-rose-400' : 'text-amber-400'}
+                />
+                <h3 className="text-sm font-bold text-white">
+                  {pendingConfirm.options.title || 'Confirm Action'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => settleConfirm(false)}
+                className="p-1 text-gray-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 text-xs sm:text-sm text-gray-300 leading-relaxed whitespace-pre-line">
+              {pendingConfirm.options.message}
+            </div>
+
+            <div className="px-5 py-3.5 bg-[#0F1117] border-t border-[#202533] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => settleConfirm(false)}
+                className="px-3.5 py-2 bg-[#171A24] hover:bg-[#202533] border border-[#202533] rounded-lg text-xs font-semibold text-gray-300 hover:text-white transition-colors cursor-pointer"
+              >
+                {pendingConfirm.options.cancelLabel || 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => settleConfirm(true)}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  pendingConfirm.options.destructive
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-[#5B8DEF] hover:bg-[#4A7CE0] text-[#0F1117]'
+                }`}
+              >
+                {pendingConfirm.options.confirmLabel || 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppDialogContext.Provider>
+  );
+};
+
+export function useAppDialog(): AppDialogContextValue {
+  const ctx = useContext(AppDialogContext);
+  if (!ctx) {
+    // Graceful no-op fallback if used outside provider
+    return {
+      notify: (msg: string) => console.log('[AppDialog]', msg),
+      confirmAction: async () => false
+    };
+  }
+  return ctx;
+}

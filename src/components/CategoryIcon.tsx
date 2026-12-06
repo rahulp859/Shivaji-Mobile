@@ -1,5 +1,54 @@
 import React from 'react';
-import * as Icons from 'lucide-react';
+import {
+  Zap,
+  Cable,
+  Headphones,
+  Smartphone,
+  Layers,
+  Tablet,
+  Battery,
+  Speaker,
+  Bluetooth,
+  Sparkles,
+  Wrench,
+  Cpu,
+  Shield,
+  Watch,
+  Package,
+  Tag,
+  HardDrive,
+  Wifi,
+  Camera,
+  Monitor,
+  Power,
+  MemoryStick,
+  type LucideIcon
+} from 'lucide-react';
+
+const ICON_MAP: Record<string, LucideIcon> = {
+  Zap,
+  Cable,
+  Headphones,
+  Smartphone,
+  Layers,
+  Tablet,
+  Battery,
+  Speaker,
+  Bluetooth,
+  Sparkles,
+  Wrench,
+  Cpu,
+  Shield,
+  Watch,
+  Package,
+  Tag,
+  HardDrive,
+  Wifi,
+  Camera,
+  Monitor,
+  Power,
+  MemoryStick
+};
 
 interface CategoryIconProps {
   name: string;
@@ -7,14 +56,9 @@ interface CategoryIconProps {
   size?: number;
 }
 
-export const CategoryIcon: React.FC<CategoryIconProps> = ({ name, className = '', size = 20 }) => {
-  // Safe mapping of standard icon names from lucide-react
-  const IconComponent = (Icons as any)[name];
-
-  if (IconComponent) {
+export const CategoryIcon: React.FC<CategoryIconProps> = React.memo(
+  ({ name, className = '', size = 20 }) => {
+    const IconComponent = ICON_MAP[name] || Layers;
     return <IconComponent className={className} size={size} />;
   }
-
-  // Fallback to Layers if not found
-  return <Icons.Layers className={className} size={size} />;
-};
+);

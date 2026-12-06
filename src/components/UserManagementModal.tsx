@@ -40,6 +40,7 @@ import {
   setActiveSessionUser,
   resetPinWithVerification
 } from '../services/userService';
+import { useAppDialog } from './AppDialogProvider';
 
 interface UserManagementModalProps {
   isOpen: boolean;
@@ -54,6 +55,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   onUserSwitched,
   onRequestPinUnlock
 }) => {
+  const { confirmAction } = useAppDialog();
   const [activeTab, setActiveTab] = useState<'users' | 'security' | 'permissions'>('users');
   const [users, setUsers] = useState<AppUser[]>([]);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
@@ -207,8 +209,14 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     }
   };
 
-  const handleDelete = (userId: string, userName: string) => {
-    if (window.confirm(`Are you sure you want to delete "${userName}"?`)) {
+  const handleDelete = async (userId: string, userName: string) => {
+    const ok = await confirmAction({
+      title: 'Delete User Account',
+      message: `Are you sure you want to delete "${userName}"?`,
+      confirmLabel: 'Delete User',
+      destructive: true
+    });
+    if (ok) {
       const res = deleteUser(userId);
       if (res.success) {
         refreshData();
@@ -254,8 +262,14 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
-  const handleRegenerateRecoveryKey = () => {
-    if (!window.confirm('Generate a new Device Recovery Key? The old key will immediately stop working.')) return;
+  const handleRegenerateRecoveryKey = async () => {
+    const ok = await confirmAction({
+      title: 'Regenerate Recovery Key',
+      message: 'Generate a new Device Recovery Key? The old key will immediately stop working.',
+      confirmLabel: 'Generate New Key',
+      destructive: true
+    });
+    if (!ok) return;
     regenerateDeviceRecoveryKey();
     setSecurityConfig(getStoredSecurityConfig());
     setShowRecoveryKey(true);

@@ -1,7 +1,13 @@
 /// <reference types="vite/client" />
 import { initializeApp, FirebaseApp } from 'firebase/app';
 import { getAuth, Auth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  Firestore
+} from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 // Use the firebase-applet-config.json configuration provided by AI Studio
@@ -52,12 +58,20 @@ if (isFirebaseConfigured) {
     app = initializeApp(firebaseConfig);
     auth = getAuth(app);
     
-    // Connect to the custom Firestore database ID if provided in the applet config
+    // Connect to the custom Firestore database ID with persistent IndexedDB offline cache
     const databaseId = (configSource as any).firestoreDatabaseId || undefined;
-    if (databaseId) {
-      db = getFirestore(app, databaseId);
-    } else {
-      db = getFirestore(app);
+    try {
+      db = initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager()
+          })
+        },
+        databaseId
+      );
+    } catch {
+      db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
     }
   } catch (error) {
     console.error("Firebase initialization failed:", error);

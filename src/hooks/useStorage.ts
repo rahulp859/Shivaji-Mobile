@@ -1,5 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Product, Transaction, Category, DEFAULT_CATEGORIES, FrpRecord } from '../types';
+import {
+  Product,
+  Transaction,
+  Category,
+  DEFAULT_CATEGORIES,
+  FrpRecord,
+  KhataParty,
+  KhataEntry,
+  KhataPaymentMode,
+  ShopExpense,
+  GallaClosing,
+  RepairJob,
+  ShopProfile,
+  DEFAULT_SHOP_PROFILE
+} from '../types';
 import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -80,7 +94,13 @@ export function useStorage(
   fbProducts?: Product[],
   fbTransactions?: Transaction[],
   dbLoaded?: boolean,
-  fbFrpRecords?: FrpRecord[]
+  fbFrpRecords?: FrpRecord[],
+  fbKhataParties?: KhataParty[],
+  fbKhataEntries?: KhataEntry[],
+  fbShopExpenses?: ShopExpense[],
+  fbGallaClosings?: GallaClosing[],
+  fbRepairJobs?: RepairJob[],
+  fbShopProfile?: ShopProfile | null
 ) {
   const user = typeof userParam === 'string' ? null : userParam;
   const isCloudAuthenticated = !!(auth?.currentUser && user && !user.isAnonymous);
@@ -100,6 +120,13 @@ export function useStorage(
   const [products, setProducts] = useState<Product[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [frpRecords, setFrpRecords] = useState<FrpRecord[]>([]);
+  const [khataParties, setKhataParties] = useState<KhataParty[]>([]);
+  const [khataEntries, setKhataEntries] = useState<KhataEntry[]>([]);
+  const [shopExpenses, setShopExpenses] = useState<ShopExpense[]>([]);
+  const [gallaClosings, setGallaClosings] = useState<GallaClosing[]>([]);
+  const [repairJobs, setRepairJobs] = useState<RepairJob[]>([]);
+  const [shopUpiId, setShopUpiIdState] = useState<string>('');
+  const [shopProfile, setShopProfileState] = useState<ShopProfile>(DEFAULT_SHOP_PROFILE);
   const [isDbInitialized, setIsDbInitialized] = useState<boolean>(false);
 
   // 2. Database Stats & Snapshots
@@ -163,6 +190,12 @@ export function useStorage(
         const dbProds = await DbRepository.getProducts();
         const dbTxs = await DbRepository.getTransactions();
         const dbFrp = await DbRepository.getFrpRecords();
+        const dbKhataParties = await DbRepository.getKhataParties();
+        const dbKhataEntries = await DbRepository.getKhataEntries();
+        const dbExpenses = await DbRepository.getShopExpenses();
+        const dbClosings = await DbRepository.getGallaClosings();
+        const dbRepairJobs = await DbRepository.getRepairJobs();
+        const dbProfile = await DbRepository.getShopProfile();
         const autoCfg = await DbRepository.getAutoBackupConfig();
 
         if (isMounted) {
@@ -170,11 +203,18 @@ export function useStorage(
           setProducts(dbProds);
           setTransactions(dbTxs);
           setFrpRecords(dbFrp);
+          setKhataParties(dbKhataParties);
+          setKhataEntries(dbKhataEntries);
+          setShopExpenses(dbExpenses);
+          setGallaClosings(dbClosings);
+          setRepairJobs(dbRepairJobs);
+          setShopProfileState(dbProfile);
+          setShopUpiIdState(dbProfile.upiId || '');
           setAutoBackupConfigState(autoCfg);
           setIsDbInitialized(true);
 
           await refreshDbStats();
-          console.log(`✅ SQLite shop.db Ready: ${dbProds.length} Products, ${dbTxs.length} Transactions, ${dbFrp.length} FRP Records.`);
+          console.log(`✅ SQLite shop.db Ready: ${dbProds.length} Products, ${dbTxs.length} Transactions, ${dbFrp.length} FRP, ${dbKhataParties.length} Khata Parties, ${dbRepairJobs.length} Repair Jobs.`);
         }
       } catch (err) {
         console.error('SQLite initialization failed:', err);
@@ -205,13 +245,19 @@ export function useStorage(
     if (!isCloudAuthenticated || !user || !dbLoaded) return;
     if (!fbCategories || !fbProducts || !fbTransactions) return;
 
-    const hasCloudData = fbCategories.length > 0 || fbProducts.length > 0 || fbTransactions.length > 0 || (fbFrpRecords && fbFrpRecords.length > 0);
+    const hasCloudData =
+      fbCategories.length > 0 ||
+      fbProducts.length > 0 ||
+      fbTransactions.length > 0 ||
+      (fbFrpRecords && fbFrpRecords.length > 0) ||
+      (fbKhataParties && fbKhataParties.length > 0) ||
+      (fbShopExpenses && fbShopExpenses.length > 0);
 
     if (!hasCloudData) {
       const alreadyUploadedKey = `auto_uploaded_sqlite_v1_${user.uid}`;
       const alreadyUploaded = localStorage.getItem(alreadyUploadedKey) === 'true';
 
-      if (!alreadyUploaded && (products.length > 0 || transactions.length > 0 || frpRecords.length > 0)) {
+      if (!alreadyUploaded && (products.length > 0 || transactions.length > 0 || frpRecords.length > 0 || khataParties.length > 0 || shopExpenses.length > 0)) {
         localStorage.setItem(alreadyUploadedKey, 'true');
 
         if (db && auth?.currentUser) {
@@ -240,6 +286,48 @@ export function useStorage(
               data: cleanFirestoreData({ ...frp, userId: user.uid })
             });
           });
+          khataParties.forEach((party) => {
+            ops.push({
+              ref: doc(db, 'khata_parties', `${user.uid}_${party.id}`),
+              data: cleanFirestoreData({ ...party, userId: user.uid })
+            });
+          });
+          khataEntries.forEach((entry) => {
+            ops.push({
+              ref: doc(db, 'khata_entries', `${user.uid}_${entry.id}`),
+              data: cleanFirestoreData({ ...entry, userId: user.uid })
+            });
+          });
+          shopExpenses.forEach((exp) => {
+            ops.push({
+              ref: doc(db, 'shop_expenses', `${user.uid}_${exp.id}`),
+              data: cleanFirestoreData({ ...exp, userId: user.uid })
+            });
+          });
+          gallaClosings.forEach((gc) => {
+            ops.push({
+              ref: doc(db, 'galla_closings', `${user.uid}_${gc.id}`),
+              data: cleanFirestoreData({ ...gc, userId: user.uid })
+            });
+          });
+          if (shopProfile && shopProfile.shopName?.trim()) {
+            ops.push({
+              ref: doc(db, 'shop_profiles', user.uid),
+              data: cleanFirestoreData({
+                shopName: shopProfile.shopName.trim().slice(0, 120),
+                tagline: (shopProfile.tagline || '').trim().slice(0, 200),
+                address: (shopProfile.address || '').trim().slice(0, 300),
+                phone: (shopProfile.phone || '').trim().slice(0, 40),
+                gstin: (shopProfile.gstin || '').trim().slice(0, 32),
+                upiId: (shopProfile.upiId || '').trim().slice(0, 120),
+                receiptFooter: (shopProfile.receiptFooter || '').trim().slice(0, 240),
+                instagramHandle: (shopProfile.instagramHandle || '').trim().slice(0, 80),
+                instagramUrl: (shopProfile.instagramUrl || '').trim().slice(0, 300),
+                updatedAt: new Date().toISOString(),
+                userId: user.uid
+              })
+            });
+          }
 
           (async () => {
             try {
@@ -258,7 +346,96 @@ export function useStorage(
         }
       }
     }
-  }, [isCloudAuthenticated, user?.uid, dbLoaded, fbCategories, fbProducts, fbTransactions, fbFrpRecords, categories, products, transactions, frpRecords]);
+  }, [
+    isCloudAuthenticated,
+    user?.uid,
+    dbLoaded,
+    fbCategories,
+    fbProducts,
+    fbTransactions,
+    fbFrpRecords,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    categories,
+    products,
+    transactions,
+    frpRecords,
+    khataParties,
+    khataEntries,
+    shopExpenses,
+    gallaClosings
+  ]);
+
+  // Auto-hydrate Khata/Expenses/Galla from cloud when logged in on a fresh device (if local empty & cloud has records)
+  useEffect(() => {
+    if (!isCloudAuthenticated || !dbLoaded || !isDbInitialized) return;
+    if (khataParties.length === 0 && fbKhataParties && fbKhataParties.length > 0) {
+      setKhataParties(fbKhataParties);
+      fbKhataParties.forEach((p) => DbRepository.saveKhataParty(p).catch(console.error));
+    }
+    if (khataEntries.length === 0 && fbKhataEntries && fbKhataEntries.length > 0) {
+      setKhataEntries(fbKhataEntries);
+      fbKhataEntries.forEach((e) => DbRepository.saveKhataEntry(e).catch(console.error));
+    }
+    if (shopExpenses.length === 0 && fbShopExpenses && fbShopExpenses.length > 0) {
+      setShopExpenses(fbShopExpenses);
+      fbShopExpenses.forEach((ex) => DbRepository.saveShopExpense(ex).catch(console.error));
+    }
+    if (gallaClosings.length === 0 && fbGallaClosings && fbGallaClosings.length > 0) {
+      setGallaClosings(fbGallaClosings);
+      fbGallaClosings.forEach((gc) => DbRepository.saveGallaClosing(gc).catch(console.error));
+    }
+    if (repairJobs.length === 0 && fbRepairJobs && fbRepairJobs.length > 0) {
+      setRepairJobs(fbRepairJobs);
+      fbRepairJobs.forEach((rj) => DbRepository.saveRepairJob(rj).catch(console.error));
+    }
+    if (fbShopProfile && fbShopProfile.shopName?.trim()) {
+      const mergedCloudProfile: ShopProfile = {
+        shopName: fbShopProfile.shopName.trim().slice(0, 100),
+        tagline: (fbShopProfile.tagline || '').trim().slice(0, 140),
+        address: (fbShopProfile.address || '').trim().slice(0, 240) || DEFAULT_SHOP_PROFILE.address,
+        phone: (fbShopProfile.phone || '').trim().slice(0, 40) || DEFAULT_SHOP_PROFILE.phone,
+        gstin: (fbShopProfile.gstin || '').trim().toUpperCase().slice(0, 30),
+        upiId: (fbShopProfile.upiId || '').trim().slice(0, 100),
+        receiptFooter: (fbShopProfile.receiptFooter || DEFAULT_SHOP_PROFILE.receiptFooter).trim().slice(0, 160),
+        instagramHandle: (fbShopProfile.instagramHandle || '').trim().slice(0, 80) || DEFAULT_SHOP_PROFILE.instagramHandle,
+        instagramUrl: (fbShopProfile.instagramUrl || '').trim().slice(0, 300) || DEFAULT_SHOP_PROFILE.instagramUrl
+      };
+      const isDifferent =
+        mergedCloudProfile.shopName !== shopProfile.shopName ||
+        mergedCloudProfile.tagline !== shopProfile.tagline ||
+        mergedCloudProfile.address !== shopProfile.address ||
+        mergedCloudProfile.phone !== shopProfile.phone ||
+        mergedCloudProfile.gstin !== shopProfile.gstin ||
+        mergedCloudProfile.upiId !== shopProfile.upiId ||
+        mergedCloudProfile.receiptFooter !== shopProfile.receiptFooter ||
+        mergedCloudProfile.instagramHandle !== shopProfile.instagramHandle ||
+        mergedCloudProfile.instagramUrl !== shopProfile.instagramUrl;
+
+      if (isDifferent) {
+        setShopProfileState(mergedCloudProfile);
+        setShopUpiIdState(mergedCloudProfile.upiId);
+        DbRepository.setShopProfile(mergedCloudProfile).catch(console.error);
+      }
+    }
+  }, [
+    isCloudAuthenticated,
+    dbLoaded,
+    isDbInitialized,
+    khataParties.length,
+    khataEntries.length,
+    fbShopProfile,
+    shopExpenses.length,
+    gallaClosings.length,
+    repairJobs.length,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    fbRepairJobs
+  ]);
 
   // =========================================================================
   // ACTIONS: PRODUCTS
@@ -715,7 +892,12 @@ export function useStorage(
     record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
     addToLedger: boolean = true
   ) => {
-    const tokenNumber = 1000 + frpRecords.length + 1;
+    const maxTokenNum = frpRecords.reduce((max, r) => {
+      const m = (r.tokenNo || '').match(/(\d+)$/);
+      const num = m ? parseInt(m[1], 10) : 1000;
+      return Math.max(max, isNaN(num) ? 1000 : num);
+    }, 1000);
+    const tokenNumber = maxTokenNum + 1;
     const newFrp: FrpRecord = {
       ...record,
       id: `frp_${Math.random().toString(36).substring(2, 9)}`,
@@ -815,6 +997,488 @@ export function useStorage(
   };
 
   // =========================================================================
+  // ACTIONS: UDHAAR / KHATA BOOK
+  // =========================================================================
+
+  const addKhataParty = (
+    partyInput: Omit<KhataParty, 'id' | 'createdAt' | 'updatedAt'>,
+    openingUdhaar?: { amount: number; description: string; recordedBy?: string }
+  ): KhataParty => {
+    const now = new Date().toISOString();
+    const newParty: KhataParty = {
+      id: `kp_${Math.random().toString(36).substring(2, 10)}`,
+      name: partyInput.name.trim().slice(0, 150),
+      phone: (partyInput.phone || '').trim().slice(0, 40),
+      partyType: partyInput.partyType || 'customer',
+      shopName: (partyInput.shopName || '').trim().slice(0, 150),
+      address: (partyInput.address || '').trim().slice(0, 300),
+      notes: (partyInput.notes || '').trim().slice(0, 500),
+      dueDate: (partyInput.dueDate || '').trim().slice(0, 32),
+      createdAt: now,
+      updatedAt: now
+    };
+
+    setKhataParties((prev) => [newParty, ...prev]);
+    DbRepository.saveKhataParty(newParty).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      const docId = `${user.uid}_${newParty.id}`;
+      setDoc(doc(db, 'khata_parties', docId), cleanFirestoreData({ ...newParty, userId: user.uid }))
+        .catch(err => handleFirestoreError(err, OperationType.CREATE, `khata_parties/${docId}`));
+    }
+
+    if (openingUdhaar && openingUdhaar.amount > 0) {
+      addKhataEntry({
+        partyId: newParty.id,
+        partyName: newParty.name,
+        entryType: 'udhaar',
+        amount: openingUdhaar.amount,
+        description: openingUdhaar.description || 'Opening Udhaar Balance',
+        recordedBy: openingUdhaar.recordedBy
+      });
+    }
+
+    return newParty;
+  };
+
+  const updateKhataParty = (id: string, updates: Partial<KhataParty>) => {
+    if (!id) return;
+    const now = new Date().toISOString();
+    let updatedPartyRef: KhataParty | null = null;
+
+    setKhataParties((prev) =>
+      prev.map((p) => {
+        if (p.id === id) {
+          const next: KhataParty = {
+            ...p,
+            ...updates,
+            id,
+            name: (updates.name !== undefined ? updates.name : p.name).trim().slice(0, 150),
+            phone: (updates.phone !== undefined ? updates.phone : p.phone).trim().slice(0, 40),
+            shopName: (updates.shopName !== undefined ? updates.shopName : (p.shopName || '')).trim().slice(0, 150),
+            address: (updates.address !== undefined ? updates.address : (p.address || '')).trim().slice(0, 300),
+            notes: (updates.notes !== undefined ? updates.notes : (p.notes || '')).trim().slice(0, 500),
+            dueDate: (updates.dueDate !== undefined ? updates.dueDate : (p.dueDate || '')).trim().slice(0, 32),
+            updatedAt: now
+          };
+          updatedPartyRef = next;
+          DbRepository.saveKhataParty(next).catch(console.error);
+          return next;
+        }
+        return p;
+      })
+    );
+
+    if (isCloudAuthenticated && user && db && updatedPartyRef) {
+      const docId = `${user.uid}_${id}`;
+      setDoc(doc(db, 'khata_parties', docId), cleanFirestoreData({ ...(updatedPartyRef as KhataParty), userId: user.uid }), { merge: true })
+        .catch(err => handleFirestoreError(err, OperationType.UPDATE, `khata_parties/${docId}`));
+    }
+  };
+
+  const deleteKhataParty = (id: string) => {
+    if (!id) return;
+    const relatedEntryIds = khataEntries.filter((e) => e.partyId === id).map((e) => e.id);
+    setKhataParties((prev) => prev.filter((p) => p.id !== id));
+    setKhataEntries((prev) => prev.filter((e) => e.partyId !== id));
+    DbRepository.deleteKhataParty(id).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      deleteDoc(doc(db, 'khata_parties', `${user.uid}_${id}`)).catch(err =>
+        handleFirestoreError(err, OperationType.DELETE, `khata_parties/${user.uid}_${id}`)
+      );
+      if (relatedEntryIds.length > 0) {
+        (async () => {
+          try {
+            const CHUNK_SIZE = 450;
+            for (let i = 0; i < relatedEntryIds.length; i += CHUNK_SIZE) {
+              const batch = writeBatch(db);
+              relatedEntryIds.slice(i, i + CHUNK_SIZE).forEach((entryId) => {
+                batch.delete(doc(db, 'khata_entries', `${user.uid}_${entryId}`));
+              });
+              await batch.commit();
+            }
+          } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, `khata_entries/party_${id}`);
+          }
+        })();
+      }
+    }
+  };
+
+  const addKhataEntry = (
+    entryInput: Omit<KhataEntry, 'id' | 'date'> & { date?: string }
+  ): KhataEntry | null => {
+    const cleanAmount = Math.round((Number(entryInput.amount) || 0) * 100) / 100;
+    if (cleanAmount <= 0 || !entryInput.partyId) return null;
+
+    const now = new Date().toISOString();
+    const newEntry: KhataEntry = {
+      id: `ke_${Math.random().toString(36).substring(2, 10)}`,
+      partyId: entryInput.partyId,
+      partyName: entryInput.partyName.trim().slice(0, 150),
+      entryType: entryInput.entryType,
+      amount: cleanAmount,
+      paymentMode: entryInput.entryType === 'payment' ? (entryInput.paymentMode || 'Cash') : undefined,
+      description: (entryInput.description || (entryInput.entryType === 'payment' ? 'Payment Received' : 'Udhaar Entry')).trim().slice(0, 400),
+      referenceTxId: entryInput.referenceTxId ? entryInput.referenceTxId.slice(0, 100) : undefined,
+      date: entryInput.date || now,
+      recordedBy: (entryInput.recordedBy || '').slice(0, 120)
+    };
+
+    setKhataEntries((prev) => [newEntry, ...prev]);
+    setKhataParties((prev) =>
+      prev
+        .map((p) => (p.id === newEntry.partyId ? { ...p, updatedAt: now } : p))
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    );
+
+    DbRepository.saveKhataEntry(newEntry).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      const docId = `${user.uid}_${newEntry.id}`;
+      setDoc(doc(db, 'khata_entries', docId), cleanFirestoreData({ ...newEntry, userId: user.uid }))
+        .catch(err => handleFirestoreError(err, OperationType.CREATE, `khata_entries/${docId}`));
+
+      const matchedParty = khataParties.find((p) => p.id === newEntry.partyId);
+      if (matchedParty) {
+        const partyDocId = `${user.uid}_${matchedParty.id}`;
+        setDoc(doc(db, 'khata_parties', partyDocId), cleanFirestoreData({ ...matchedParty, updatedAt: now, userId: user.uid }), { merge: true })
+          .catch(err => handleFirestoreError(err, OperationType.UPDATE, `khata_parties/${partyDocId}`));
+      }
+    }
+
+    return newEntry;
+  };
+
+  const deleteKhataEntry = (id: string) => {
+    if (!id) return;
+    setKhataEntries((prev) => prev.filter((e) => e.id !== id));
+    DbRepository.deleteKhataEntry(id).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      deleteDoc(doc(db, 'khata_entries', `${user.uid}_${id}`)).catch(err =>
+        handleFirestoreError(err, OperationType.DELETE, `khata_entries/${user.uid}_${id}`)
+      );
+    }
+  };
+
+  /**
+   * Auto-link POS & Repair "Store Credit" or "Partial + Udhaar" bills directly to Khata Book.
+   * Matches existing party by mobile number or name, or creates a new Customer Khata party.
+   * If `paidNow` > 0, logs both the full bill Udhaar and the immediate Jama payment so the
+   * customer statement shows the exact breakdown and Daily Galla reflects the exact Cash/UPI collected.
+   */
+  const recordCreditSaleToKhata = (params: {
+    customerName: string;
+    customerPhone?: string;
+    amount: number;
+    description: string;
+    referenceTxId?: string;
+    recordedBy?: string;
+    paidNow?: number;
+    paidNowMode?: KhataPaymentMode;
+  }) => {
+    const cleanAmt = Math.round((Number(params.amount) || 0) * 100) / 100;
+    if (cleanAmt <= 0) return;
+
+    const cleanPaidNow = Math.min(
+      cleanAmt,
+      Math.max(0, Math.round((Number(params.paidNow) || 0) * 100) / 100)
+    );
+
+    const normPhone = (params.customerPhone || '').replace(/\D/g, '').slice(-10);
+    const normName = (params.customerName || 'Walk-in Credit Customer').trim();
+
+    let party = khataParties.find((p) => {
+      const pPhone = (p.phone || '').replace(/\D/g, '').slice(-10);
+      if (normPhone && normPhone.length >= 10 && pPhone === normPhone) return true;
+      return p.name.trim().toLowerCase() === normName.toLowerCase();
+    });
+
+    if (!party) {
+      party = addKhataParty({
+        name: normName,
+        phone: params.customerPhone?.trim() || '',
+        partyType: 'customer',
+        notes: 'Auto-created from POS Credit / Partial Bill'
+      });
+    }
+
+    const baseTime = Date.now();
+    addKhataEntry({
+      partyId: party.id,
+      partyName: party.name,
+      entryType: 'udhaar',
+      amount: cleanAmt,
+      description: params.description,
+      referenceTxId: params.referenceTxId,
+      recordedBy: params.recordedBy,
+      date: new Date(baseTime).toISOString()
+    });
+
+    if (cleanPaidNow > 0) {
+      addKhataEntry({
+        partyId: party.id,
+        partyName: party.name,
+        entryType: 'payment',
+        amount: cleanPaidNow,
+        paymentMode: params.paidNowMode || 'Cash',
+        description: `Jama at Billing (${params.referenceTxId || 'POS'})`,
+        referenceTxId: params.referenceTxId,
+        recordedBy: params.recordedBy,
+        date: new Date(baseTime + 1000).toISOString()
+      });
+    }
+  };
+
+  // =========================================================================
+  // ACTIONS: SHOP EXPENSES & DAILY GALLA CLOSING
+  // =========================================================================
+
+  const addShopExpense = (
+    expInput: Omit<ShopExpense, 'id' | 'date'> & { date?: string }
+  ): ShopExpense | null => {
+    const cleanAmount = Math.round((Number(expInput.amount) || 0) * 100) / 100;
+    if (cleanAmount <= 0 || !expInput.title.trim()) return null;
+
+    const newExp: ShopExpense = {
+      id: `exp_${Math.random().toString(36).substring(2, 10)}`,
+      title: expInput.title.trim().slice(0, 200),
+      category: (expInput.category || 'Other').trim().slice(0, 80),
+      amount: cleanAmount,
+      paymentMode: expInput.paymentMode || 'Cash',
+      date: expInput.date || new Date().toISOString(),
+      notes: (expInput.notes || '').trim().slice(0, 500),
+      recordedBy: (expInput.recordedBy || '').slice(0, 120)
+    };
+
+    setShopExpenses((prev) => [newExp, ...prev]);
+    DbRepository.saveShopExpense(newExp).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      const docId = `${user.uid}_${newExp.id}`;
+      setDoc(doc(db, 'shop_expenses', docId), cleanFirestoreData({ ...newExp, userId: user.uid }))
+        .catch(err => handleFirestoreError(err, OperationType.CREATE, `shop_expenses/${docId}`));
+    }
+
+    return newExp;
+  };
+
+  const deleteShopExpense = (id: string) => {
+    if (!id) return;
+    setShopExpenses((prev) => prev.filter((e) => e.id !== id));
+    DbRepository.deleteShopExpense(id).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      deleteDoc(doc(db, 'shop_expenses', `${user.uid}_${id}`)).catch(err =>
+        handleFirestoreError(err, OperationType.DELETE, `shop_expenses/${user.uid}_${id}`)
+      );
+    }
+  };
+
+  const saveGallaClosing = (closingInput: Omit<GallaClosing, 'id' | 'closedAt'>): GallaClosing => {
+    const cleanDateKey = closingInput.dateKey.replace(/[^0-9-]/g, '').slice(0, 32);
+    const closing: GallaClosing = {
+      ...closingInput,
+      id: `galla_${cleanDateKey}`,
+      dateKey: cleanDateKey,
+      openingCash: Math.max(0, Number(closingInput.openingCash) || 0),
+      cashSales: Math.max(0, Number(closingInput.cashSales) || 0),
+      upiSales: Math.max(0, Number(closingInput.upiSales) || 0),
+      creditSales: Math.max(0, Number(closingInput.creditSales) || 0),
+      khataCashIn: Math.max(0, Number(closingInput.khataCashIn) || 0),
+      khataUpiIn: Math.max(0, Number(closingInput.khataUpiIn) || 0),
+      cashExpenses: Math.max(0, Number(closingInput.cashExpenses) || 0),
+      upiExpenses: Math.max(0, Number(closingInput.upiExpenses) || 0),
+      expectedCashInDrawer: Number(closingInput.expectedCashInDrawer) || 0,
+      actualCashCounted: Math.max(0, Number(closingInput.actualCashCounted) || 0),
+      difference: Number(closingInput.difference) || 0,
+      notes: (closingInput.notes || '').trim().slice(0, 500),
+      closedBy: (closingInput.closedBy || '').slice(0, 120),
+      closedAt: new Date().toISOString()
+    };
+
+    setGallaClosings((prev) => {
+      const filtered = prev.filter((c) => c.dateKey !== closing.dateKey);
+      return [closing, ...filtered].sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+    });
+
+    DbRepository.saveGallaClosing(closing).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      const docId = `${user.uid}_${closing.id}`;
+      setDoc(doc(db, 'galla_closings', docId), cleanFirestoreData({ ...closing, userId: user.uid }), { merge: true })
+        .catch(err => handleFirestoreError(err, OperationType.WRITE, `galla_closings/${docId}`));
+    }
+
+    return closing;
+  };
+
+  const deleteGallaClosing = (id: string) => {
+    if (!id) return;
+    setGallaClosings((prev) => prev.filter((c) => c.id !== id));
+    DbRepository.deleteGallaClosing(id).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      deleteDoc(doc(db, 'galla_closings', `${user.uid}_${id}`)).catch(err =>
+        handleFirestoreError(err, OperationType.DELETE, `galla_closings/${user.uid}_${id}`)
+      );
+    }
+  };
+
+  const syncShopProfileToCloud = (profile: ShopProfile) => {
+    if (!isCloudAuthenticated || !user || !db) return;
+    setDoc(
+      doc(db, 'shop_profiles', user.uid),
+      cleanFirestoreData({
+        shopName: profile.shopName.trim().slice(0, 120),
+        tagline: (profile.tagline || '').trim().slice(0, 200),
+        address: (profile.address || '').trim().slice(0, 300),
+        phone: (profile.phone || '').trim().slice(0, 40),
+        gstin: (profile.gstin || '').trim().slice(0, 32),
+        upiId: (profile.upiId || '').trim().slice(0, 120),
+        receiptFooter: (profile.receiptFooter || '').trim().slice(0, 240),
+        instagramHandle: (profile.instagramHandle || '').trim().slice(0, 80),
+        instagramUrl: (profile.instagramUrl || '').trim().slice(0, 300),
+        updatedAt: new Date().toISOString(),
+        userId: user.uid
+      }),
+      { merge: true }
+    ).catch((err) =>
+      handleFirestoreError(err, OperationType.WRITE, `shop_profiles/${user.uid}`)
+    );
+  };
+
+  const updateShopUpiId = (upiId: string) => {
+    const cleaned = upiId.trim().slice(0, 100);
+    setShopUpiIdState(cleaned);
+    setShopProfileState((prev) => {
+      const next = { ...prev, upiId: cleaned };
+      syncShopProfileToCloud(next);
+      return next;
+    });
+    DbRepository.setShopUpiId(cleaned).catch(console.error);
+  };
+
+  const updateShopProfile = (profile: ShopProfile) => {
+    const next: ShopProfile = {
+      shopName: (profile.shopName || DEFAULT_SHOP_PROFILE.shopName).trim().slice(0, 100),
+      tagline: (profile.tagline || '').trim().slice(0, 140),
+      address: (profile.address || '').trim().slice(0, 240),
+      phone: (profile.phone || '').trim().slice(0, 40),
+      gstin: (profile.gstin || '').trim().toUpperCase().slice(0, 30),
+      upiId: (profile.upiId || '').trim().slice(0, 100),
+      receiptFooter: (profile.receiptFooter || DEFAULT_SHOP_PROFILE.receiptFooter).trim().slice(0, 160),
+      instagramHandle: (profile.instagramHandle || '').trim().slice(0, 80),
+      instagramUrl: (profile.instagramUrl || '').trim().slice(0, 300)
+    };
+    setShopProfileState(next);
+    setShopUpiIdState(next.upiId);
+    DbRepository.setShopProfile(next).catch(console.error);
+    syncShopProfileToCloud(next);
+  };
+
+  // =========================================================================
+  // ACTIONS: MOBILE REPAIR JOB CARDS
+  // =========================================================================
+
+  const addRepairJob = (
+    jobInput: Omit<RepairJob, 'id' | 'jobToken' | 'createdAt' | 'updatedAt'>
+  ): RepairJob => {
+    const now = new Date().toISOString();
+    const maxTokenNum = repairJobs.reduce((max, j) => {
+      const m = j.jobToken.match(/(\d+)$/);
+      const num = m ? parseInt(m[1], 10) : 1000;
+      return Math.max(max, isNaN(num) ? 1000 : num);
+    }, 1000);
+    const nextToken = `JOB-${maxTokenNum + 1}`;
+
+    const newJob: RepairJob = {
+      id: `job_${Math.random().toString(36).substring(2, 10)}`,
+      jobToken: nextToken,
+      customerName: jobInput.customerName.trim().slice(0, 150),
+      customerPhone: (jobInput.customerPhone || '').trim().slice(0, 40),
+      deviceBrand: jobInput.deviceBrand.trim().slice(0, 80),
+      deviceModel: jobInput.deviceModel.trim().slice(0, 120),
+      imeiOrSerial: (jobInput.imeiOrSerial || '').trim().slice(0, 80),
+      passcodeNote: (jobInput.passcodeNote || '').trim().slice(0, 80),
+      problemDescription: jobInput.problemDescription.trim().slice(0, 500),
+      accessoriesReceived: (jobInput.accessoriesReceived || []).slice(0, 10),
+      estimatedCost: Math.max(0, Number(jobInput.estimatedCost) || 0),
+      advancePaid: Math.max(0, Number(jobInput.advancePaid) || 0),
+      advanceMode: jobInput.advanceMode || 'Cash',
+      finalCost: Math.max(0, Number(jobInput.finalCost) || Number(jobInput.estimatedCost) || 0),
+      status: jobInput.status || 'Pending',
+      technicianName: (jobInput.technicianName || '').trim().slice(0, 120),
+      technicianNotes: (jobInput.technicianNotes || '').trim().slice(0, 600),
+      expectedDeliveryDate: (jobInput.expectedDeliveryDate || '').trim().slice(0, 32),
+      deliveredAt: jobInput.deliveredAt || '',
+      billedTransactionId: jobInput.billedTransactionId || '',
+      createdAt: now,
+      updatedAt: now
+    };
+
+    setRepairJobs((prev) => [newJob, ...prev]);
+    DbRepository.saveRepairJob(newJob).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      const docId = `${user.uid}_${newJob.id}`;
+      setDoc(doc(db, 'repair_jobs', docId), cleanFirestoreData({ ...newJob, userId: user.uid }))
+        .catch(err => handleFirestoreError(err, OperationType.CREATE, `repair_jobs/${docId}`));
+    }
+
+    return newJob;
+  };
+
+  const updateRepairJob = (id: string, updates: Partial<RepairJob>) => {
+    if (!id) return;
+    const now = new Date().toISOString();
+
+    setRepairJobs((prev) =>
+      prev.map((j) => {
+        if (j.id === id) {
+          const next: RepairJob = {
+            ...j,
+            ...updates,
+            id,
+            customerName: (updates.customerName !== undefined ? updates.customerName : j.customerName).trim().slice(0, 150),
+            customerPhone: (updates.customerPhone !== undefined ? updates.customerPhone : j.customerPhone).trim().slice(0, 40),
+            deviceBrand: (updates.deviceBrand !== undefined ? updates.deviceBrand : j.deviceBrand).trim().slice(0, 80),
+            deviceModel: (updates.deviceModel !== undefined ? updates.deviceModel : j.deviceModel).trim().slice(0, 120),
+            problemDescription: (updates.problemDescription !== undefined ? updates.problemDescription : j.problemDescription).trim().slice(0, 500),
+            accessoriesReceived: (updates.accessoriesReceived !== undefined ? updates.accessoriesReceived : (j.accessoriesReceived || [])).slice(0, 10),
+            estimatedCost: Math.max(0, Number(updates.estimatedCost !== undefined ? updates.estimatedCost : j.estimatedCost) || 0),
+            advancePaid: Math.max(0, Number(updates.advancePaid !== undefined ? updates.advancePaid : j.advancePaid) || 0),
+            finalCost: Math.max(0, Number(updates.finalCost !== undefined ? updates.finalCost : j.finalCost) || 0),
+            updatedAt: now
+          };
+          DbRepository.saveRepairJob(next).catch(console.error);
+          if (isCloudAuthenticated && user && db) {
+            const docId = `${user.uid}_${id}`;
+            setDoc(doc(db, 'repair_jobs', docId), cleanFirestoreData({ ...next, userId: user.uid }), { merge: true })
+              .catch(err => handleFirestoreError(err, OperationType.UPDATE, `repair_jobs/${docId}`));
+          }
+          return next;
+        }
+        return j;
+      })
+    );
+  };
+
+  const deleteRepairJob = (id: string) => {
+    if (!id) return;
+    setRepairJobs((prev) => prev.filter((j) => j.id !== id));
+    DbRepository.deleteRepairJob(id).catch(console.error);
+
+    if (isCloudAuthenticated && user && db) {
+      deleteDoc(doc(db, 'repair_jobs', `${user.uid}_${id}`)).catch(err =>
+        handleFirestoreError(err, OperationType.DELETE, `repair_jobs/${user.uid}_${id}`)
+      );
+    }
+  };
+
+  // =========================================================================
   // BACKUP & RESTORE UTILITIES
   // =========================================================================
 
@@ -856,10 +1520,23 @@ export function useStorage(
       const dbProds = await DbRepository.getProducts();
       const dbTxs = await DbRepository.getTransactions();
       const dbFrp = await DbRepository.getFrpRecords();
+      const dbParties = await DbRepository.getKhataParties();
+      const dbEntries = await DbRepository.getKhataEntries();
+      const dbExps = await DbRepository.getShopExpenses();
+      const dbClosings = await DbRepository.getGallaClosings();
+      const dbJobs = await DbRepository.getRepairJobs();
+      const dbProfile = await DbRepository.getShopProfile();
       setCategories(dbCats);
       setProducts(dbProds);
       setTransactions(dbTxs);
       setFrpRecords(dbFrp);
+      setKhataParties(dbParties);
+      setKhataEntries(dbEntries);
+      setShopExpenses(dbExps);
+      setGallaClosings(dbClosings);
+      setRepairJobs(dbJobs);
+      setShopProfileState(dbProfile);
+      setShopUpiIdState(dbProfile.upiId || '');
       await refreshDbStats();
     }
     return ok;
@@ -878,8 +1555,14 @@ export function useStorage(
     newCategories: Category[], 
     newProducts: Product[], 
     newTransactions: Transaction[],
-    newFrpRecords?: FrpRecord[]
-  ) => {
+    newFrpRecords?: FrpRecord[],
+    newKhataParties?: KhataParty[],
+    newKhataEntries?: KhataEntry[],
+    newShopExpenses?: ShopExpense[],
+    newGallaClosings?: GallaClosing[],
+    newRepairJobs?: RepairJob[],
+    newShopProfile?: ShopProfile
+  ): boolean => {
     try {
       if (newCategories && Array.isArray(newCategories)) {
         setCategories(newCategories.length > 0 ? newCategories : DEFAULT_CATEGORIES);
@@ -900,12 +1583,39 @@ export function useStorage(
         setFrpRecords(newFrpRecords);
         newFrpRecords.forEach(f => DbRepository.saveFrpRecord(f, false));
       }
+      if (newKhataParties && Array.isArray(newKhataParties)) {
+        setKhataParties(newKhataParties);
+        newKhataParties.forEach(kp => DbRepository.saveKhataParty(kp));
+      }
+      if (newKhataEntries && Array.isArray(newKhataEntries)) {
+        setKhataEntries(newKhataEntries);
+        newKhataEntries.forEach(ke => DbRepository.saveKhataEntry(ke));
+      }
+      if (newShopExpenses && Array.isArray(newShopExpenses)) {
+        setShopExpenses(newShopExpenses);
+        newShopExpenses.forEach(ex => DbRepository.saveShopExpense(ex));
+      }
+      if (newGallaClosings && Array.isArray(newGallaClosings)) {
+        setGallaClosings(newGallaClosings);
+        newGallaClosings.forEach(gc => DbRepository.saveGallaClosing(gc));
+      }
+      if (newRepairJobs && Array.isArray(newRepairJobs)) {
+        setRepairJobs(newRepairJobs);
+        newRepairJobs.forEach(rj => DbRepository.saveRepairJob(rj));
+      }
+      if (newShopProfile && typeof newShopProfile === 'object') {
+        const mergedProfile = { ...DEFAULT_SHOP_PROFILE, ...newShopProfile };
+        setShopProfileState(mergedProfile);
+        setShopUpiIdState(mergedProfile.upiId || '');
+        DbRepository.setShopProfile(mergedProfile).catch(console.error);
+      }
 
       markAsSynced();
       refreshDbStats();
+      return true;
     } catch (err) {
       console.error("Database restoration error:", err);
-      alert("❌ Data Restoration Error: Failed to write to SQLite shop.db");
+      return false;
     }
   };
 
@@ -914,6 +1624,13 @@ export function useStorage(
     products,
     transactions,
     frpRecords,
+    khataParties,
+    khataEntries,
+    shopExpenses,
+    gallaClosings,
+    repairJobs,
+    shopUpiId,
+    shopProfile,
     addProduct,
     updateProduct,
     deleteProduct,
@@ -926,6 +1643,21 @@ export function useStorage(
     addFrpRecord,
     updateFrpRecord,
     deleteFrpRecord,
+    addKhataParty,
+    updateKhataParty,
+    deleteKhataParty,
+    addKhataEntry,
+    deleteKhataEntry,
+    recordCreditSaleToKhata,
+    addShopExpense,
+    deleteShopExpense,
+    saveGallaClosing,
+    deleteGallaClosing,
+    addRepairJob,
+    updateRepairJob,
+    deleteRepairJob,
+    updateShopUpiId,
+    updateShopProfile,
     restoreDatabase,
     isSynced,
     markAsSynced,

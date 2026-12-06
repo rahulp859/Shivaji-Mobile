@@ -207,3 +207,173 @@ export function addCategoryKey(name: string): string {
   const randHash = Math.random().toString(36).substring(2, 6);
   return `custom_${slug || 'cat'}_${randHash}`;
 }
+
+// =========================================================================
+// PHASE 1: UDHAAR / KHATA BOOK, SHOP EXPENSES & DAILY GALLA CLOSING
+// =========================================================================
+
+export type KhataPartyType = 'customer' | 'dealer' | 'shopkeeper';
+
+export type KhataEntryType = 'udhaar' | 'payment';
+
+export type KhataPaymentMode = 'Cash' | 'UPI' | 'Bank Transfer' | 'Card' | 'Adjustment';
+
+export interface KhataParty {
+  id: string;
+  name: string;
+  phone: string;
+  partyType: KhataPartyType;
+  shopName?: string;
+  address?: string;
+  notes?: string;
+  dueDate?: string; // Optional promised payment date YYYY-MM-DD
+  createdAt: string;
+  updatedAt: string;
+  userId?: string;
+}
+
+export interface KhataEntry {
+  id: string;
+  partyId: string;
+  partyName: string;
+  entryType: KhataEntryType; // 'udhaar' = Credit Given (+balance), 'payment' = Payment Received (-balance)
+  amount: number;
+  paymentMode?: KhataPaymentMode;
+  description: string;
+  referenceTxId?: string;
+  date: string;
+  recordedBy?: string;
+  userId?: string;
+}
+
+export const EXPENSE_CATEGORIES = [
+  'Tea & Snacks',
+  'Electricity',
+  'Rent',
+  'Staff Salary',
+  'Tools & Consumables',
+  'Transport / Courier',
+  'Internet / Recharge',
+  'Other'
+] as const;
+
+export type ExpenseCategory = typeof EXPENSE_CATEGORIES[number];
+
+export type ExpensePaymentMode = 'Cash' | 'UPI' | 'Bank Transfer' | 'Card';
+
+export interface ShopExpense {
+  id: string;
+  title: string;
+  category: ExpenseCategory | string;
+  amount: number;
+  paymentMode: ExpensePaymentMode;
+  date: string;
+  notes?: string;
+  recordedBy?: string;
+  userId?: string;
+}
+
+export interface GallaClosing {
+  id: string; // e.g. "galla_2026-12-05"
+  dateKey: string; // YYYY-MM-DD (local IST date)
+  openingCash: number;
+  cashSales: number;
+  upiSales: number;
+  creditSales: number;
+  khataCashIn: number;
+  khataUpiIn: number;
+  cashExpenses: number;
+  upiExpenses: number;
+  expectedCashInDrawer: number;
+  actualCashCounted: number;
+  difference: number; // actualCashCounted - expectedCashInDrawer
+  notes?: string;
+  closedBy?: string;
+  closedAt: string;
+  userId?: string;
+}
+
+// =========================================================================
+// PHASE 2: REPAIR JOB CARDS, BARCODE SCANNER & THERMAL RECEIPT PRINT
+// =========================================================================
+
+export type RepairJobStatus =
+  | 'Pending'
+  | 'In Progress'
+  | 'Waiting Parts'
+  | 'Ready'
+  | 'Delivered'
+  | 'Cancelled';
+
+export const REPAIR_COMMON_FAULTS = [
+  'Folder / Display Change',
+  'Charging Jack / CC Board',
+  'Battery Replacement',
+  'Mic / Speaker / Ringer',
+  'Dead Phone / Motherboard IC',
+  'Water Damage Servicing',
+  'Back Glass / Panel Change',
+  'Network / No Service',
+  'Software / Hang on Logo'
+] as const;
+
+export const REPAIR_ACCESSORIES_LIST = [
+  'SIM Tray',
+  'SIM Card',
+  'Memory Card',
+  'Back Cover',
+  'Charger',
+  'Original Box'
+] as const;
+
+export interface RepairJob {
+  id: string;
+  jobToken: string; // e.g. "JOB-1001"
+  customerName: string;
+  customerPhone: string;
+  deviceBrand: string;
+  deviceModel: string;
+  imeiOrSerial?: string;
+  passcodeNote?: string;
+  problemDescription: string;
+  accessoriesReceived?: string[];
+  estimatedCost: number;
+  advancePaid: number;
+  advanceMode?: 'Cash' | 'UPI' | 'Card' | 'Bank Transfer';
+  finalCost: number;
+  status: RepairJobStatus;
+  technicianName?: string;
+  technicianNotes?: string;
+  expectedDeliveryDate?: string;
+  deliveredAt?: string;
+  billedTransactionId?: string;
+  createdAt: string;
+  updatedAt: string;
+  userId?: string;
+}
+
+export interface ShopProfile {
+  shopName: string;
+  tagline: string;
+  address: string;
+  phone: string;
+  gstin: string;
+  upiId: string;
+  receiptFooter: string;
+  instagramHandle?: string;
+  instagramUrl?: string;
+}
+
+export const DEFAULT_SHOP_PROFILE: ShopProfile = {
+  shopName: 'SHIVAJI MOBILE',
+  tagline: 'Mobile Sales, Repair & Accessories',
+  address: 'Chhatarpur Chowk, Main Road Bagdona, Apna Kirana Store ke samne',
+  phone: '9926557638, 8602574148',
+  gstin: '',
+  upiId: '',
+  receiptFooter: 'Thank you for visiting SHIVAJI MOBILE!',
+  instagramHandle: '@shivaji_mobile_',
+  instagramUrl: 'https://www.instagram.com/shivaji_mobile_?gwpx=aGQwbmF6ZnYyaXZ0'
+};
+
+

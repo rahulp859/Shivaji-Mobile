@@ -18,8 +18,11 @@ import {
   Headphones,
   Smartphone,
   ChevronDown,
-  Database
+  Database,
+  ScanBarcode
 } from 'lucide-react';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { useAppDialog } from './AppDialogProvider';
 
 interface InventoryViewProps {
   isAdmin?: boolean;
@@ -148,6 +151,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   selectedProductForEdit,
   clearSelectedProductForEdit
 }) => {
+  const { notify, confirmAction } = useAppDialog();
   const canManage = isAdmin;
 
   const cleanNumberInput = (val: string) => {
@@ -199,6 +203,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   // --- UNIVERSAL COMBO COMPATIBILITY MATCHING LOGIC ---
   const [comboSearchQuery, setComboSearchQuery] = useState<string>('');
+  const [scannerTarget, setScannerTarget] = useState<null | 'search' | 'sku'>(null);
 
   const matchedCombos = useMemo(() => {
     if (!comboSearchQuery.trim()) return [];
@@ -381,7 +386,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const isoDateString = new Date(`${dateVal}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`).toISOString();
 
     if (qty <= 0) {
-      alert("Please enter a valid quantity greater than 0");
+      notify("Please enter a valid quantity greater than 0", "warning");
       return;
     }
 
@@ -624,23 +629,35 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       {/* SEARCH BAR & CHIPS HEADER */}
       <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
-            <input
-              type="text"
-              placeholder="Filter by Name, SKU..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-4 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
-            />
-            {searchQuery && (
-              <button 
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
-              >
-                <X size={14} />
-              </button>
-            )}
+          <div className="flex items-center gap-2 flex-1">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
+              <input
+                type="text"
+                placeholder="Filter by Name, SKU, or Scan Barcode..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-8 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+              />
+              {searchQuery && (
+                <button 
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setScannerTarget('search')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              title="Scan barcode to search inventory"
+            >
+              <ScanBarcode size={15} />
+              <span className="hidden sm:inline">Scan</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -785,8 +802,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       {!isSystemDefault && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm(`Are you sure you want to delete the "${cat.name}" category? All ${count} products in this category will be automatically moved to the "Other" category.`)) {
+                          onClick={async () => {
+                            const ok = await confirmAction({
+                              title: 'Delete Category',
+                              message: `Are you sure you want to delete the "${cat.name}" category? All ${count} products in this category will be automatically moved to the "Other" category.`,
+                              confirmLabel: 'Delete Category',
+                              destructive: true
+                            });
+                            if (ok) {
                               deleteCategory?.(cat.key);
                               setStatusMessage(`Category "${cat.name}" removed successfully.`);
                               setTimeout(() => setStatusMessage(''), 3000);
@@ -1326,14 +1349,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">SKU Code</label>
-                <input
-                  type="text"
-                  value={prodSku}
-                  onChange={(e) => setProdSku(e.target.value)}
-                  placeholder="COV-SIL-01"
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
-                  required
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={prodSku}
+                    onChange={(e) => setProdSku(e.target.value)}
+                    placeholder="COV-SIL-01"
+                    className="flex-1 min-w-0 bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setScannerTarget('sku')}
+                    title="Scan Barcode into SKU"
+                    className="p-2 rounded-xl bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] transition-colors cursor-pointer shrink-0"
+                  >
+                    <ScanBarcode size={14} />
+                  </button>
+                </div>
               </div>
               <div>
                 <div className="flex justify-between items-center mb-1">
@@ -1818,6 +1851,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           )}
         </div>
       </div>
+      <BarcodeScannerModal
+        isOpen={scannerTarget !== null}
+        onClose={() => setScannerTarget(null)}
+        onScanSuccess={(code) => {
+          if (scannerTarget === 'sku') {
+            setProdSku(code.trim().toUpperCase());
+          } else {
+            setSearchQuery(code.trim());
+          }
+        }}
+        title={scannerTarget === 'sku' ? 'Scan Product Box Barcode (SKU)' : 'Scan Barcode to Find Stock'}
+        helperText={
+          scannerTarget === 'sku'
+            ? 'Captured barcode will fill the product SKU code field.'
+            : 'Captured barcode will filter your inventory immediately.'
+        }
+      />
     </div>
   );
 };

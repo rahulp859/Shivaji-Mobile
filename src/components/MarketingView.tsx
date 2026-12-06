@@ -24,6 +24,7 @@ import {
   Download,
   Paperclip
 } from 'lucide-react';
+import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 
 interface MarketingViewProps {
   transactions: Transaction[];
@@ -39,6 +40,7 @@ interface CustomContact {
 }
 
 export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) => {
+  const { notify, confirmAction } = useAppDialog();
   const canAccess = true;
 
   // --- CRM CUSTOMERS LOADING & STATE ---
@@ -211,11 +213,11 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
   const processFiles = (files: FileList) => {
     Array.from(files).forEach(file => {
       if (!['image/jpeg', 'image/png', 'image/jpg', 'application/pdf'].includes(file.type)) {
-        alert('⚠️ केवल JPG, PNG और PDF फॉर्मेट ही सपोर्टेड हैं!');
+        notify('केवल JPG, PNG और PDF फॉर्मेट ही सपोर्टेड हैं!', 'warning');
         return;
       }
       if (file.size > 2 * 1024 * 1024) { // 2MB limit to prevent storage overflow
-        alert('⚠️ फाइल का साइज 2MB से कम होना चाहिए ताकि व्हाट्सएप पर भेजने में आसानी हो!');
+        notify('फाइल का साइज 2MB से कम होना चाहिए ताकि व्हाट्सएप पर भेजने में आसानी हो!', 'warning');
         return;
       }
 
@@ -360,7 +362,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
     e.preventDefault();
     const cleanPhone = newContactPhone.replace(/\D/g, '');
     if (!newContactName.trim() || !cleanPhone) {
-      alert('⚠️ Name and Valid Phone number are required!');
+      notify('Name and valid phone number are required!', 'warning');
       return;
     }
 
@@ -381,8 +383,14 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
     setShowAddForm(false);
   };
 
-  const handleDeleteContact = (id: string) => {
-    if (confirm('Are you sure you want to remove this contact?')) {
+  const handleDeleteContact = async (id: string) => {
+    const ok = await confirmAction({
+      title: 'Remove Contact',
+      message: 'Are you sure you want to remove this contact?',
+      confirmLabel: 'Remove',
+      destructive: true
+    });
+    if (ok) {
       const contact = customContacts.find(c => c.id === id);
       if (contact) {
         const cleanPhone = contact.phone.replace(/\D/g, '');
@@ -392,9 +400,9 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
     }
   };
 
-  const handleRemoveSelected = () => {
+  const handleRemoveSelected = async () => {
     if (selectedPhones.length === 0) {
-      alert('⚠️ कृपया पहले हटाने के लिए ग्राहक को सेलेक्ट करें! (Please select at least one customer)');
+      notify('कृपया पहले हटाने के लिए ग्राहक को सेलेक्ट करें! (Please select at least one customer)', 'warning');
       return;
     }
 
@@ -403,7 +411,13 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
       ? 'क्या आप इस चुने गए ग्राहक को CRM लिस्ट से हटाना चाहते हैं?'
       : `क्या आप चुने गए ${count} ग्राहकों को CRM लिस्ट से हटाना चाहते हैं?`;
 
-    if (window.confirm(confirmMessage)) {
+    const ok = await confirmAction({
+      title: 'Remove CRM Customers',
+      message: confirmMessage,
+      confirmLabel: 'Remove',
+      destructive: true
+    });
+    if (ok) {
       const phonesToRemove = [...selectedPhones];
       
       // 1. Add to removed registry
@@ -422,8 +436,14 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
     }
   };
 
-  const handleRemoveSingleCustomer = (phone: string, name: string) => {
-    if (window.confirm(`क्या आप "${name}" (${phone}) को CRM लिस्ट से हटाना चाहते हैं?`)) {
+  const handleRemoveSingleCustomer = async (phone: string, name: string) => {
+    const ok = await confirmAction({
+      title: 'Remove Customer',
+      message: `क्या आप "${name}" (${phone}) को CRM लिस्ट से हटाना चाहते हैं?`,
+      confirmLabel: 'Remove',
+      destructive: true
+    });
+    if (ok) {
       const cleanPhone = phone.replace(/\D/g, '');
       setRemovedCustomerPhones(prev => Array.from(new Set([...prev, cleanPhone])));
       setCustomContacts(prev => prev.filter(c => c.phone.replace(/\D/g, '') !== cleanPhone));
@@ -489,7 +509,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
     // Launch WhatsApp tab
     const waUrl = `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(textMessage)}`;
-    window.open(waUrl, '_blank');
+    openSafeUrl(waUrl);
     
     // Mark as sent in state
     setSentStatus(prev => ({ ...prev, [customer.phone]: true }));
@@ -497,7 +517,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
   const handleStartSequentialDispatch = () => {
     if (activeDispatchQueue.length === 0) {
-      alert("⚠️ Please select at least one customer to dispatch!");
+      notify("Please select at least one customer to dispatch!", "warning");
       return;
     }
     setCurrentDispatchIndex(0);
@@ -518,7 +538,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
     } else {
       // Completed queue
       setCurrentDispatchIndex(null);
-      alert("🎉 Broadcast Loop Finished! All selected customer chats have been generated sequentially.");
+      notify("Broadcast loop finished! All selected customer chats were opened.", "success");
     }
   };
 
@@ -1039,8 +1059,13 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                 {removedCustomerPhones.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (window.confirm(`क्या आप पहले हटाए गए ${removedCustomerPhones.length} ग्राहकों को वापस CRM लिस्ट में लाना चाहते हैं?`)) {
+                    onClick={async () => {
+                      const ok = await confirmAction({
+                        title: 'Restore CRM Contacts',
+                        message: `क्या आप पहले हटाए गए ${removedCustomerPhones.length} ग्राहकों को वापस CRM लिस्ट में लाना चाहते हैं?`,
+                        confirmLabel: 'Restore All'
+                      });
+                      if (ok) {
                         setRemovedCustomerPhones([]);
                       }
                     }}

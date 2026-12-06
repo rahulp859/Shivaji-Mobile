@@ -4,7 +4,20 @@
  */
 
 import { sqliteDb } from './sqliteDb';
-import { Product, Category, Transaction, FrpRecord, DEFAULT_CATEGORIES } from '../types';
+import {
+  Product,
+  Category,
+  Transaction,
+  FrpRecord,
+  KhataParty,
+  KhataEntry,
+  ShopExpense,
+  GallaClosing,
+  RepairJob,
+  ShopProfile,
+  DEFAULT_SHOP_PROFILE,
+  DEFAULT_CATEGORIES
+} from '../types';
 import { encryptSensitiveField, decryptSensitiveField, encryptDatabasePayload, decryptDatabasePayload } from './encryptionService';
 
 export interface AutoBackupConfig {
@@ -859,18 +872,30 @@ export class DbRepository {
     const products = await this.getProducts();
     const transactions = await this.getTransactions();
     const frpRecords = await this.getFrpRecords();
+    const khataParties = await this.getKhataParties();
+    const khataEntries = await this.getKhataEntries();
+    const shopExpenses = await this.getShopExpenses();
+    const gallaClosings = await this.getGallaClosings();
+    const repairJobs = await this.getRepairJobs();
+    const shopProfile = await this.getShopProfile();
     const stats = await sqliteDb.getStats();
 
     const backupObject = {
       app: 'AccessoryPro',
-      version: '2.5.0',
+      version: '2.8.0',
       database: 'shop.db',
       timestamp: new Date().toISOString(),
       stats,
       categories,
       products,
       transactions,
-      frpRecords
+      frpRecords,
+      khataParties,
+      khataEntries,
+      shopExpenses,
+      gallaClosings,
+      repairJobs,
+      shopProfile
     };
 
     const jsonStr = JSON.stringify(backupObject, null, 2);
@@ -917,6 +942,34 @@ export class DbRepository {
         await this.saveFrpRecord(f, false);
       }
     }
+    if (Array.isArray(backup.khataParties)) {
+      for (const kp of backup.khataParties) {
+        await this.saveKhataParty(kp);
+      }
+    }
+    if (Array.isArray(backup.khataEntries)) {
+      for (const ke of backup.khataEntries) {
+        await this.saveKhataEntry(ke);
+      }
+    }
+    if (Array.isArray(backup.shopExpenses)) {
+      for (const exp of backup.shopExpenses) {
+        await this.saveShopExpense(exp);
+      }
+    }
+    if (Array.isArray(backup.gallaClosings)) {
+      for (const gc of backup.gallaClosings) {
+        await this.saveGallaClosing(gc);
+      }
+    }
+    if (Array.isArray(backup.repairJobs)) {
+      for (const rj of backup.repairJobs) {
+        await this.saveRepairJob(rj);
+      }
+    }
+    if (backup.shopProfile && typeof backup.shopProfile === 'object') {
+      await this.setShopProfile({ ...DEFAULT_SHOP_PROFILE, ...backup.shopProfile });
+    }
 
     return true;
   }
@@ -925,19 +978,31 @@ export class DbRepository {
     const categories = await this.getCategories();
     const products = await this.getProducts();
     const transactions = await this.getTransactions();
+    const khataParties = await this.getKhataParties();
+    const khataEntries = await this.getKhataEntries();
+    const shopExpenses = await this.getShopExpenses();
+    const gallaClosings = await this.getGallaClosings();
+    const repairJobs = await this.getRepairJobs();
+    const shopProfile = await this.getShopProfile();
 
     // In non-sensitive JSON export, exclude unmasked Aadhaar and full IMEI
     const safeBackupObject = {
       appName: 'AccessoryPro Desktop Manager',
-      version: '2.5.0',
+      version: '2.8.0',
       storageEngine: 'SQLite (shop.db)',
       exportedAt: new Date().toISOString(),
-      storeName: storeName || 'Shivaji Mobile Accessories & Tech Solutions',
+      storeName: storeName || shopProfile.shopName || DEFAULT_SHOP_PROFILE.shopName,
       totalProducts: products.length,
       totalTransactions: transactions.length,
       categories,
       products,
-      transactions
+      transactions,
+      khataParties,
+      khataEntries,
+      shopExpenses,
+      gallaClosings,
+      repairJobs,
+      shopProfile
     };
 
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(safeBackupObject, null, 2));
@@ -953,7 +1018,7 @@ export class DbRepository {
   }
 
   // =========================================================================
-  // 7. AUTO-BACKUP SETTINGS REPOSITORY
+  // 7. AUTO-BACKUP & SHOP PROFILE SETTINGS REPOSITORY
   // =========================================================================
 
   static async getAutoBackupConfig(): Promise<AutoBackupConfig> {
@@ -977,5 +1042,420 @@ export class DbRepository {
       'INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
       ['auto_backup_config', JSON.stringify(config), new Date().toISOString()]
     );
+  }
+
+  static async getShopUpiId(): Promise<string> {
+    await sqliteDb.init();
+    const rows = await sqliteDb.query<any>('SELECT value FROM app_settings WHERE key = ?', ['shop_upi_id']);
+    return rows.length > 0 && rows[0].value ? String(rows[0].value) : '';
+  }
+
+  static async setShopUpiId(upiId: string): Promise<void> {
+    const cleaned = upiId.trim();
+    const now = new Date().toISOString();
+    await sqliteDb.run(
+      'INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+      ['shop_upi_id', cleaned, now]
+    );
+    try {
+      const current = await this.getShopProfile();
+      if (current.upiId !== cleaned) {
+        const updated = { ...current, upiId: cleaned };
+        await sqliteDb.run(
+          'INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+          ['shop_profile', JSON.stringify(updated), now]
+        );
+      }
+    } catch {}
+  }
+
+  static async getShopProfile(): Promise<ShopProfile> {
+    await sqliteDb.init();
+    const rows = await sqliteDb.query<any>('SELECT value FROM app_settings WHERE key = ?', ['shop_profile']);
+    const legacyUpi = await this.getShopUpiId();
+    if (rows.length > 0 && rows[0].value) {
+      try {
+        const parsed = JSON.parse(String(rows[0].value));
+        return {
+          ...DEFAULT_SHOP_PROFILE,
+          ...parsed,
+          address: (parsed.address || '').trim() || DEFAULT_SHOP_PROFILE.address,
+          phone: (parsed.phone || '').trim() || DEFAULT_SHOP_PROFILE.phone,
+          instagramHandle: (parsed.instagramHandle || '').trim() || DEFAULT_SHOP_PROFILE.instagramHandle,
+          instagramUrl: (parsed.instagramUrl || '').trim() || DEFAULT_SHOP_PROFILE.instagramUrl,
+          upiId: parsed.upiId || legacyUpi || ''
+        };
+      } catch {}
+    }
+    return {
+      ...DEFAULT_SHOP_PROFILE,
+      upiId: legacyUpi || ''
+    };
+  }
+
+  static async setShopProfile(profile: ShopProfile): Promise<void> {
+    const now = new Date().toISOString();
+    const sanitized: ShopProfile = {
+      shopName: (profile.shopName || DEFAULT_SHOP_PROFILE.shopName).trim().slice(0, 100),
+      tagline: (profile.tagline || '').trim().slice(0, 140),
+      address: (profile.address || '').trim().slice(0, 240),
+      phone: (profile.phone || '').trim().slice(0, 40),
+      gstin: (profile.gstin || '').trim().toUpperCase().slice(0, 30),
+      upiId: (profile.upiId || '').trim().slice(0, 100),
+      receiptFooter: (profile.receiptFooter || DEFAULT_SHOP_PROFILE.receiptFooter).trim().slice(0, 160)
+    };
+    await sqliteDb.transaction([
+      {
+        sql: 'INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+        params: ['shop_profile', JSON.stringify(sanitized), now]
+      },
+      {
+        sql: 'INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+        params: ['shop_upi_id', sanitized.upiId, now]
+      }
+    ]);
+  }
+
+  // =========================================================================
+  // 8. UDHAAR / KHATA BOOK REPOSITORY
+  // =========================================================================
+
+  static async getKhataParties(): Promise<KhataParty[]> {
+    await sqliteDb.init();
+    const rows = await sqliteDb.query<any>('SELECT * FROM khata_parties ORDER BY updated_at DESC');
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      phone: r.phone || '',
+      partyType: (r.party_type || 'customer') as KhataParty['partyType'],
+      shopName: r.shop_name || '',
+      address: r.address || '',
+      notes: r.notes || '',
+      dueDate: r.due_date || '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    }));
+  }
+
+  static async saveKhataParty(party: KhataParty): Promise<void> {
+    const now = party.updatedAt || new Date().toISOString();
+    const createdAt = party.createdAt || now;
+    await sqliteDb.run(
+      `INSERT INTO khata_parties (
+         id, name, phone, party_type, shop_name, address, notes, due_date, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         phone = excluded.phone,
+         party_type = excluded.party_type,
+         shop_name = excluded.shop_name,
+         address = excluded.address,
+         notes = excluded.notes,
+         due_date = excluded.due_date,
+         updated_at = excluded.updated_at;`,
+      [
+        party.id,
+        party.name,
+        party.phone || '',
+        party.partyType || 'customer',
+        party.shopName || '',
+        party.address || '',
+        party.notes || '',
+        party.dueDate || '',
+        createdAt,
+        now
+      ]
+    );
+  }
+
+  static async deleteKhataParty(id: string): Promise<void> {
+    await sqliteDb.transaction([
+      { sql: 'DELETE FROM khata_entries WHERE party_id = ?', params: [id] },
+      { sql: 'DELETE FROM khata_parties WHERE id = ?', params: [id] }
+    ]);
+  }
+
+  static async getKhataEntries(): Promise<KhataEntry[]> {
+    await sqliteDb.init();
+    const rows = await sqliteDb.query<any>('SELECT * FROM khata_entries ORDER BY date DESC');
+    return rows.map((r) => ({
+      id: r.id,
+      partyId: r.party_id,
+      partyName: r.party_name,
+      entryType: (r.entry_type === 'payment' ? 'payment' : 'udhaar') as KhataEntry['entryType'],
+      amount: Number(r.amount) || 0,
+      paymentMode: (r.payment_mode || 'Cash') as KhataEntry['paymentMode'],
+      description: r.description || '',
+      referenceTxId: r.reference_tx_id || undefined,
+      date: r.date,
+      recordedBy: r.recorded_by || ''
+    }));
+  }
+
+  static async saveKhataEntry(entry: KhataEntry): Promise<void> {
+    const now = entry.date || new Date().toISOString();
+    await sqliteDb.transaction([
+      {
+        sql: `INSERT INTO khata_entries (
+                id, party_id, party_name, entry_type, amount, payment_mode,
+                description, reference_tx_id, date, recorded_by, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                party_name = excluded.party_name,
+                entry_type = excluded.entry_type,
+                amount = excluded.amount,
+                payment_mode = excluded.payment_mode,
+                description = excluded.description,
+                date = excluded.date;`,
+        params: [
+          entry.id,
+          entry.partyId,
+          entry.partyName,
+          entry.entryType,
+          Number(entry.amount) || 0,
+          entry.paymentMode || 'Cash',
+          entry.description || '',
+          entry.referenceTxId || '',
+          now,
+          entry.recordedBy || '',
+          now
+        ]
+      },
+      {
+        sql: `UPDATE khata_parties SET updated_at = ? WHERE id = ?`,
+        params: [new Date().toISOString(), entry.partyId]
+      }
+    ]);
+  }
+
+  static async deleteKhataEntry(id: string): Promise<void> {
+    await sqliteDb.run('DELETE FROM khata_entries WHERE id = ?', [id]);
+  }
+
+  // =========================================================================
+  // 9. SHOP EXPENSES & DAILY GALLA CLOSING REPOSITORY
+  // =========================================================================
+
+  static async getShopExpenses(): Promise<ShopExpense[]> {
+    await sqliteDb.init();
+    const rows = await sqliteDb.query<any>('SELECT * FROM shop_expenses ORDER BY date DESC');
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      category: r.category || 'Other',
+      amount: Number(r.amount) || 0,
+      paymentMode: (r.payment_mode || 'Cash') as ShopExpense['paymentMode'],
+      date: r.date,
+      notes: r.notes || '',
+      recordedBy: r.recorded_by || ''
+    }));
+  }
+
+  static async saveShopExpense(expense: ShopExpense): Promise<void> {
+    const now = expense.date || new Date().toISOString();
+    await sqliteDb.run(
+      `INSERT INTO shop_expenses (
+         id, title, category, amount, payment_mode, date, notes, recorded_by, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         category = excluded.category,
+         amount = excluded.amount,
+         payment_mode = excluded.payment_mode,
+         date = excluded.date,
+         notes = excluded.notes;`,
+      [
+        expense.id,
+        expense.title,
+        expense.category || 'Other',
+        Number(expense.amount) || 0,
+        expense.paymentMode || 'Cash',
+        now,
+        expense.notes || '',
+        expense.recordedBy || '',
+        now
+      ]
+    );
+  }
+
+  static async deleteShopExpense(id: string): Promise<void> {
+    await sqliteDb.run('DELETE FROM shop_expenses WHERE id = ?', [id]);
+  }
+
+  static async getGallaClosings(): Promise<GallaClosing[]> {
+    await sqliteDb.init();
+    const rows = await sqliteDb.query<any>('SELECT * FROM galla_closings ORDER BY date_key DESC');
+    return rows.map((r) => ({
+      id: r.id,
+      dateKey: r.date_key,
+      openingCash: Number(r.opening_cash) || 0,
+      cashSales: Number(r.cash_sales) || 0,
+      upiSales: Number(r.upi_sales) || 0,
+      creditSales: Number(r.credit_sales) || 0,
+      khataCashIn: Number(r.khata_cash_in) || 0,
+      khataUpiIn: Number(r.khata_upi_in) || 0,
+      cashExpenses: Number(r.cash_expenses) || 0,
+      upiExpenses: Number(r.upi_expenses) || 0,
+      expectedCashInDrawer: Number(r.expected_cash) || 0,
+      actualCashCounted: Number(r.actual_cash) || 0,
+      difference: Number(r.difference) || 0,
+      notes: r.notes || '',
+      closedBy: r.closed_by || '',
+      closedAt: r.closed_at
+    }));
+  }
+
+  static async saveGallaClosing(closing: GallaClosing): Promise<void> {
+    await sqliteDb.run(
+      `INSERT INTO galla_closings (
+         id, date_key, opening_cash, cash_sales, upi_sales, credit_sales,
+         khata_cash_in, khata_upi_in, cash_expenses, upi_expenses,
+         expected_cash, actual_cash, difference, notes, closed_by, closed_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(date_key) DO UPDATE SET
+         id = excluded.id,
+         opening_cash = excluded.opening_cash,
+         cash_sales = excluded.cash_sales,
+         upi_sales = excluded.upi_sales,
+         credit_sales = excluded.credit_sales,
+         khata_cash_in = excluded.khata_cash_in,
+         khata_upi_in = excluded.khata_upi_in,
+         cash_expenses = excluded.cash_expenses,
+         upi_expenses = excluded.upi_expenses,
+         expected_cash = excluded.expected_cash,
+         actual_cash = excluded.actual_cash,
+         difference = excluded.difference,
+         notes = excluded.notes,
+         closed_by = excluded.closed_by,
+         closed_at = excluded.closed_at;`,
+      [
+        closing.id,
+        closing.dateKey,
+        Number(closing.openingCash) || 0,
+        Number(closing.cashSales) || 0,
+        Number(closing.upiSales) || 0,
+        Number(closing.creditSales) || 0,
+        Number(closing.khataCashIn) || 0,
+        Number(closing.khataUpiIn) || 0,
+        Number(closing.cashExpenses) || 0,
+        Number(closing.upiExpenses) || 0,
+        Number(closing.expectedCashInDrawer) || 0,
+        Number(closing.actualCashCounted) || 0,
+        Number(closing.difference) || 0,
+        closing.notes || '',
+        closing.closedBy || '',
+        closing.closedAt || new Date().toISOString()
+      ]
+    );
+  }
+
+  static async deleteGallaClosing(id: string): Promise<void> {
+    await sqliteDb.run('DELETE FROM galla_closings WHERE id = ?', [id]);
+  }
+
+  // =========================================================================
+  // 10. MOBILE REPAIR JOB CARDS REPOSITORY
+  // =========================================================================
+
+  static async getRepairJobs(): Promise<RepairJob[]> {
+    await sqliteDb.init();
+    const rows = await sqliteDb.query<any>('SELECT * FROM repair_jobs ORDER BY created_at DESC');
+    return rows.map((r) => {
+      let accessories: string[] = [];
+      try {
+        if (r.accessories_json) {
+          const parsed = JSON.parse(r.accessories_json);
+          if (Array.isArray(parsed)) accessories = parsed;
+        }
+      } catch {}
+      return {
+        id: r.id,
+        jobToken: r.job_token,
+        customerName: r.customer_name,
+        customerPhone: r.customer_phone || '',
+        deviceBrand: r.device_brand || '',
+        deviceModel: r.device_model || '',
+        imeiOrSerial: r.imei_or_serial || '',
+        passcodeNote: r.passcode_note || '',
+        problemDescription: r.problem_description || '',
+        accessoriesReceived: accessories,
+        estimatedCost: Number(r.estimated_cost) || 0,
+        advancePaid: Number(r.advance_paid) || 0,
+        advanceMode: (r.advance_mode || 'Cash') as RepairJob['advanceMode'],
+        finalCost: Number(r.final_cost) || 0,
+        status: (r.status || 'Pending') as RepairJob['status'],
+        technicianName: r.technician_name || '',
+        technicianNotes: r.technician_notes || '',
+        expectedDeliveryDate: r.expected_delivery_date || '',
+        deliveredAt: r.delivered_at || '',
+        billedTransactionId: r.billed_tx_id || '',
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      };
+    });
+  }
+
+  static async saveRepairJob(job: RepairJob): Promise<void> {
+    const now = job.updatedAt || new Date().toISOString();
+    const createdAt = job.createdAt || now;
+    const accessoriesStr = JSON.stringify((job.accessoriesReceived || []).slice(0, 10));
+
+    await sqliteDb.run(
+      `INSERT INTO repair_jobs (
+         id, job_token, customer_name, customer_phone, device_brand, device_model,
+         imei_or_serial, passcode_note, problem_description, accessories_json,
+         estimated_cost, advance_paid, advance_mode, final_cost, status,
+         technician_name, technician_notes, expected_delivery_date, delivered_at,
+         billed_tx_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         customer_name = excluded.customer_name,
+         customer_phone = excluded.customer_phone,
+         device_brand = excluded.device_brand,
+         device_model = excluded.device_model,
+         imei_or_serial = excluded.imei_or_serial,
+         passcode_note = excluded.passcode_note,
+         problem_description = excluded.problem_description,
+         accessories_json = excluded.accessories_json,
+         estimated_cost = excluded.estimated_cost,
+         advance_paid = excluded.advance_paid,
+         advance_mode = excluded.advance_mode,
+         final_cost = excluded.final_cost,
+         status = excluded.status,
+         technician_name = excluded.technician_name,
+         technician_notes = excluded.technician_notes,
+         expected_delivery_date = excluded.expected_delivery_date,
+         delivered_at = excluded.delivered_at,
+         billed_tx_id = excluded.billed_tx_id,
+         updated_at = excluded.updated_at;`,
+      [
+        job.id,
+        job.jobToken,
+        job.customerName,
+        job.customerPhone || '',
+        job.deviceBrand || '',
+        job.deviceModel || '',
+        job.imeiOrSerial || '',
+        job.passcodeNote || '',
+        job.problemDescription || '',
+        accessoriesStr,
+        Number(job.estimatedCost) || 0,
+        Number(job.advancePaid) || 0,
+        job.advanceMode || 'Cash',
+        Number(job.finalCost) || 0,
+        job.status || 'Pending',
+        job.technicianName || '',
+        job.technicianNotes || '',
+        job.expectedDeliveryDate || '',
+        job.deliveredAt || '',
+        job.billedTransactionId || '',
+        createdAt,
+        now
+      ]
+    );
+  }
+
+  static async deleteRepairJob(id: string): Promise<void> {
+    await sqliteDb.run('DELETE FROM repair_jobs WHERE id = ?', [id]);
   }
 }

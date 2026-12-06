@@ -231,6 +231,109 @@ export const MIGRATIONS = [
     version: 3,
     name: '003_add_frp_document_photo',
     sql: `ALTER TABLE frp_records ADD COLUMN document_photo_encrypted TEXT DEFAULT '';`
+  },
+  {
+    version: 4,
+    name: '004_add_khata_expenses_galla',
+    sql: `
+      CREATE TABLE IF NOT EXISTS khata_parties (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
+        party_type TEXT NOT NULL DEFAULT 'customer',
+        shop_name TEXT DEFAULT '',
+        address TEXT DEFAULT '',
+        notes TEXT DEFAULT '',
+        due_date TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS khata_entries (
+        id TEXT PRIMARY KEY,
+        party_id TEXT NOT NULL,
+        party_name TEXT NOT NULL,
+        entry_type TEXT NOT NULL,
+        amount REAL NOT NULL DEFAULT 0,
+        payment_mode TEXT DEFAULT 'Cash',
+        description TEXT DEFAULT '',
+        reference_tx_id TEXT DEFAULT '',
+        date TEXT NOT NULL,
+        recorded_by TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS shop_expenses (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Other',
+        amount REAL NOT NULL DEFAULT 0,
+        payment_mode TEXT NOT NULL DEFAULT 'Cash',
+        date TEXT NOT NULL,
+        notes TEXT DEFAULT '',
+        recorded_by TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS galla_closings (
+        id TEXT PRIMARY KEY,
+        date_key TEXT UNIQUE NOT NULL,
+        opening_cash REAL NOT NULL DEFAULT 0,
+        cash_sales REAL NOT NULL DEFAULT 0,
+        upi_sales REAL NOT NULL DEFAULT 0,
+        credit_sales REAL NOT NULL DEFAULT 0,
+        khata_cash_in REAL NOT NULL DEFAULT 0,
+        khata_upi_in REAL NOT NULL DEFAULT 0,
+        cash_expenses REAL NOT NULL DEFAULT 0,
+        upi_expenses REAL NOT NULL DEFAULT 0,
+        expected_cash REAL NOT NULL DEFAULT 0,
+        actual_cash REAL NOT NULL DEFAULT 0,
+        difference REAL NOT NULL DEFAULT 0,
+        notes TEXT DEFAULT '',
+        closed_by TEXT DEFAULT '',
+        closed_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_khata_parties_phone ON khata_parties(phone);
+      CREATE INDEX IF NOT EXISTS idx_khata_entries_party ON khata_entries(party_id);
+      CREATE INDEX IF NOT EXISTS idx_khata_entries_date ON khata_entries(date);
+      CREATE INDEX IF NOT EXISTS idx_shop_expenses_date ON shop_expenses(date);
+      CREATE INDEX IF NOT EXISTS idx_galla_closings_date ON galla_closings(date_key);
+    `
+  },
+  {
+    version: 5,
+    name: '005_add_repair_jobs',
+    sql: `
+      CREATE TABLE IF NOT EXISTS repair_jobs (
+        id TEXT PRIMARY KEY,
+        job_token TEXT UNIQUE NOT NULL,
+        customer_name TEXT NOT NULL,
+        customer_phone TEXT NOT NULL DEFAULT '',
+        device_brand TEXT NOT NULL DEFAULT '',
+        device_model TEXT NOT NULL DEFAULT '',
+        imei_or_serial TEXT DEFAULT '',
+        passcode_note TEXT DEFAULT '',
+        problem_description TEXT NOT NULL DEFAULT '',
+        accessories_json TEXT DEFAULT '[]',
+        estimated_cost REAL NOT NULL DEFAULT 0,
+        advance_paid REAL NOT NULL DEFAULT 0,
+        advance_mode TEXT DEFAULT 'Cash',
+        final_cost REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'Pending',
+        technician_name TEXT DEFAULT '',
+        technician_notes TEXT DEFAULT '',
+        expected_delivery_date TEXT DEFAULT '',
+        delivered_at TEXT DEFAULT '',
+        billed_tx_id TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_repair_jobs_status ON repair_jobs(status);
+      CREATE INDEX IF NOT EXISTS idx_repair_jobs_phone ON repair_jobs(customer_phone);
+      CREATE INDEX IF NOT EXISTS idx_repair_jobs_token ON repair_jobs(job_token);
+    `
   }
 ];
 
@@ -261,30 +364,33 @@ class SqliteEngine {
       console.log('🔄 Initializing SQLite Engine (sql.js)...');
       let SQL: any = null;
 
-      // Strategy 1: Load local /sql-wasm.wasm with fetch arrayBuffer
-      try {
-        const resp = await fetch('/sql-wasm.wasm');
-        if (resp.ok) {
-          const wasmBinary = await resp.arrayBuffer();
-          SQL = await initSqlJs({ wasmBinary });
+      // Strategy 1: Load local cached ./sql-wasm.wasm (instant from Service Worker cache when offline)
+      for (const wasmUrl of ['./sql-wasm.wasm', '/sql-wasm.wasm']) {
+        if (SQL) break;
+        try {
+          const resp = await fetch(wasmUrl);
+          if (resp.ok) {
+            const wasmBinary = await resp.arrayBuffer();
+            SQL = await initSqlJs({ wasmBinary });
+          }
+        } catch (err1) {
+          console.warn(`WASM local binary fetch (${wasmUrl}) skipped:`, err1);
         }
-      } catch (err1) {
-        console.warn('WASM local binary fetch attempt 1 skipped:', err1);
       }
 
       // Strategy 2: Load with relative locateFile
       if (!SQL) {
         try {
           SQL = await initSqlJs({
-            locateFile: (file) => `/${file}`
+            locateFile: (file) => `./${file}`
           });
         } catch (err2) {
           console.warn('WASM locateFile attempt 2 skipped:', err2);
         }
       }
 
-      // Strategy 3: CDN locateFile
-      if (!SQL) {
+      // Strategy 3: CDN locateFile (only when online so offline boot never stalls)
+      if (!SQL && (typeof navigator === 'undefined' || navigator.onLine)) {
         try {
           SQL = await initSqlJs({
             locateFile: (file) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.12.0/${file}`
@@ -307,7 +413,8 @@ class SqliteEngine {
             console.warn('Could not read binary SQLite database from IndexedDB:', err);
           }
 
-          if (binaryData && binaryData.length > 0) {
+          const isFreshDb = !(binaryData && binaryData.length > 0);
+          if (!isFreshDb && binaryData) {
             this.db = new SQL.Database(binaryData);
             console.log(`✅ Loaded existing SQLite shop.db from persistent IndexedDB (${Math.round(binaryData.length / 1024)} KB)`);
           } else {
@@ -315,9 +422,12 @@ class SqliteEngine {
             console.log('✨ Created fresh SQLite shop.db database instance');
           }
 
-          // Run migrations
-          await this.runMigrations();
-          await this.persist();
+          // Run migrations and only persist on startup if fresh or new migrations applied
+          const migrated = await this.runMigrations();
+          if (isFreshDb || migrated) {
+            await this.persist();
+          }
+          this.attachUnloadFlush();
           return;
         } catch (dbErr) {
           console.warn('Failed to initialize SQLite Database instance, falling back to local store:', dbErr);
@@ -332,8 +442,37 @@ class SqliteEngine {
     return this.initPromise;
   }
 
-  private async runMigrations(): Promise<void> {
-    if (!this.db) return;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private unloadAttached = false;
+
+  private attachUnloadFlush(): void {
+    if (this.unloadAttached || typeof window === 'undefined') return;
+    this.unloadAttached = true;
+    const flushNow = () => {
+      if (this.persistTimer) {
+        clearTimeout(this.persistTimer);
+        this.persistTimer = null;
+        void this.persist();
+      }
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+  }
+
+  private schedulePersist(): void {
+    if (this.isElectron || !this.db) return;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+    }
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      void this.persist();
+    }, 150);
+  }
+
+  private async runMigrations(): Promise<boolean> {
+    if (!this.db) return false;
+    let appliedAny = false;
     
     // Create migrations table if not exists
     this.db.run(`
@@ -353,6 +492,7 @@ class SqliteEngine {
 
     for (const mig of MIGRATIONS) {
       if (!appliedVersions.has(mig.version)) {
+        appliedAny = true;
         console.log(`Applying SQLite Migration ${mig.version}: ${mig.name}...`);
         try {
           this.db.run(mig.sql);
@@ -369,6 +509,7 @@ class SqliteEngine {
         );
       }
     }
+    return appliedAny;
   }
 
   public async persist(): Promise<void> {
@@ -377,6 +518,10 @@ class SqliteEngine {
       return;
     }
     if (!this.db) return;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
 
     try {
       const data = this.db.export();
@@ -398,7 +543,7 @@ class SqliteEngine {
 
     if (!this.db) throw new Error('Database not initialized');
     this.db.run(sql, params);
-    await this.persist();
+    this.schedulePersist();
   }
 
   /**
@@ -546,7 +691,7 @@ class SqliteEngine {
       // Re-create db from provided binary
       try {
         const SQL = await initSqlJs({
-          locateFile: () => '/sql-wasm.wasm'
+          locateFile: () => './sql-wasm.wasm'
         });
         const tempDb = new SQL.Database(data);
         const check = tempDb.exec('PRAGMA integrity_check;');

@@ -19,7 +19,7 @@ import {
   signInAnonymously 
 } from 'firebase/auth';
 import { db, auth, googleProvider, isConfigured, handleFirestoreError, OperationType, cleanFirestoreData } from '../lib/firebase';
-import { Category, Product, Transaction, FrpRecord } from '../types';
+import { Category, Product, Transaction, FrpRecord, KhataParty, KhataEntry, ShopExpense, GallaClosing, RepairJob, ShopProfile } from '../types';
 
 export function useFirebase() {
   const [user, setUser] = useState<User | null>(null);
@@ -42,7 +42,18 @@ export function useFirebase() {
       localStorage.setItem('accessories_sync_code', cleanCode);
       setSyncCodeState(cleanCode);
       // Reset loaded state to trigger a re-sync
-      setLoadedQueries({ categories: false, products: false, transactions: false, frpRecords: false });
+      setLoadedQueries({
+        categories: false,
+        products: false,
+        transactions: false,
+        frpRecords: false,
+        khataParties: false,
+        khataEntries: false,
+        shopExpenses: false,
+        gallaClosings: false,
+        repairJobs: false,
+        shopProfile: false
+      });
     }
   };
 
@@ -55,15 +66,53 @@ export function useFirebase() {
   const [fbProducts, setFbProducts] = useState<Product[]>([]);
   const [fbTransactions, setFbTransactions] = useState<Transaction[]>([]);
   const [fbFrpRecords, setFbFrpRecords] = useState<FrpRecord[]>([]);
-  const [loadedQueries, setLoadedQueries] = useState({ categories: false, products: false, transactions: false, frpRecords: false });
+  const [fbKhataParties, setFbKhataParties] = useState<KhataParty[]>([]);
+  const [fbKhataEntries, setFbKhataEntries] = useState<KhataEntry[]>([]);
+  const [fbShopExpenses, setFbShopExpenses] = useState<ShopExpense[]>([]);
+  const [fbGallaClosings, setFbGallaClosings] = useState<GallaClosing[]>([]);
+  const [fbRepairJobs, setFbRepairJobs] = useState<RepairJob[]>([]);
+  const [fbShopProfile, setFbShopProfile] = useState<ShopProfile | null>(null);
+  const [loadedQueries, setLoadedQueries] = useState({
+    categories: false,
+    products: false,
+    transactions: false,
+    frpRecords: false,
+    khataParties: false,
+    khataEntries: false,
+    shopExpenses: false,
+    gallaClosings: false,
+    repairJobs: false,
+    shopProfile: false
+  });
 
-  const dbLoaded = loadedQueries.categories && loadedQueries.products && loadedQueries.transactions && loadedQueries.frpRecords;
+  const dbLoaded =
+    loadedQueries.categories &&
+    loadedQueries.products &&
+    loadedQueries.transactions &&
+    loadedQueries.frpRecords &&
+    loadedQueries.khataParties &&
+    loadedQueries.khataEntries &&
+    loadedQueries.shopExpenses &&
+    loadedQueries.gallaClosings &&
+    loadedQueries.repairJobs &&
+    loadedQueries.shopProfile;
 
   // --- Auth State Monitor with Mobile Redirect Support ---
   useEffect(() => {
     if (!auth) {
       setLoading(false);
-      setLoadedQueries({ categories: true, products: true, transactions: true, frpRecords: true });
+      setLoadedQueries({
+        categories: true,
+        products: true,
+        transactions: true,
+        frpRecords: true,
+        khataParties: true,
+        khataEntries: true,
+        shopExpenses: true,
+        gallaClosings: true,
+        repairJobs: true,
+        shopProfile: true
+      });
       return;
     }
 
@@ -93,7 +142,18 @@ export function useFirebase() {
           // If Anonymous Auth is disabled in Firebase Console (admin-restricted-operation), silently fallback to local storage
           setUser(null);
           setLoading(false);
-          setLoadedQueries({ categories: true, products: true, transactions: true, frpRecords: true });
+          setLoadedQueries({
+            categories: true,
+            products: true,
+            transactions: true,
+            frpRecords: true,
+            khataParties: true,
+            khataEntries: true,
+            shopExpenses: true,
+            gallaClosings: true,
+            repairJobs: true,
+            shopProfile: true
+          });
         }
       }
     });
@@ -104,8 +164,20 @@ export function useFirebase() {
   // --- Real-Time Sync (Guarded to Verified Google Authenticated Sessions) ---
   useEffect(() => {
     if (!db || !user || user.isAnonymous) {
+      setFbShopProfile(null);
       setLoading(false);
-      setLoadedQueries({ categories: true, products: true, transactions: true, frpRecords: true });
+      setLoadedQueries({
+        categories: true,
+        products: true,
+        transactions: true,
+        frpRecords: true,
+        khataParties: true,
+        khataEntries: true,
+        shopExpenses: true,
+        gallaClosings: true,
+        repairJobs: true,
+        shopProfile: true
+      });
       return;
     }
 
@@ -117,6 +189,11 @@ export function useFirebase() {
     const productsQuery = query(collection(db, 'products'), where('userId', '==', activeUserId), limit(1500));
     const transactionsQuery = query(collection(db, 'transactions'), where('userId', '==', activeUserId), limit(2000));
     const frpQuery = query(collection(db, 'frp_records'), where('userId', '==', activeUserId), limit(1500));
+    const khataPartiesQuery = query(collection(db, 'khata_parties'), where('userId', '==', activeUserId), limit(1000));
+    const khataEntriesQuery = query(collection(db, 'khata_entries'), where('userId', '==', activeUserId), limit(2500));
+    const shopExpensesQuery = query(collection(db, 'shop_expenses'), where('userId', '==', activeUserId), limit(2000));
+    const gallaClosingsQuery = query(collection(db, 'galla_closings'), where('userId', '==', activeUserId), limit(750));
+    const repairJobsQuery = query(collection(db, 'repair_jobs'), where('userId', '==', activeUserId), limit(1500));
 
     // 1. Sync Categories
     const unsubCategories = onSnapshot(categoriesQuery, (snapshot) => {
@@ -192,6 +269,111 @@ export function useFirebase() {
       setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
     });
 
+    // 5. Sync Khata Parties
+    const unsubKhataParties = onSnapshot(khataPartiesQuery, (snapshot) => {
+      const items: KhataParty[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as KhataParty;
+        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+        items.push({ ...data, id: data.id || rawId });
+      });
+      items.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      setFbKhataParties(items);
+      setLoadedQueries(prev => ({ ...prev, khataParties: true }));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'khata_parties');
+      setLoadedQueries(prev => ({ ...prev, khataParties: true }));
+    });
+
+    // 6. Sync Khata Entries
+    const unsubKhataEntries = onSnapshot(khataEntriesQuery, (snapshot) => {
+      const items: KhataEntry[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as KhataEntry;
+        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+        items.push({ ...data, id: data.id || rawId });
+      });
+      items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      setFbKhataEntries(items);
+      setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'khata_entries');
+      setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
+    });
+
+    // 7. Sync Shop Expenses
+    const unsubShopExpenses = onSnapshot(shopExpensesQuery, (snapshot) => {
+      const items: ShopExpense[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as ShopExpense;
+        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+        items.push({ ...data, id: data.id || rawId });
+      });
+      items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      setFbShopExpenses(items);
+      setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'shop_expenses');
+      setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
+    });
+
+    // 8. Sync Galla Closings
+    const unsubGallaClosings = onSnapshot(gallaClosingsQuery, (snapshot) => {
+      const items: GallaClosing[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as GallaClosing;
+        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+        items.push({ ...data, id: data.id || rawId });
+      });
+      items.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+      setFbGallaClosings(items);
+      setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'galla_closings');
+      setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
+    });
+
+    // 9. Sync Repair Jobs
+    const unsubRepairJobs = onSnapshot(repairJobsQuery, (snapshot) => {
+      const items: RepairJob[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as RepairJob;
+        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+        items.push({ ...data, id: data.id || rawId });
+      });
+      items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      setFbRepairJobs(items);
+      setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'repair_jobs');
+      setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
+    });
+
+    // 10. Sync Shop Profile
+    const shopProfileRef = doc(db, 'shop_profiles', activeUserId);
+    const unsubShopProfile = onSnapshot(shopProfileRef, (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data() as ShopProfile & { userId?: string; updatedAt?: string };
+        setFbShopProfile({
+          shopName: data.shopName || '',
+          tagline: data.tagline || '',
+          address: data.address || '',
+          phone: data.phone || '',
+          gstin: data.gstin || '',
+          upiId: data.upiId || '',
+          receiptFooter: data.receiptFooter || '',
+          instagramHandle: data.instagramHandle || '',
+          instagramUrl: data.instagramUrl || ''
+        });
+      } else {
+        setFbShopProfile(null);
+      }
+      setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.GET, `shop_profiles/${activeUserId}`);
+      setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
+    });
+
     // Set loading false once we get first responses or timeout
     const checkLoadedTimer = setTimeout(() => {
       setLoading(false);
@@ -202,6 +384,12 @@ export function useFirebase() {
       unsubProducts();
       unsubTransactions();
       unsubFrp();
+      unsubKhataParties();
+      unsubKhataEntries();
+      unsubShopExpenses();
+      unsubGallaClosings();
+      unsubRepairJobs();
+      unsubShopProfile();
       clearTimeout(checkLoadedTimer);
     };
   }, [user, db]);
@@ -270,7 +458,13 @@ export function useFirebase() {
     localCategories: Category[],
     localProducts: Product[],
     localTransactions: Transaction[],
-    localFrpRecords?: FrpRecord[]
+    localFrpRecords?: FrpRecord[],
+    localKhataParties?: KhataParty[],
+    localKhataEntries?: KhataEntry[],
+    localShopExpenses?: ShopExpense[],
+    localGallaClosings?: GallaClosing[],
+    localRepairJobs?: RepairJob[],
+    localShopProfile?: ShopProfile
   ) => {
     if (!db || !user || user.isAnonymous) return;
 
@@ -316,6 +510,81 @@ export function useFirebase() {
         });
       }
 
+      // 5. Khata Parties
+      if (localKhataParties) {
+        localKhataParties.forEach((party) => {
+          const docId = `${activeUserId}_${party.id}`;
+          operations.push({
+            ref: doc(db, 'khata_parties', docId),
+            data: cleanFirestoreData({ ...party, userId: activeUserId })
+          });
+        });
+      }
+
+      // 6. Khata Entries
+      if (localKhataEntries) {
+        localKhataEntries.forEach((entry) => {
+          const docId = `${activeUserId}_${entry.id}`;
+          operations.push({
+            ref: doc(db, 'khata_entries', docId),
+            data: cleanFirestoreData({ ...entry, userId: activeUserId })
+          });
+        });
+      }
+
+      // 7. Shop Expenses
+      if (localShopExpenses) {
+        localShopExpenses.forEach((exp) => {
+          const docId = `${activeUserId}_${exp.id}`;
+          operations.push({
+            ref: doc(db, 'shop_expenses', docId),
+            data: cleanFirestoreData({ ...exp, userId: activeUserId })
+          });
+        });
+      }
+
+      // 8. Galla Closings
+      if (localGallaClosings) {
+        localGallaClosings.forEach((gc) => {
+          const docId = `${activeUserId}_${gc.id}`;
+          operations.push({
+            ref: doc(db, 'galla_closings', docId),
+            data: cleanFirestoreData({ ...gc, userId: activeUserId })
+          });
+        });
+      }
+
+      // 9. Repair Jobs
+      if (localRepairJobs) {
+        localRepairJobs.forEach((rj) => {
+          const docId = `${activeUserId}_${rj.id}`;
+          operations.push({
+            ref: doc(db, 'repair_jobs', docId),
+            data: cleanFirestoreData({ ...rj, userId: activeUserId })
+          });
+        });
+      }
+
+      // 10. Shop Profile
+      if (localShopProfile && localShopProfile.shopName?.trim()) {
+        operations.push({
+          ref: doc(db, 'shop_profiles', activeUserId),
+          data: cleanFirestoreData({
+            shopName: localShopProfile.shopName.trim().slice(0, 120),
+            tagline: (localShopProfile.tagline || '').trim().slice(0, 200),
+            address: (localShopProfile.address || '').trim().slice(0, 300),
+            phone: (localShopProfile.phone || '').trim().slice(0, 40),
+            gstin: (localShopProfile.gstin || '').trim().slice(0, 32),
+            upiId: (localShopProfile.upiId || '').trim().slice(0, 120),
+            receiptFooter: (localShopProfile.receiptFooter || '').trim().slice(0, 240),
+            instagramHandle: (localShopProfile.instagramHandle || '').trim().slice(0, 80),
+            instagramUrl: (localShopProfile.instagramUrl || '').trim().slice(0, 300),
+            updatedAt: new Date().toISOString(),
+            userId: activeUserId
+          })
+        });
+      }
+
       // Commit in safe chunks of 450 (Firestore hard limit is 500 per batch)
       const CHUNK_SIZE = 450;
       for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
@@ -347,6 +616,12 @@ export function useFirebase() {
     fbProducts,
     fbTransactions,
     fbFrpRecords,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    fbRepairJobs,
+    fbShopProfile,
     dbLoaded,
     login,
     logout,

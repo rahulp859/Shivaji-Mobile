@@ -161,6 +161,137 @@ service cloud.firestore {
         isNonEmptyString(data.userId, 128);
     }
 
+    function isValidKhataParty(data) {
+      return data.keys().hasOnly([
+        'id', 'name', 'phone', 'partyType', 'shopName', 'address',
+        'notes', 'dueDate', 'createdAt', 'updatedAt', 'userId'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        isNonEmptyString(data.name, 150) &&
+        isOptionalString(data, 'phone', 40) &&
+        data.partyType in ['customer', 'dealer', 'shopkeeper'] &&
+        isOptionalString(data, 'shopName', 150) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'notes', 500) &&
+        isOptionalString(data, 'dueDate', 32) &&
+        isNonEmptyString(data.createdAt, 64) &&
+        isNonEmptyString(data.updatedAt, 64) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    function isValidKhataEntry(data) {
+      return data.keys().hasOnly([
+        'id', 'partyId', 'partyName', 'entryType', 'amount', 'paymentMode',
+        'description', 'referenceTxId', 'date', 'recordedBy', 'userId'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        isNonEmptyString(data.partyId, 100) &&
+        isNonEmptyString(data.partyName, 150) &&
+        data.entryType in ['udhaar', 'payment'] &&
+        data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+        (!('paymentMode' in data) || data.paymentMode == null || data.paymentMode in ['Cash', 'UPI', 'Bank Transfer', 'Card', 'Adjustment']) &&
+        isOptionalString(data, 'description', 400) &&
+        isOptionalString(data, 'referenceTxId', 100) &&
+        isNonEmptyString(data.date, 64) &&
+        isOptionalString(data, 'recordedBy', 120) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    function isValidShopExpense(data) {
+      return data.keys().hasOnly([
+        'id', 'title', 'category', 'amount', 'paymentMode',
+        'date', 'notes', 'recordedBy', 'userId'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        isNonEmptyString(data.title, 200) &&
+        isNonEmptyString(data.category, 80) &&
+        data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+        data.paymentMode in ['Cash', 'UPI', 'Bank Transfer', 'Card'] &&
+        isNonEmptyString(data.date, 64) &&
+        isOptionalString(data, 'notes', 500) &&
+        isOptionalString(data, 'recordedBy', 120) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    function isValidGallaClosing(data) {
+      return data.keys().hasOnly([
+        'id', 'dateKey', 'openingCash', 'cashSales', 'upiSales', 'creditSales',
+        'khataCashIn', 'khataUpiIn', 'cashExpenses', 'upiExpenses',
+        'expectedCashInDrawer', 'actualCashCounted', 'difference',
+        'notes', 'closedBy', 'closedAt', 'userId'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        isNonEmptyString(data.dateKey, 32) &&
+        data.openingCash is number && data.openingCash >= 0 && data.openingCash <= 100000000 &&
+        data.cashSales is number && data.cashSales >= 0 && data.cashSales <= 100000000 &&
+        data.upiSales is number && data.upiSales >= 0 && data.upiSales <= 100000000 &&
+        data.creditSales is number && data.creditSales >= 0 && data.creditSales <= 100000000 &&
+        data.khataCashIn is number && data.khataCashIn >= 0 && data.khataCashIn <= 100000000 &&
+        data.khataUpiIn is number && data.khataUpiIn >= 0 && data.khataUpiIn <= 100000000 &&
+        data.cashExpenses is number && data.cashExpenses >= 0 && data.cashExpenses <= 100000000 &&
+        data.upiExpenses is number && data.upiExpenses >= 0 && data.upiExpenses <= 100000000 &&
+        data.expectedCashInDrawer is number && data.expectedCashInDrawer >= -100000000 && data.expectedCashInDrawer <= 100000000 &&
+        data.actualCashCounted is number && data.actualCashCounted >= 0 && data.actualCashCounted <= 100000000 &&
+        data.difference is number && data.difference >= -100000000 && data.difference <= 100000000 &&
+        isOptionalString(data, 'notes', 500) &&
+        isOptionalString(data, 'closedBy', 120) &&
+        isNonEmptyString(data.closedAt, 64) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    function isValidRepairJob(data) {
+      return data.keys().hasOnly([
+        'id', 'jobToken', 'customerName', 'customerPhone', 'deviceBrand', 'deviceModel',
+        'imeiOrSerial', 'passcodeNote', 'problemDescription', 'accessoriesReceived',
+        'estimatedCost', 'advancePaid', 'advanceMode', 'finalCost', 'status',
+        'technicianName', 'technicianNotes', 'expectedDeliveryDate', 'deliveredAt',
+        'billedTransactionId', 'createdAt', 'updatedAt', 'userId'
+      ]) &&
+        isNonEmptyString(data.id, 100) &&
+        isNonEmptyString(data.jobToken, 40) &&
+        isNonEmptyString(data.customerName, 150) &&
+        isOptionalString(data, 'customerPhone', 40) &&
+        isNonEmptyString(data.deviceBrand, 80) &&
+        isNonEmptyString(data.deviceModel, 120) &&
+        isOptionalString(data, 'imeiOrSerial', 80) &&
+        isOptionalString(data, 'passcodeNote', 80) &&
+        isNonEmptyString(data.problemDescription, 500) &&
+        (!('accessoriesReceived' in data) || data.accessoriesReceived == null || (
+          data.accessoriesReceived is list && data.accessoriesReceived.size() <= 10
+        )) &&
+        data.estimatedCost is number && data.estimatedCost >= 0 && data.estimatedCost <= 10000000 &&
+        data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 10000000 &&
+        (!('advanceMode' in data) || data.advanceMode == null || data.advanceMode in ['Cash', 'UPI', 'Card', 'Bank Transfer']) &&
+        data.finalCost is number && data.finalCost >= 0 && data.finalCost <= 10000000 &&
+        data.status in ['Pending', 'In Progress', 'Waiting Parts', 'Ready', 'Delivered', 'Cancelled'] &&
+        isOptionalString(data, 'technicianName', 120) &&
+        isOptionalString(data, 'technicianNotes', 600) &&
+        isOptionalString(data, 'expectedDeliveryDate', 32) &&
+        isOptionalString(data, 'deliveredAt', 64) &&
+        isOptionalString(data, 'billedTransactionId', 100) &&
+        isNonEmptyString(data.createdAt, 64) &&
+        isNonEmptyString(data.updatedAt, 64) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
+    function isValidShopProfile(data) {
+      return data.keys().hasOnly([
+          'shopName', 'tagline', 'address', 'phone', 'gstin', 'upiId',
+          'receiptFooter', 'instagramHandle', 'instagramUrl', 'updatedAt', 'userId'
+        ]) &&
+        isNonEmptyString(data.shopName, 120) &&
+        isOptionalString(data, 'tagline', 200) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'gstin', 32) &&
+        isOptionalString(data, 'upiId', 120) &&
+        isOptionalString(data, 'receiptFooter', 240) &&
+        isOptionalString(data, 'instagramHandle', 80) &&
+        isOptionalString(data, 'instagramUrl', 300) &&
+        isOptionalString(data, 'updatedAt', 64) &&
+        isNonEmptyString(data.userId, 128);
+    }
+
     // ----------------------------------------------------
     // USERS COLLECTION (Strict RBAC — Prevents Self-Escalation)
     // ----------------------------------------------------
@@ -256,6 +387,114 @@ service cloud.firestore {
         request.resource.data.userId == resource.data.userId &&
         (resource.data.userId == request.auth.uid || isSuperAdmin());
       allow delete: if isValidId(categoryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // UDHAAR / KHATA PARTIES (CUSTOMER & DEALER ACCOUNTS)
+    // ----------------------------------------------------
+    match /khata_parties/{partyId} {
+      allow get: if isValidId(partyId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(partyId) &&
+        isVerifiedUser() &&
+        isValidKhataParty(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(partyId) &&
+        isVerifiedUser() &&
+        isValidKhataParty(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(partyId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // UDHAAR / KHATA ENTRIES (CREDIT & PAYMENTS)
+    // ----------------------------------------------------
+    match /khata_entries/{entryId} {
+      allow get: if isValidId(entryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(entryId) &&
+        isVerifiedUser() &&
+        isValidKhataEntry(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(entryId) &&
+        isVerifiedUser() &&
+        isValidKhataEntry(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(entryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // DAILY SHOP EXPENSES
+    // ----------------------------------------------------
+    match /shop_expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(expenseId) &&
+        isVerifiedUser() &&
+        isValidShopExpense(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(expenseId) &&
+        isVerifiedUser() &&
+        isValidShopExpense(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(expenseId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // DAILY GALLA (CASH DRAWER) CLOSINGS
+    // ----------------------------------------------------
+    match /galla_closings/{closingId} {
+      allow get: if isValidId(closingId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(closingId) &&
+        isVerifiedUser() &&
+        isValidGallaClosing(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(closingId) &&
+        isVerifiedUser() &&
+        isValidGallaClosing(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(closingId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // MOBILE REPAIR JOB CARDS
+    // ----------------------------------------------------
+    match /repair_jobs/{jobId} {
+      allow get: if isValidId(jobId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(jobId) &&
+        isVerifiedUser() &&
+        isValidRepairJob(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(jobId) &&
+        isVerifiedUser() &&
+        isValidRepairJob(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(jobId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+    }
+
+    // ----------------------------------------------------
+    // SHOP PROFILE & RECEIPT BRANDING
+    // ----------------------------------------------------
+    match /shop_profiles/{profileId} {
+      allow get: if isValidId(profileId) && isVerifiedUser() && (profileId == request.auth.uid || resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow create: if isValidId(profileId) &&
+        isVerifiedUser() &&
+        isValidShopProfile(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow update: if isValidId(profileId) &&
+        isVerifiedUser() &&
+        isValidShopProfile(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow delete: if isValidId(profileId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
     }
   }
 }

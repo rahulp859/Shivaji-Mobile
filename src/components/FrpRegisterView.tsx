@@ -34,7 +34,7 @@ import {
   Upload,
   Image as ImageIcon
 } from 'lucide-react';
-import { FrpRecord, CustomerType, FrpWorkType, BillStatus, IdProofType } from '../types';
+import { FrpRecord, CustomerType, FrpWorkType, BillStatus, IdProofType, ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
 import { 
   maskAadhaar, 
   maskImei, 
@@ -44,6 +44,7 @@ import {
   ROLE_PERMISSIONS, 
   AUTO_HIDE_SECONDS 
 } from '../utils/security';
+import { useAppDialog } from './AppDialogProvider';
 
 interface FrpRegisterViewProps {
   isAdmin?: boolean;
@@ -52,6 +53,7 @@ interface FrpRegisterViewProps {
   updateFrpRecord: (id: string, updates: Partial<FrpRecord>) => void;
   deleteFrpRecord: (id: string) => void;
   formatCurrency?: (val: number) => string;
+  shopProfile?: ShopProfile;
 }
 
 const COMMON_BRANDS = [
@@ -247,8 +249,14 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   addFrpRecord,
   updateFrpRecord,
   deleteFrpRecord,
-  formatCurrency = (val) => `₹${val.toLocaleString('en-IN')}`
+  formatCurrency = (val) => `₹${val.toLocaleString('en-IN')}`,
+  shopProfile
 }) => {
+  const { notify } = useAppDialog();
+  const resolvedShop = useMemo(
+    () => ({ ...DEFAULT_SHOP_PROFILE, ...(shopProfile || {}) }),
+    [shopProfile]
+  );
   // --- 3-LAYER SECURITY & RBAC STATES (Bound to Authenticated App Session) ---
   const [currentUserRole, setCurrentUserRole] = useState<AppUserRole>(() => {
     if (!isAdmin) return 'SALES_STAFF';
@@ -555,11 +563,11 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     const perms = ROLE_PERMISSIONS[currentUserRole];
 
     if (fieldType === 'aadhaar' && !perms.canViewFullAadhaar) {
-      alert('⚠️ Role Restriction: Sales Staff & Viewer roles cannot reveal full 12-digit Aadhaar. Please switch to Manager or Admin role.');
+      notify('Role Restriction: Sales Staff & Viewer roles cannot reveal full 12-digit Aadhaar. Switch to Manager or Admin.', 'warning');
       return;
     }
     if (fieldType === 'imei' && !perms.canViewFullImei) {
-      alert('⚠️ Role Restriction: Viewing full 15-digit IMEI is restricted for this role. Only last 4 digits are shown.');
+      notify('Role Restriction: Viewing full 15-digit IMEI is restricted for this role. Only last 4 digits are shown.', 'warning');
       return;
     }
 
@@ -584,7 +592,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const toggleMasterReveal = () => {
     const perms = ROLE_PERMISSIONS[currentUserRole];
     if (!perms.canViewFullAadhaar && !perms.canViewFullImei) {
-      alert('⚠️ Role Restriction: Full unmasking is only available for Admin and Manager roles.');
+      notify('Role Restriction: Full unmasking is only available for Admin and Manager roles.', 'warning');
       return;
     }
 
@@ -830,7 +838,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     const isRevealed = isMasterRevealed || isFieldRevealed(`${record.id}_aadhar`);
     const proof = getProofSummary(record, !isRevealed);
     
-    const formatted = `📱 SHIVAJI MOBILE - SOFTWARE SERVICE & OWNERSHIP RECORD
+    const formatted = `📱 ${resolvedShop.shopName.toUpperCase()} - SOFTWARE SERVICE & OWNERSHIP RECORD
 ----------------------------------------
 Token No: ${record.tokenNo}
 Date/Time: ${new Date(record.date).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
@@ -857,7 +865,7 @@ Work Done: ${record.workType}
 Charges: ₹${record.charge} (${record.paymentMode})
 Status: ${record.status}
 Declaration: Undertaking Signed (Original Owner)
-Verified By: ${record.verifiedBy || 'Shivaji Mobile Team'}
+Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 ----------------------------------------`;
 
     navigator.clipboard.writeText(formatted);
@@ -868,13 +876,13 @@ Verified By: ${record.verifiedBy || 'Shivaji Mobile Team'}
   // --- EXPORT TO CSV / EXCEL ---
   const handleExportCSV = (isMasked: boolean) => {
     if (frpRecords.length === 0) {
-      alert('No records to export!');
+      notify('No records to export!', 'info');
       return;
     }
 
     const perms = ROLE_PERMISSIONS[currentUserRole];
     if (!isMasked && !perms.canExportFullCsv) {
-      alert('⚠️ Role Restriction: Only Owner/Admin can export full unmasked master CSV.');
+      notify('Role Restriction: Only Owner/Admin can export full unmasked master CSV.', 'warning');
       return;
     }
 
@@ -2333,13 +2341,17 @@ Verified By: ${record.verifiedBy || 'Shivaji Mobile Team'}
                   />
                 </div>
                 <div className="flex-1 text-center pr-12">
-                  <h1 className="text-xl font-black tracking-wide uppercase text-black">SHIVAJI MOBILE</h1>
-                  <p className="text-[11px] font-bold text-gray-800 uppercase">
-                    Mobile Sales, Accessories & Hardware/Software Service Center
-                  </p>
-                  <p className="text-[10px] text-gray-600">
-                    Main Market Road, Near City Center • Contact: +91 98765 43210
-                  </p>
+                  <h1 className="text-xl font-black tracking-wide uppercase text-black">{resolvedShop.shopName}</h1>
+                  {resolvedShop.tagline && (
+                    <p className="text-[11px] font-bold text-gray-800 uppercase">
+                      {resolvedShop.tagline}
+                    </p>
+                  )}
+                  {(resolvedShop.address || resolvedShop.phone) && (
+                    <p className="text-[10px] text-gray-600">
+                      {[resolvedShop.address, resolvedShop.phone ? `Contact: ${resolvedShop.phone}` : ''].filter(Boolean).join(' • ')}
+                    </p>
+                  )}
                 </div>
               </div>
               <div className="text-center mt-2">
@@ -2599,7 +2611,7 @@ Verified By: ${record.verifiedBy || 'Shivaji Mobile Team'}
 
             <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
               <div className="text-center border-b-2 border-black pb-2">
-                <h1 className="text-lg font-black uppercase">SHIVAJI MOBILE - FRP & SOFTWARE UNLOCKING POLICE REGISTER</h1>
+                <h1 className="text-lg font-black uppercase">{resolvedShop.shopName} - FRP & SOFTWARE UNLOCKING POLICE REGISTER</h1>
                 <p className="text-[10px] text-gray-600">Complete Register Dossier for Official Verification • Generated on {new Date().toLocaleDateString('en-IN')}</p>
               </div>
 

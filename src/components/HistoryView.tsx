@@ -1,7 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { Transaction, Category, Product } from '../types';
+import { Transaction, Category, Product, ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { escapeHtml } from '../utils/security';
+import { printThermalReceipt, printHtmlViaHiddenIframe } from '../utils/thermalPrint';
+import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 import { 
   ArrowUpRight, 
   ArrowDownLeft, 
@@ -30,6 +32,8 @@ interface HistoryViewProps {
   transactions: Transaction[];
   categories: Category[];
   products: Product[];
+  shopUpiId?: string;
+  shopProfile?: ShopProfile;
   deleteTransaction: (id: string) => void;
   clearAllTransactions: () => void;
   addTransaction: (tx: Omit<Transaction, 'id' | 'date'>) => void;
@@ -40,10 +44,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   transactions,
   categories,
   products,
+  shopUpiId,
+  shopProfile,
   deleteTransaction,
   clearAllTransactions,
   addTransaction
 }) => {
+  const { confirmAction } = useAppDialog();
+  const resolvedShop = { ...DEFAULT_SHOP_PROFILE, ...(shopProfile || {}) };
   const canDelete = isAdmin;
 
   // --- SUB-VIEW NAVIGATION STATE ---
@@ -217,14 +225,19 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   };
 
   // --- ACTION: SUBMIT FREE WARRANTY REPLACEMENT SWAP ---
-  const handleProcessSwap = (e: React.FormEvent) => {
+  const handleProcessSwap = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!swapOriginalTx) return;
 
     // Verify the product still exists and we have stock to replace it
     const product = products.find(p => p.id === swapOriginalTx.productId);
     if (product && product.quantity <= 0) {
-      const proceed = window.confirm("⚠️ Note: This item appears OUT OF STOCK in your active inventory. Processing this warranty replacement will drive the active stock into negative, and log 1 unit as defective stock. Do you want to proceed?");
+      const proceed = await confirmAction({
+        title: 'Out of Stock Swap',
+        message: 'This item appears OUT OF STOCK in your active inventory. Processing this warranty replacement will drive active stock into negative and log 1 unit as defective stock. Proceed?',
+        confirmLabel: 'Proceed Swap',
+        destructive: true
+      });
       if (!proceed) return;
     }
 
@@ -259,7 +272,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       warrantyExpiry: swapOriginalTx.warrantyExpiry // Original warranty expiry remains fully active!
     };
 
-    const waText = `*SHIVAJI ACCESSORIES & REPAIRING* 🛡️📱
+    const waText = `*${resolvedShop.shopName.toUpperCase()}* 🛡️📱
 ----------------------------------------
 *Warranty Replacement Swap Receipt*
 ----------------------------------------
@@ -276,10 +289,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 🛡️ *Warranty Status:* REMAINS ACTIVE
 📅 *Warranty Period Ends:* ${receipt.originalExpiry}
 ----------------------------------------
-*Policy:* Shivaji Accessories honors your satisfaction! Your original purchase warranty remains active and unaffected by this replacement.
+*Policy:* Your original purchase warranty remains active and unaffected by this replacement.
 
-Thank you for your trust! 🙏
-_Visit again soon! Shivaji Mobile Chowk_`;
+${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
 
     setSwapReceiptDetails(receipt);
     setSwapReceiptText(waText);
@@ -293,18 +305,13 @@ _Visit again soon! Shivaji Mobile Chowk_`;
     }, 4500);
   };
 
-  // --- PRINT RECEIPT ACTION ---
+  // --- PRINT RECEIPT ACTION (Hidden Iframe, No Popup Required) ---
   const handlePrintSwapReceipt = (details: any) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert("⚠️ Please allow popups to print the swap receipt.");
-      return;
-    }
-
-    printWindow.document.write(`
+    const html = `<!DOCTYPE html>
       <html>
         <head>
-          <title>Warranty Swap Receipt - Shivaji Accessories</title>
+          <meta charset="UTF-8" />
+          <title>Warranty Swap Receipt - ${escapeHtml(resolvedShop.shopName)}</title>
           <style>
             * { box-sizing: border-box; margin: 0; padding: 0; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1F2937; padding: 25px; background: #fff; }
@@ -335,8 +342,8 @@ _Visit again soon! Shivaji Mobile Chowk_`;
           <div class="receipt-container">
             <div class="header">
               <div>
-                <h1 class="brand-title">Shivaji Accessories &<br>Repairing Hub</h1>
-                <p class="brand-desc">Mobile Sales, High-Tech Accessories, Repair & Replacement Services</p>
+                <h1 class="brand-title">${escapeHtml(resolvedShop.shopName)}</h1>
+                ${resolvedShop.tagline ? `<p class="brand-desc">${escapeHtml(resolvedShop.tagline)}</p>` : ''}
               </div>
               <div class="meta">
                 <span class="badge">WARRANTY REPLACEMENT SWAP</span>
@@ -354,7 +361,7 @@ _Visit again soon! Shivaji Mobile Chowk_`;
               <div style="text-align: right;">
                 <div class="customer-title">Original Bill Reference</div>
                 <div class="customer-name" style="color: #10B981;">Order ID: ${escapeHtml(details.originalBillId)}</div>
-                <div>Gst No: 27SHIVAJI9999P1ZX</div>
+                ${resolvedShop.gstin ? `<div>GSTIN: ${escapeHtml(resolvedShop.gstin)}</div>` : ''}
               </div>
             </div>
 
@@ -379,26 +386,19 @@ _Visit again soon! Shivaji Mobile Chowk_`;
             </table>
 
             <div class="policy">
-              <strong>🛡️ WARRANTY COVERAGE EXTENSION STATUS:</strong><br>
-              As per Shivaji Accessories' strict customer-satisfaction policy, the original warranty duration remains active and unaffected. Your warranty period finishes on <strong>${escapeHtml(details.originalExpiry)}</strong>. No extension is logged; original purchase terms apply.
+              <strong>WARRANTY COVERAGE STATUS:</strong><br>
+              Your original purchase warranty remains active and unaffected till <strong>${escapeHtml(details.originalExpiry)}</strong>. Original purchase terms apply.
             </div>
 
             <div class="footer">
-              <p style="font-weight: bold; color: #1F2937; margin-bottom: 5px;">🙏 Thank you for choosing Shivaji Accessories! 🙏</p>
-              <p>Opposite Railway Station, Main Market, Shivaji Chowk</p>
-              <p>Helpline: +91 98765 43210 | Open 10:00 AM - 9:00 PM</p>
+              <p style="font-weight: bold; color: #1F2937; margin-bottom: 5px;">${escapeHtml(resolvedShop.receiptFooter || 'Thank You! Visit Again.')}</p>
+              ${resolvedShop.address ? `<p>${escapeHtml(resolvedShop.address)}</p>` : ''}
+              ${resolvedShop.phone ? `<p>Contact: ${escapeHtml(resolvedShop.phone)}</p>` : ''}
             </div>
           </div>
-          <script>
-            window.onload = function() {
-              window.print();
-              setTimeout(function() { window.close(); }, 500);
-            };
-          </script>
         </body>
-      </html>
-    `);
-    printWindow.document.close();
+      </html>`;
+    printHtmlViaHiddenIframe(html);
   };
 
   return (
@@ -545,8 +545,13 @@ _Visit again soon! Shivaji Mobile Chowk_`;
                 {transactions.length > 0 && isAdmin && (
                   <button
                     type="button"
-                    onClick={() => {
-                      const conf = window.confirm("🚨 Are you sure you want to delete the entire Sales & Ledger History? This action is irreversible.");
+                    onClick={async () => {
+                      const conf = await confirmAction({
+                        title: 'Clear Entire Ledger',
+                        message: 'Are you sure you want to delete the entire Sales & Ledger History? This action is irreversible.',
+                        confirmLabel: 'Clear Ledger',
+                        destructive: true
+                      });
                       if (conf) {
                         clearAllTransactions();
                       }
@@ -665,13 +670,80 @@ _Visit again soon! Shivaji Mobile Chowk_`;
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {isSale && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  printThermalReceipt(
+                                    {
+                                      invoiceId: t.id.toUpperCase(),
+                                      date: t.date,
+                                      customerName: t.customerName,
+                                      customerPhone: t.customerPhone,
+                                      paymentMode: t.paymentMode || 'Cash',
+                                      notes: t.notes,
+                                      totalAmount: t.quantity * t.unitPrice,
+                                      items: [
+                                        {
+                                          name: t.productName,
+                                          quantity: t.quantity,
+                                          unitPrice: t.unitPrice,
+                                          warrantyExpiry: t.warrantyExpiry
+                                        }
+                                      ]
+                                    },
+                                    '58mm',
+                                    shopUpiId,
+                                    resolvedShop
+                                  )
+                                }
+                                className="px-2 py-1 bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 rounded-lg text-[#8AB4FF] text-[10px] font-mono font-bold transition-all border border-[#5B8DEF]/30 shrink-0 flex items-center gap-1 cursor-pointer"
+                                title="Reprint 58mm Thermal Receipt"
+                              >
+                                <Printer size={11} />
+                                <span>58mm</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  printThermalReceipt(
+                                    {
+                                      invoiceId: t.id.toUpperCase(),
+                                      date: t.date,
+                                      customerName: t.customerName,
+                                      customerPhone: t.customerPhone,
+                                      paymentMode: t.paymentMode || 'Cash',
+                                      notes: t.notes,
+                                      totalAmount: t.quantity * t.unitPrice,
+                                      items: [
+                                        {
+                                          name: t.productName,
+                                          quantity: t.quantity,
+                                          unitPrice: t.unitPrice,
+                                          warrantyExpiry: t.warrantyExpiry
+                                        }
+                                      ]
+                                    },
+                                    '80mm',
+                                    shopUpiId,
+                                    resolvedShop
+                                  )
+                                }
+                                className="px-2 py-1 bg-[#0F1117] hover:bg-[#5B8DEF]/15 rounded-lg text-gray-300 hover:text-white text-[10px] font-mono font-bold transition-all border border-[#202533] shrink-0 cursor-pointer"
+                                title="Reprint 80mm Thermal Receipt"
+                              >
+                                80mm
+                              </button>
+                            </>
+                          )}
                           {isSale && t.customerPhone && (
                             <button
                               onClick={() => {
                                 const warrantySnippet = t.warrantyExpiry 
                                   ? `\n🛡️ *Warranty Expiry:* ${t.warrantyExpiry}\n` 
                                   : '';
-                                const waMsg = `*SHIVAJI ACCESSORIES* 📱 Receipt
+                                const waMsg = `*${resolvedShop.shopName.toUpperCase()}* 📱 Receipt
 ----------------------------------------
 👤 *Customer:* ${t.customerName || 'Valued Customer'}
 📅 *Date:* ${new Date(t.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
@@ -685,10 +757,11 @@ ${warrantySnippet}
 💵 *Grand Total:* ₹${t.quantity * t.unitPrice}
 💳 *Paid Via:* ${t.paymentMode || 'Cash'}
 ----------------------------------------
-Thank you! 🙏 Visit Shivaji Accessories again!`;
+${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                                 
-                                const formattedPhone = t.customerPhone?.startsWith('91') ? t.customerPhone : `91${t.customerPhone}`;
-                                window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(waMsg)}`, '_blank');
+                                const cleanDigits = (t.customerPhone || '').replace(/\D/g, '');
+                                const formattedPhone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+                                openSafeUrl(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(waMsg)}`);
                               }}
                               className="px-2 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 rounded-lg text-emerald-400 text-[10px] font-mono font-bold transition-all border border-emerald-500/20 shrink-0"
                               title="Resend invoice on WhatsApp"
@@ -699,8 +772,13 @@ Thank you! 🙏 Visit Shivaji Accessories again!`;
 
                           {canDelete && (
                             <button
-                              onClick={() => {
-                                const proceed = window.confirm(`⚠️ Delete Transaction? This action will permanently erase this ledger log, and immediately adjust (revert) active stock quantities for product "${t.productName}". Proceed?`);
+                              onClick={async () => {
+                                const proceed = await confirmAction({
+                                  title: 'Delete Transaction',
+                                  message: `Permanently erase this ledger log and revert active stock quantities for "${t.productName}"?`,
+                                  confirmLabel: 'Delete & Revert Stock',
+                                  destructive: true
+                                });
                                 if (proceed) {
                                   deleteTransaction(t.id);
                                 }
@@ -917,8 +995,14 @@ Thank you! 🙏 Visit Shivaji Accessories again!`;
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    if(window.confirm("Delete this warranty claim record and restore active inventory?")) {
+                                  onClick={async () => {
+                                    const ok = await confirmAction({
+                                      title: 'Delete Warranty Claim',
+                                      message: 'Delete this warranty claim record and restore active inventory?',
+                                      confirmLabel: 'Delete Claim',
+                                      destructive: true
+                                    });
+                                    if (ok) {
                                       deleteTransaction(claim.id);
                                     }
                                   }}
@@ -952,8 +1036,14 @@ Thank you! 🙏 Visit Shivaji Accessories again!`;
 
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm("🚨 Delete Original Sale Invoice? This action will permanently delete this invoice and restore its corresponding inventory count. Proceed?")) {
+                          onClick={async () => {
+                            const ok = await confirmAction({
+                              title: 'Delete Sale Invoice',
+                              message: 'Permanently delete this original sale invoice and restore its corresponding inventory count?',
+                              confirmLabel: 'Delete Invoice',
+                              destructive: true
+                            });
+                            if (ok) {
                               deleteTransaction(originalSale.id);
                             }
                           }}
@@ -1081,8 +1171,10 @@ Thank you! 🙏 Visit Shivaji Accessories again!`;
             {/* Custom receipt card template */}
             <div className="bg-[#0F1117] p-3.5 rounded-xl border border-[#202533] font-mono text-[10px] text-gray-300 space-y-3 max-h-56 overflow-y-auto">
               <div className="text-center border-b border-gray-800 pb-2">
-                <span className="text-xs font-bold text-white block">SHIVAJI ACCESSORIES</span>
-                <span className="text-[8px] text-gray-500 block">Opposite Railway Station Chowk</span>
+                <span className="text-xs font-bold text-white block uppercase">{resolvedShop.shopName}</span>
+                {(resolvedShop.address || resolvedShop.tagline) && (
+                  <span className="text-[8px] text-gray-500 block">{resolvedShop.address || resolvedShop.tagline}</span>
+                )}
               </div>
               
               <div className="space-y-1">
@@ -1114,10 +1206,9 @@ Thank you! 🙏 Visit Shivaji Accessories again!`;
                 <button
                   type="button"
                   onClick={() => {
-                    const formattedPhone = swapReceiptDetails.customerPhone.startsWith('91') 
-                      ? swapReceiptDetails.customerPhone 
-                      : `91${swapReceiptDetails.customerPhone}`;
-                    window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(swapReceiptText)}`, '_blank');
+                    const cleanDigits = (swapReceiptDetails.customerPhone || '').replace(/\D/g, '');
+                    const formattedPhone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+                    openSafeUrl(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(swapReceiptText)}`);
                   }}
                   className="bg-[#25D366] hover:bg-[#20ba5a] text-white py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-[#25D366]/10"
                 >
@@ -1128,11 +1219,7 @@ Thank you! 🙏 Visit Shivaji Accessories again!`;
                 <button
                   type="button"
                   onClick={() => {
-                    const promptPhone = window.prompt("Enter customer WhatsApp/Phone number (with country code, e.g. 919876543210):");
-                    if (promptPhone) {
-                      const formattedPhone = promptPhone.startsWith('91') ? promptPhone : `91${promptPhone}`;
-                      window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(swapReceiptText)}`, '_blank');
-                    }
+                    openSafeUrl(`https://api.whatsapp.com/send?text=${encodeURIComponent(swapReceiptText)}`);
                   }}
                   className="bg-[#0F1117] hover:bg-gray-800 border border-[#202533] text-emerald-400 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
                 >
