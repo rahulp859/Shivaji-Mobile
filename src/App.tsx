@@ -567,10 +567,10 @@ export default function App() {
       {/* UNIFIED RESPONSIVE HEADER & TOP NAVIGATION */}
       {/* ========================================================= */}
       <header className="sticky top-0 w-full bg-[#0F1117]/95 backdrop-blur-md border-b border-[#202533] z-40 flex flex-col shadow-lg select-none">
-        <div className="w-full px-2.5 sm:px-6 md:px-8 lg:px-10 py-2 flex items-center justify-between gap-2 min-w-0">
+        <div className="w-full px-2.5 sm:px-4 lg:px-5 2xl:px-8 py-2 flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
           {/* Logo / Branding */}
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 bg-black/60 border border-orange-500/40 rounded-full flex items-center justify-center p-0.5 shadow-[0_0_15px_rgba(249,115,22,0.25)] overflow-hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 bg-black/60 border border-orange-500/40 rounded-full flex items-center justify-center p-0.5 shadow-[0_0_15px_rgba(249,115,22,0.25)] overflow-hidden">
               <img 
                 src="/logo.png" 
                 alt="Shivaji Mobile Logo" 
@@ -579,7 +579,7 @@ export default function App() {
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-white tracking-wide uppercase flex items-center gap-1 whitespace-nowrap truncate max-w-[140px] sm:max-w-[200px]">
+              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-white tracking-wide uppercase flex items-center gap-0.5 whitespace-nowrap truncate max-w-[130px] sm:max-w-[165px] 2xl:max-w-[200px]">
                 {shopProfile.shopName.toUpperCase() === 'SHIVAJI MOBILE' ? (
                   <>
                     SHIVAJI<span className="text-orange-500">MOBILE</span>
@@ -588,64 +588,64 @@ export default function App() {
                   shopProfile.shopName
                 )}
               </h1>
-              <p className="text-[9px] font-mono text-gray-400 uppercase tracking-widest font-bold hidden sm:block truncate max-w-[210px]">
+              <p className="text-[9px] font-mono text-gray-400 uppercase tracking-widest font-bold hidden sm:block xl:hidden 2xl:block truncate max-w-[190px]">
                 {shopProfile.tagline || 'Repair • Accessories • Software'}
               </p>
             </div>
           </div>
 
-          {/* Center Tabs: Shown on wide desktop (xl+), tablets & mobile use bottom floating dock */}
-          <nav className="hidden xl:flex items-center gap-1 bg-[#171A24]/60 border border-[#202533]/50 p-1 rounded-xl shrink-0">
+          {/* Center Tabs: Shown on desktop (xl+), tablets & mobile use bottom floating dock */}
+          <nav className="hidden xl:flex items-center gap-0.5 2xl:gap-1 bg-[#171A24]/60 border border-[#202533]/50 p-1 rounded-xl shrink-0">
             {/* TAB 1: DASHBOARD */}
             <button
               onClick={() => setActiveTab('dashboard')}
-              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'dashboard' 
                   ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
-              <LayoutDashboard size={14} />
-              <span className="text-xs font-mono uppercase tracking-wider">Dashboard</span>
+              <LayoutDashboard size={13} className="shrink-0" />
+              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Dashboard</span>
             </button>
 
             {/* TAB 2: INVENTORY */}
             <button
               onClick={() => setActiveTab('inventory')}
-              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'inventory' 
                   ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
-              <Package size={14} />
-              <span className="text-xs font-mono uppercase tracking-wider">Inventory</span>
+              <Package size={13} className="shrink-0" />
+              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Inventory</span>
             </button>
 
             {/* TAB 3: KHATA & GALLA */}
             <button
               onClick={() => setActiveTab('khata')}
-              className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+              className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'khata'
                   ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md'
                   : 'text-gray-300 hover:text-white hover:bg-white/5'
               }`}
             >
-              <BookOpen size={14} />
-              <span className="text-xs font-mono uppercase tracking-wider">Khata</span>
+              <BookOpen size={13} className="shrink-0" />
+              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Khata</span>
             </button>
 
             {/* TAB 4: REPAIRS & SOFTWARE */}
             <button
               onClick={() => setActiveTab('frp')}
-              className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer relative ${
+              className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer relative whitespace-nowrap ${
                 activeTab === 'frp' 
                   ? 'bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-extrabold shadow-md' 
                   : 'text-[#2DD4BF]/90 hover:text-[#2DD4BF] hover:bg-[#2DD4BF]/10'
               }`}
             >
-              <Wrench size={14} className={activeTab === 'frp' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'} />
-              <span className="text-xs font-mono uppercase tracking-wider">Repairs</span>
+              <Wrench size={13} className={`shrink-0 ${activeTab === 'frp' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'}`} />
+              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Repairs</span>
               <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
                 activeTab === 'frp' ? 'bg-[#0F1117]/20 text-[#0F1117]' : 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
               }`}>
@@ -653,41 +653,41 @@ export default function App() {
               </span>
             </button>
 
-            {/* TAB 4: LEDGER */}
+            {/* TAB 5: LEDGER */}
             <button
               onClick={() => setActiveTab('history')}
-              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'history' 
                   ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
-              <History size={14} />
-              <span className="text-xs font-mono uppercase tracking-wider">Ledger</span>
+              <History size={13} className="shrink-0" />
+              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Ledger</span>
             </button>
 
-            {/* TAB 5: MARKETING */}
+            {/* TAB 6: MARKETING */}
             <button
               onClick={() => setActiveTab('marketing')}
-              className={`flex items-center gap-2 py-1.5 px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer ${
+              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'marketing' 
                   ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
-              <Megaphone size={14} />
-              <span className="text-xs font-mono uppercase tracking-wider">Marketing</span>
+              <Megaphone size={13} className="shrink-0" />
+              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Marketing</span>
             </button>
           </nav>
 
           {/* Right Actions (Auth, Owner/Lock, and Desktop Sync/Theme Tools) */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 2xl:gap-2 shrink-0">
             {/* Desktop/Tablet Cloud Sync Status (Truthful Google Account Multi-Device Sync) */}
             <button
               type="button"
               onClick={handleManualCloudSync}
               disabled={cloudSyncState === 'syncing'}
-              className="hidden sm:flex items-center gap-1.5 bg-[#171A24] hover:bg-[#202533] px-2.5 py-1 border border-[#202533] rounded-lg text-gray-300 transition-colors cursor-pointer"
+              className="hidden sm:flex items-center gap-1.5 bg-[#171A24] hover:bg-[#202533] px-2 2xl:px-2.5 py-1 border border-[#202533] rounded-lg text-gray-300 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               title={isGoogleAuth ? "Cloud Sync Active via Google Account (Click to sync now)" : "Local SQLite Mode — Sign in with Google on both devices for live cloud sync"}
             >
               <span className="relative flex h-1.5 w-1.5 shrink-0">
@@ -710,30 +710,30 @@ export default function App() {
                   : 'text-amber-300'
               }`}>
                 {cloudSyncState === 'syncing'
-                  ? 'SYNCING...'
+                  ? 'SYNC...'
                   : cloudSyncState === 'synced'
                   ? 'SYNCED ✓'
                   : cloudSyncState === 'error'
-                  ? 'SYNC ERR'
+                  ? 'ERR'
                   : isGoogleAuth
-                  ? 'CLOUD LIVE'
-                  : 'LOCAL ONLY'}
+                  ? 'CLOUD'
+                  : 'LOCAL'}
               </span>
             </button>
 
             {/* PWA Install Button (Auto-hides when installed) */}
-            <div className="hidden sm:flex">
+            <div className="hidden sm:flex shrink-0">
               <PWAInstallButton />
             </div>
 
             {/* Shop Profile Settings & JSON Import (Admin-only) */}
             {isAdmin && (
-              <div className="hidden sm:flex items-center gap-1 bg-[#171A24] border border-[#202533] p-1 rounded-lg text-gray-400">
+              <div className="hidden sm:flex items-center gap-1 bg-[#171A24] border border-[#202533] p-1 rounded-lg text-gray-400 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowShopProfileModal(true)}
                   className="p-0.5 hover:bg-[#202533] rounded hover:text-[#2DD4BF] transition-colors cursor-pointer"
-                  title="Shop Profile & Receipt Settings (Name, Address, Phone, GSTIN, UPI)"
+                  title="Shop Profile & Receipt Settings (Name, Address, Phone, GSTIN, UPI, Instagram)"
                 >
                   <Store size={13} />
                 </button>
@@ -745,12 +745,12 @@ export default function App() {
               </div>
             )}
 
-            {/* BENTO HUD DUAL THEME TOGGLE (Desktop/Tablet inline; Mobile in sub-bar below) */}
-            <div className="hidden sm:flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none" title="Bento HUD Theme: Obsidian vs Slate">
+            {/* BENTO HUD DUAL THEME TOGGLE (Icon-compact on laptop xl, labeled on 2xl wide monitors) */}
+            <div className="hidden sm:flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Bento HUD Theme: Obsidian vs Slate">
               <button
                 type="button"
                 onClick={() => handleSetTheme('obsidian')}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
                   themeMode === 'obsidian'
                     ? 'bg-black text-cyan-300 font-bold shadow-sm border border-cyan-500/40'
                     : 'text-gray-400 hover:text-gray-200'
@@ -758,12 +758,12 @@ export default function App() {
                 title="Switch to Obsidian Stealth HUD Theme (डार्क ऑब्सीडियन)"
               >
                 <Moon size={11} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-gray-400'} />
-                <span className="hidden md:inline">Obsidian</span>
+                <span className="hidden 2xl:inline">Obsidian</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleSetTheme('slate')}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
                   themeMode === 'slate'
                     ? 'bg-[#1E293B] text-sky-300 font-bold shadow-sm border border-sky-400/50'
                     : 'text-gray-400 hover:text-gray-200'
@@ -771,18 +771,18 @@ export default function App() {
                 title="Switch to Slate Aerospace HUD Theme (स्लेट नेवी)"
               >
                 <Layers size={11} className={themeMode === 'slate' ? 'text-sky-300' : 'text-gray-400'} />
-                <span className="hidden md:inline">Slate</span>
+                <span className="hidden 2xl:inline">Slate</span>
               </button>
             </div>
 
-            {/* User Session Info (Google Login / Logout — compact on mobile) */}
+            {/* User Session Info (Google Login / Logout — never clips on laptop or mobile) */}
             {isGoogleAuth && user ? (
-              <div className="flex items-center gap-1.5 sm:gap-2 bg-[#171A24] px-1.5 sm:px-2.5 py-1 border border-[#202533] rounded-xl shrink-0">
-                <div className="hidden md:flex flex-col text-right">
-                  <span className="text-[10px] font-bold text-white uppercase truncate max-w-[100px] block">
+              <div className="flex items-center gap-1.5 bg-[#171A24] px-1.5 sm:px-2 py-1 border border-[#202533] rounded-xl shrink-0">
+                <div className="hidden 2xl:flex flex-col text-right">
+                  <span className="text-[10px] font-bold text-white uppercase truncate max-w-[96px] block">
                     {user.displayName || user.email?.split('@')[0]}
                   </span>
-                  <span className="text-[7px] font-mono text-[#2DD4BF] uppercase block tracking-wider font-bold">Cloud Connected</span>
+                  <span className="text-[7px] font-mono text-[#2DD4BF] uppercase block tracking-wider font-bold">Cloud Synced</span>
                 </div>
                 <button 
                   onClick={async () => {
@@ -794,27 +794,27 @@ export default function App() {
                     });
                     if (ok) fbLogout();
                   }}
-                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-[#0F1117] hover:bg-rose-500/10 border border-[#202533] rounded-lg text-gray-300 hover:text-rose-400 transition-all cursor-pointer"
-                  title="Logout from Google"
+                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-[#0F1117] hover:bg-rose-500/10 border border-[#202533] rounded-lg text-gray-300 hover:text-rose-400 transition-all cursor-pointer whitespace-nowrap"
+                  title={`Logged in as ${user.email || user.displayName || 'Google User'} — Click to Logout`}
                 >
                   <LogOut size={12} className="shrink-0" />
-                  <span className="text-[10px] font-mono font-bold uppercase sm:hidden">Logout</span>
+                  <span className="text-[10px] font-mono font-bold uppercase 2xl:hidden">Logout</span>
                 </button>
               </div>
             ) : (
               <button
                 onClick={handleLoginClick}
-                className="text-[10px] font-mono font-bold bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 border border-[#5B8DEF]/30 px-2 sm:px-3 py-1.5 rounded-xl text-white transition-colors flex items-center gap-1 sm:gap-1.5 active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
+                className="text-[10px] font-mono font-bold bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 px-2 sm:px-2.5 py-1.5 rounded-xl text-white transition-colors flex items-center gap-1 active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
                 title="Sign in with Google Account"
               >
                 <LogIn size={12} className="text-[#5B8DEF] shrink-0" />
-                <span className="hidden sm:inline">GOOGLE</span>
+                <span className="hidden 2xl:inline">GOOGLE</span>
                 <span>LOGIN</span>
               </button>
             )}
 
-            {/* User Session & Role Cockpit (Owner / Staff + Lock — compact on mobile) */}
-            <div className="flex items-center gap-1 sm:gap-1.5 bg-[#171A24] border border-[#202533] p-0.5 sm:p-1 rounded-xl shrink-0">
+            {/* User Session & Role Cockpit (Owner / Staff + Lock — compact on mobile & laptop) */}
+            <div className="flex items-center gap-1 bg-[#171A24] border border-[#202533] p-0.5 sm:p-1 rounded-xl shrink-0">
               <button
                 onClick={() => {
                   if (isAdmin) {
@@ -823,7 +823,7 @@ export default function App() {
                     setShowPinLockModal(true);
                   }
                 }}
-                className={`flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-mono font-bold transition-all cursor-pointer ${
+                className={`flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold transition-all cursor-pointer whitespace-nowrap ${
                   isAdmin 
                     ? 'bg-orange-500/15 text-orange-400 border border-orange-500/40 hover:bg-orange-500/25' 
                     : 'bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/40 hover:bg-[#5B8DEF]/25'
@@ -831,7 +831,7 @@ export default function App() {
                 title={isAdmin ? "Manage Users & Security" : "Switch User (PIN Required)"}
               >
                 <span className="leading-none">{isAdmin ? '👑' : '👤'}</span>
-                <span className="truncate max-w-[48px] min-[390px]:max-w-[64px] sm:max-w-[90px]">{activeUser.name.split(' ')[0]}</span>
+                <span className="truncate max-w-[48px] min-[390px]:max-w-[64px] 2xl:max-w-[90px]">{activeUser.name.split(' ')[0]}</span>
               </button>
 
               <button

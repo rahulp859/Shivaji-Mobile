@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { 
   collection, 
   query, 
@@ -6,8 +6,7 @@ import {
   limit,
   onSnapshot, 
   writeBatch,
-  doc,
-  setDoc
+  doc
 } from 'firebase/firestore';
 import { 
   onAuthStateChanged, 
@@ -15,8 +14,7 @@ import {
   signInWithPopup, 
   signInWithRedirect, 
   getRedirectResult, 
-  signOut, 
-  signInAnonymously 
+  signOut
 } from 'firebase/auth';
 import { db, auth, googleProvider, isConfigured, handleFirestoreError, OperationType, cleanFirestoreData } from '../lib/firebase';
 import { Category, Product, Transaction, FrpRecord, KhataParty, KhataEntry, ShopExpense, GallaClosing, RepairJob, ShopProfile } from '../types';
@@ -25,6 +23,8 @@ export function useFirebase() {
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const activeUnsubsRef = useRef<(() => void)[]>([]);
+  const isSigningOutRef = useRef<boolean>(false);
 
   // Local/shared Sync Code
   const [syncCode, setSyncCodeState] = useState<string>(() => {
@@ -131,39 +131,54 @@ export function useFirebase() {
         }
       });
 
-    const unsubscribe = onAuthStateChanged(auth, async (u) => {
-      if (u) {
+    const unsubscribe = onAuthStateChanged(auth, (u) => {
+      if (u && !u.isAnonymous) {
         setUser(u);
       } else {
-        try {
-          // Attempt anonymous sign-in if enabled in Firebase Console; otherwise operate locally
-          await signInAnonymously(auth);
-        } catch (err: any) {
-          // If Anonymous Auth is disabled in Firebase Console (admin-restricted-operation), silently fallback to local storage
-          setUser(null);
-          setLoading(false);
-          setLoadedQueries({
-            categories: true,
-            products: true,
-            transactions: true,
-            frpRecords: true,
-            khataParties: true,
-            khataEntries: true,
-            shopExpenses: true,
-            gallaClosings: true,
-            repairJobs: true,
-            shopProfile: true
-          });
-        }
+        // Operate locally with SQLite when signed out (Anonymous Auth is disabled in Firebase Console)
+        setUser(null);
+        setLoading(false);
+        setLoadedQueries({
+          categories: true,
+          products: true,
+          transactions: true,
+          frpRecords: true,
+          khataParties: true,
+          khataEntries: true,
+          shopExpenses: true,
+          gallaClosings: true,
+          repairJobs: true,
+          shopProfile: true
+        });
       }
     });
 
     return unsubscribe;
   }, []);
 
+  // Helper to cleanly detach all active Firestore listeners (called before signOut and on cleanup)
+  const detachAllListeners = () => {
+    const unsubs = activeUnsubsRef.current;
+    activeUnsubsRef.current = [];
+    unsubs.forEach((unsub) => {
+      try {
+        unsub();
+      } catch {}
+    });
+  };
+
   // --- Real-Time Sync (Guarded to Verified Google Authenticated Sessions) ---
   useEffect(() => {
-    if (!db || !user || user.isAnonymous) {
+    detachAllListeners();
+
+    if (
+      !db ||
+      !user ||
+      user.isAnonymous ||
+      isSigningOutRef.current ||
+      !auth?.currentUser ||
+      auth.currentUser.uid !== user.uid
+    ) {
       setFbShopProfile(null);
       setLoading(false);
       setLoadedQueries({
@@ -185,6 +200,9 @@ export function useFirebase() {
 
     // Queries scoped to the active authenticated user with safe upper bounds
     const activeUserId = user.uid;
+    const isSessionStillActive = () =>
+      !isSigningOutRef.current && !!auth?.currentUser && auth.currentUser.uid === activeUserId;
+
     const categoriesQuery = query(collection(db, 'categories'), where('userId', '==', activeUserId), limit(200));
     const productsQuery = query(collection(db, 'products'), where('userId', '==', activeUserId), limit(1500));
     const transactionsQuery = query(collection(db, 'transactions'), where('userId', '==', activeUserId), limit(2000));
@@ -209,7 +227,9 @@ export function useFirebase() {
       setFbCategories(items);
       setLoadedQueries(prev => ({ ...prev, categories: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'categories');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'categories');
+      }
       setLoadedQueries(prev => ({ ...prev, categories: true }));
     });
 
@@ -227,7 +247,9 @@ export function useFirebase() {
       setFbProducts(items);
       setLoadedQueries(prev => ({ ...prev, products: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'products');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'products');
+      }
       setLoadedQueries(prev => ({ ...prev, products: true }));
     });
 
@@ -246,7 +268,9 @@ export function useFirebase() {
       setFbTransactions(items);
       setLoadedQueries(prev => ({ ...prev, transactions: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'transactions');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'transactions');
+      }
       setLoadedQueries(prev => ({ ...prev, transactions: true }));
     });
 
@@ -265,7 +289,9 @@ export function useFirebase() {
       setFbFrpRecords(items);
       setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'frp_records');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'frp_records');
+      }
       setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
     });
 
@@ -281,7 +307,9 @@ export function useFirebase() {
       setFbKhataParties(items);
       setLoadedQueries(prev => ({ ...prev, khataParties: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'khata_parties');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'khata_parties');
+      }
       setLoadedQueries(prev => ({ ...prev, khataParties: true }));
     });
 
@@ -297,7 +325,9 @@ export function useFirebase() {
       setFbKhataEntries(items);
       setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'khata_entries');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'khata_entries');
+      }
       setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
     });
 
@@ -313,7 +343,9 @@ export function useFirebase() {
       setFbShopExpenses(items);
       setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'shop_expenses');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'shop_expenses');
+      }
       setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
     });
 
@@ -329,7 +361,9 @@ export function useFirebase() {
       setFbGallaClosings(items);
       setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'galla_closings');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'galla_closings');
+      }
       setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
     });
 
@@ -345,7 +379,9 @@ export function useFirebase() {
       setFbRepairJobs(items);
       setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'repair_jobs');
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.LIST, 'repair_jobs');
+      }
       setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
     });
 
@@ -370,9 +406,24 @@ export function useFirebase() {
       }
       setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
     }, (error) => {
-      handleFirestoreError(error, OperationType.GET, `shop_profiles/${activeUserId}`);
+      if (isSessionStillActive()) {
+        handleFirestoreError(error, OperationType.GET, `shop_profiles/${activeUserId}`);
+      }
       setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
     });
+
+    activeUnsubsRef.current = [
+      unsubCategories,
+      unsubProducts,
+      unsubTransactions,
+      unsubFrp,
+      unsubKhataParties,
+      unsubKhataEntries,
+      unsubShopExpenses,
+      unsubGallaClosings,
+      unsubRepairJobs,
+      unsubShopProfile
+    ];
 
     // Set loading false once we get first responses or timeout
     const checkLoadedTimer = setTimeout(() => {
@@ -380,16 +431,7 @@ export function useFirebase() {
     }, 1500);
 
     return () => {
-      unsubCategories();
-      unsubProducts();
-      unsubTransactions();
-      unsubFrp();
-      unsubKhataParties();
-      unsubKhataEntries();
-      unsubShopExpenses();
-      unsubGallaClosings();
-      unsubRepairJobs();
-      unsubShopProfile();
+      detachAllListeners();
       clearTimeout(checkLoadedTimer);
     };
   }, [user, db]);
@@ -445,11 +487,17 @@ export function useFirebase() {
 
   const logout = async () => {
     if (!auth) return;
+    isSigningOutRef.current = true;
     try {
+      // Detach all Firestore real-time listeners BEFORE clearing auth token to prevent permission-denied errors
+      detachAllListeners();
+      setFbShopProfile(null);
+      setUser(null);
       await signOut(auth);
-      await signInAnonymously(auth);
     } catch (error) {
       console.error("Logout error:", error);
+    } finally {
+      isSigningOutRef.current = false;
     }
   };
 
