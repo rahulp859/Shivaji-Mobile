@@ -16,7 +16,7 @@ import {
 } from '../types';
 import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { User } from 'firebase/auth';
-import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, auth, cleanFirestoreData, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   createLocalSnapshot,
   getLocalSnapshots,
@@ -27,27 +27,88 @@ import { DbRepository, AutoBackupConfig } from '../services/dbRepository';
 import { sqliteDb, DatabaseStats } from '../services/sqliteDb';
 import { maskImei } from '../utils/security';
 
-// Safe helper to strip undefined values before Firestore writes
-export function cleanFirestoreData<T extends Record<string, any>>(data: T): T {
-  const clean: any = {};
-  Object.keys(data).forEach((key) => {
-    const val = data[key];
-    if (val !== undefined) {
-      if (Array.isArray(val)) {
-        clean[key] = val.map((item) => {
-          if (item !== null && typeof item === 'object' && !(item instanceof Date)) {
-            return cleanFirestoreData(item);
-          }
-          return item;
-        });
-      } else if (val !== null && typeof val === 'object' && !(val instanceof Date)) {
-        clean[key] = cleanFirestoreData(val);
-      } else {
-        clean[key] = val;
+export { cleanFirestoreData };
+
+// Synchronous dual-mirror helpers (localStorage + sessionStorage) for zero data loss on F5
+function mirrorLocalState(storageKey: string, data: unknown): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify(data);
+    try {
+      window.localStorage?.setItem(storageKey, serialized);
+    } catch {}
+    try {
+      window.sessionStorage?.setItem(`session_mirror_${storageKey}`, serialized);
+    } catch {}
+  } catch {}
+}
+
+function readMirroredArray<T>(storageKey: string): T[] {
+  if (typeof window === 'undefined') return [];
+  const sources = [
+    () => window.localStorage?.getItem(storageKey),
+    () => window.sessionStorage?.getItem(`session_mirror_${storageKey}`)
+  ];
+  for (const getRaw of sources) {
+    try {
+      const raw = getRaw();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as T[];
       }
+    } catch {}
+  }
+  return [];
+}
+
+function readMirroredShopProfile(): ShopProfile {
+  if (typeof window === 'undefined') return DEFAULT_SHOP_PROFILE;
+  const sources = [
+    () => window.localStorage?.getItem('accessories_shop_profile'),
+    () => window.sessionStorage?.getItem('session_mirror_accessories_shop_profile')
+  ];
+  for (const getRaw of sources) {
+    try {
+      const raw = getRaw();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && parsed.shopName) {
+          return { ...DEFAULT_SHOP_PROFILE, ...parsed };
+        }
+      }
+    } catch {}
+  }
+  return DEFAULT_SHOP_PROFILE;
+}
+
+function parseTimestampMs(val?: string): number {
+  if (!val) return 0;
+  const ms = Date.parse(val);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function mergeRecordsById<T extends { id: string }>(
+  primary: T[],
+  secondary: T[],
+  getTs: (item: T) => number
+): { merged: T[]; addedOrUpdatedFromSecondary: T[] } {
+  const map = new Map<string, T>();
+  primary.forEach((item) => {
+    if (item?.id) map.set(item.id, item);
+  });
+  const addedOrUpdatedFromSecondary: T[] = [];
+  secondary.forEach((item) => {
+    if (!item?.id) return;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+      addedOrUpdatedFromSecondary.push(item);
+    } else if (getTs(item) > getTs(existing)) {
+      map.set(item.id, item);
+      addedOrUpdatedFromSecondary.push(item);
     }
   });
-  return clean;
+  return { merged: Array.from(map.values()), addedOrUpdatedFromSecondary };
 }
 
 // Deduplicate products helper
@@ -115,9 +176,47 @@ export function useStorage(
     if (auth?.currentUser && !auth.currentUser.isAnonymous) return auth.currentUser;
     return null;
   };
-  const isCloudAuthenticated = !!(auth?.currentUser && user && !user.isAnonymous);
+  const isCloudAuthenticated = !!getActiveCloudUser();
   const categoriesCloudLoaded = fbCategoriesLoaded !== undefined ? fbCategoriesLoaded : !!dbLoaded;
   const syncedCategoryKeysRef = useRef<Set<string>>(new Set());
+
+  // Non-blocking immediate Firestore helpers (queued immediately in IndexedDB offline cache)
+  const syncToFirestore = (
+    collectionName: string,
+    docId: string,
+    data: Record<string, any>,
+    opType: OperationType = OperationType.WRITE,
+    onError?: (err: any) => void
+  ): Promise<void> | null => {
+    const cloudUser = getActiveCloudUser();
+    if (!db || !cloudUser) return null;
+    const fullDocId =
+      collectionName === 'shop_profiles'
+        ? cloudUser.uid
+        : docId.startsWith(`${cloudUser.uid}_`)
+          ? docId
+          : `${cloudUser.uid}_${docId}`;
+    const payload = cleanFirestoreData({ ...data, userId: cloudUser.uid });
+    const writePromise = setDoc(doc(db, collectionName, fullDocId), payload, { merge: true });
+    writePromise.catch((err) => {
+      handleFirestoreError(err, opType, `${collectionName}/${fullDocId}`);
+      onError?.(err);
+    });
+    return writePromise;
+  };
+
+  const removeFromFirestore = (collectionName: string, docId: string): Promise<void> | null => {
+    const cloudUser = getActiveCloudUser();
+    if (!db || !cloudUser) return null;
+    const fullDocId = docId.startsWith(`${cloudUser.uid}_`)
+      ? docId
+      : `${cloudUser.uid}_${docId}`;
+    const deletePromise = deleteDoc(doc(db, collectionName, fullDocId));
+    deletePromise.catch((err) => {
+      handleFirestoreError(err, OperationType.DELETE, `${collectionName}/${fullDocId}`);
+    });
+    return deletePromise;
+  };
 
   const sanitizeCategoryForCloud = (cat: Category, uid: string) => ({
     name: String(cat.name || 'Category').trim().slice(0, 100) || 'Category',
@@ -138,34 +237,30 @@ export function useStorage(
     return merged;
   };
 
-  // 1. Core States (lazily seed categories from localStorage + defaults so custom categories appear immediately on reload)
+  // 1. Core States (lazily seeded from localStorage/sessionStorage mirror so F5 never flashes empty or loses offline writes)
   const [categories, setCategories] = useState<Category[]>(() => {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        const rawCached = window.localStorage.getItem('accessories_categories');
-        const rawDeleted = window.localStorage.getItem('ap_deleted_category_keys');
-        const deletedKeys = new Set<string>(rawDeleted ? JSON.parse(rawDeleted) : []);
-        if (rawCached) {
-          const parsed = JSON.parse(rawCached);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const valid = parsed.filter((c: any) => c?.key && c?.name && !deletedKeys.has(c.key));
-            return ensureDefaultCategories(valid);
-          }
-        }
+      const cached = readMirroredArray<Category>('accessories_categories');
+      const rawDeleted = typeof window !== 'undefined' ? window.localStorage?.getItem('ap_deleted_category_keys') : null;
+      const deletedKeys = new Set<string>(rawDeleted ? JSON.parse(rawDeleted) : []);
+      if (cached.length > 0) {
+        const valid = cached.filter((c: any) => c?.key && c?.name && !deletedKeys.has(c.key));
+        return ensureDefaultCategories(valid);
       }
     } catch {}
     return DEFAULT_CATEGORIES;
   });
-  const [products, setProducts] = useState<Product[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [products, setProducts] = useState<Product[]>(() => readMirroredArray<Product>('accessories_products'));
+  const [transactions, setTransactions] = useState<Transaction[]>(() => readMirroredArray<Transaction>('accessories_transactions'));
+  // FRP records contain sensitive Aadhaar/IMEI and stay encrypted in SQLite + Firestore only (NEVER localStorage)
   const [frpRecords, setFrpRecords] = useState<FrpRecord[]>([]);
-  const [khataParties, setKhataParties] = useState<KhataParty[]>([]);
-  const [khataEntries, setKhataEntries] = useState<KhataEntry[]>([]);
-  const [shopExpenses, setShopExpenses] = useState<ShopExpense[]>([]);
-  const [gallaClosings, setGallaClosings] = useState<GallaClosing[]>([]);
-  const [repairJobs, setRepairJobs] = useState<RepairJob[]>([]);
-  const [shopUpiId, setShopUpiIdState] = useState<string>('');
-  const [shopProfile, setShopProfileState] = useState<ShopProfile>(DEFAULT_SHOP_PROFILE);
+  const [khataParties, setKhataParties] = useState<KhataParty[]>(() => readMirroredArray<KhataParty>('accessories_khata_parties'));
+  const [khataEntries, setKhataEntries] = useState<KhataEntry[]>(() => readMirroredArray<KhataEntry>('accessories_khata_entries'));
+  const [shopExpenses, setShopExpenses] = useState<ShopExpense[]>(() => readMirroredArray<ShopExpense>('accessories_shop_expenses'));
+  const [gallaClosings, setGallaClosings] = useState<GallaClosing[]>(() => readMirroredArray<GallaClosing>('accessories_galla_closings'));
+  const [repairJobs, setRepairJobs] = useState<RepairJob[]>(() => readMirroredArray<RepairJob>('accessories_repair_jobs'));
+  const [shopProfile, setShopProfileState] = useState<ShopProfile>(() => readMirroredShopProfile());
+  const [shopUpiId, setShopUpiIdState] = useState<string>(() => readMirroredShopProfile().upiId || '');
   const [isDbInitialized, setIsDbInitialized] = useState<boolean>(false);
 
   // 2. Database Stats & Snapshots
@@ -238,15 +333,10 @@ export function useStorage(
         const autoCfg = await DbRepository.getAutoBackupConfig();
 
         if (isMounted) {
-          let cachedCats: Category[] = [];
+          const cachedCats = readMirroredArray<Category>('accessories_categories');
           let deletedKeys = new Set<string>();
           try {
             if (typeof window !== 'undefined' && window.localStorage) {
-              const rawCached = window.localStorage.getItem('accessories_categories');
-              if (rawCached) {
-                const parsed = JSON.parse(rawCached);
-                if (Array.isArray(parsed)) cachedCats = parsed;
-              }
               const rawDeleted = window.localStorage.getItem('ap_deleted_category_keys');
               if (rawDeleted) {
                 const parsedDel = JSON.parse(rawDeleted);
@@ -255,7 +345,7 @@ export function useStorage(
             }
           } catch {}
 
-          // Start from SQLite categories, recover any unsaved localStorage custom categories, then merge with current React state (e.g. Firestore snapshot) + defaults
+          // Start from SQLite categories, recover any unsaved localStorage custom categories, then merge with current React state + defaults
           const combined = [...dbCats];
           cachedCats.forEach((c) => {
             if (c?.key && c?.name && !deletedKeys.has(c.key) && !combined.some((x) => x.key === c.key)) {
@@ -270,9 +360,7 @@ export function useStorage(
               }
             });
             const finalCats = ensureDefaultCategories(merged);
-            try {
-              window.localStorage.setItem('accessories_categories', JSON.stringify(finalCats));
-            } catch {}
+            mirrorLocalState('accessories_categories', finalCats);
             finalCats.forEach((c) => {
               if (!dbCats.some((existing) => existing.key === c.key)) {
                 DbRepository.saveCategory(c).catch(console.error);
@@ -280,16 +368,139 @@ export function useStorage(
             });
             return finalCats;
           });
-          setProducts(dbProds);
-          setTransactions(dbTxs);
-          setFrpRecords(dbFrp);
-          setKhataParties(dbKhataParties);
-          setKhataEntries(dbKhataEntries);
-          setShopExpenses(dbExpenses);
-          setGallaClosings(dbClosings);
-          setRepairJobs(dbRepairJobs);
-          setShopProfileState(dbProfile);
-          setShopUpiIdState(dbProfile.upiId || '');
+
+          // Recover any mirrored localStorage items missing/newer than SQLite so F5 never drops recent edits
+          const cachedProds = readMirroredArray<Product>('accessories_products');
+          setProducts((prev) => {
+            const { merged: m1 } = mergeRecordsById(dbProds, cachedProds, (p) => parseTimestampMs(p.lastUpdated));
+            const { merged: finalProds } = mergeRecordsById(m1, prev, (p) => parseTimestampMs(p.lastUpdated));
+            const dbMap = new Map(dbProds.map((p) => [p.id, p]));
+            finalProds.forEach((p) => {
+              const existing = dbMap.get(p.id);
+              if (!existing || parseTimestampMs(p.lastUpdated) > parseTimestampMs(existing.lastUpdated)) {
+                DbRepository.saveProduct(p).catch(console.error);
+              }
+            });
+            mirrorLocalState('accessories_products', finalProds);
+            return finalProds;
+          });
+
+          const cachedTxs = readMirroredArray<Transaction>('accessories_transactions');
+          setTransactions((prev) => {
+            const { merged: m1 } = mergeRecordsById(dbTxs, cachedTxs, (t) => parseTimestampMs(t.date));
+            const { merged: finalTxs } = mergeRecordsById(m1, prev, (t) => parseTimestampMs(t.date));
+            finalTxs.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+            const dbIds = new Set(dbTxs.map((t) => t.id));
+            finalTxs.forEach((t) => {
+              if (!dbIds.has(t.id)) {
+                if (t.type === 'sale' || t.type === 'warranty_claim') {
+                  DbRepository.recordSaleTransaction(t, undefined, false).catch(console.error);
+                } else {
+                  DbRepository.recordProcurementTransaction(t, false).catch(console.error);
+                }
+              }
+            });
+            mirrorLocalState('accessories_transactions', finalTxs);
+            return finalTxs;
+          });
+
+          setFrpRecords((prev) => {
+            const { merged } = mergeRecordsById(dbFrp, prev, (r) => parseTimestampMs(r.date));
+            merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+            return merged;
+          });
+
+          const cachedParties = readMirroredArray<KhataParty>('accessories_khata_parties');
+          setKhataParties((prev) => {
+            const { merged: m1 } = mergeRecordsById(dbKhataParties, cachedParties, (p) => parseTimestampMs(p.updatedAt));
+            const { merged: finalParties } = mergeRecordsById(m1, prev, (p) => parseTimestampMs(p.updatedAt));
+            finalParties.sort((a, b) => parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt));
+            const dbMap = new Map(dbKhataParties.map((p) => [p.id, p]));
+            finalParties.forEach((p) => {
+              const ex = dbMap.get(p.id);
+              if (!ex || parseTimestampMs(p.updatedAt) > parseTimestampMs(ex.updatedAt)) {
+                DbRepository.saveKhataParty(p).catch(console.error);
+              }
+            });
+            mirrorLocalState('accessories_khata_parties', finalParties);
+            return finalParties;
+          });
+
+          const cachedEntries = readMirroredArray<KhataEntry>('accessories_khata_entries');
+          setKhataEntries((prev) => {
+            const { merged: m1 } = mergeRecordsById(dbKhataEntries, cachedEntries, (e) => parseTimestampMs(e.date));
+            const { merged: finalEntries } = mergeRecordsById(m1, prev, (e) => parseTimestampMs(e.date));
+            finalEntries.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+            const dbIds = new Set(dbKhataEntries.map((e) => e.id));
+            finalEntries.forEach((e) => {
+              if (!dbIds.has(e.id)) DbRepository.saveKhataEntry(e).catch(console.error);
+            });
+            mirrorLocalState('accessories_khata_entries', finalEntries);
+            return finalEntries;
+          });
+
+          const cachedExpenses = readMirroredArray<ShopExpense>('accessories_shop_expenses');
+          setShopExpenses((prev) => {
+            const { merged: m1 } = mergeRecordsById(dbExpenses, cachedExpenses, (e) => parseTimestampMs(e.date));
+            const { merged: finalExpenses } = mergeRecordsById(m1, prev, (e) => parseTimestampMs(e.date));
+            finalExpenses.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+            const dbIds = new Set(dbExpenses.map((e) => e.id));
+            finalExpenses.forEach((e) => {
+              if (!dbIds.has(e.id)) DbRepository.saveShopExpense(e).catch(console.error);
+            });
+            mirrorLocalState('accessories_shop_expenses', finalExpenses);
+            return finalExpenses;
+          });
+
+          const cachedClosings = readMirroredArray<GallaClosing>('accessories_galla_closings');
+          setGallaClosings((prev) => {
+            const { merged: m1 } = mergeRecordsById(dbClosings, cachedClosings, (c) => parseTimestampMs(c.closedAt));
+            const { merged: finalClosings } = mergeRecordsById(m1, prev, (c) => parseTimestampMs(c.closedAt));
+            finalClosings.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+            const dbMap = new Map(dbClosings.map((c) => [c.id, c]));
+            finalClosings.forEach((c) => {
+              const ex = dbMap.get(c.id);
+              if (!ex || parseTimestampMs(c.closedAt) > parseTimestampMs(ex.closedAt)) {
+                DbRepository.saveGallaClosing(c).catch(console.error);
+              }
+            });
+            mirrorLocalState('accessories_galla_closings', finalClosings);
+            return finalClosings;
+          });
+
+          const cachedJobs = readMirroredArray<RepairJob>('accessories_repair_jobs');
+          setRepairJobs((prev) => {
+            const { merged: m1 } = mergeRecordsById(dbRepairJobs, cachedJobs, (j) => parseTimestampMs(j.updatedAt || j.createdAt));
+            const { merged: finalJobs } = mergeRecordsById(m1, prev, (j) => parseTimestampMs(j.updatedAt || j.createdAt));
+            finalJobs.sort((a, b) => parseTimestampMs(b.createdAt) - parseTimestampMs(a.createdAt));
+            const dbMap = new Map(dbRepairJobs.map((j) => [j.id, j]));
+            finalJobs.forEach((j) => {
+              const ex = dbMap.get(j.id);
+              if (!ex || parseTimestampMs(j.updatedAt || j.createdAt) > parseTimestampMs(ex.updatedAt || ex.createdAt)) {
+                DbRepository.saveRepairJob(j).catch(console.error);
+              }
+            });
+            mirrorLocalState('accessories_repair_jobs', finalJobs);
+            return finalJobs;
+          });
+
+          const mirroredProfile = readMirroredShopProfile();
+          const isDbProfileDefault =
+            dbProfile.shopName === DEFAULT_SHOP_PROFILE.shopName &&
+            !dbProfile.upiId &&
+            dbProfile.phone === DEFAULT_SHOP_PROFILE.phone;
+          const isMirroredCustom =
+            mirroredProfile.shopName !== DEFAULT_SHOP_PROFILE.shopName ||
+            !!mirroredProfile.upiId ||
+            mirroredProfile.phone !== DEFAULT_SHOP_PROFILE.phone;
+          const resolvedProfile = isDbProfileDefault && isMirroredCustom ? mirroredProfile : dbProfile;
+          setShopProfileState(resolvedProfile);
+          setShopUpiIdState(resolvedProfile.upiId || '');
+          mirrorLocalState('accessories_shop_profile', resolvedProfile);
+          if (isDbProfileDefault && isMirroredCustom) {
+            DbRepository.setShopProfile(resolvedProfile).catch(console.error);
+          }
+
           setAutoBackupConfigState(autoCfg);
           setIsDbInitialized(true);
 
@@ -311,17 +522,30 @@ export function useStorage(
     };
   }, [refreshDbStats]);
 
-  // Mirror non-sensitive catalog/ledger cache to LocalStorage (FRP records stay encrypted in SQLite only, NEVER plaintext localStorage)
+  // Mirror non-sensitive catalog/ledger cache immediately to LocalStorage & SessionStorage (FRP stays encrypted in SQLite only)
   useEffect(() => {
     if (!isDbInitialized) return;
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('accessories_categories', JSON.stringify(categories));
-        window.localStorage.setItem('accessories_products', JSON.stringify(products));
-        window.localStorage.setItem('accessories_transactions', JSON.stringify(transactions));
-      }
-    } catch (e) {}
-  }, [categories, products, transactions, isDbInitialized]);
+    mirrorLocalState('accessories_categories', categories);
+    mirrorLocalState('accessories_products', products);
+    mirrorLocalState('accessories_transactions', transactions);
+    mirrorLocalState('accessories_khata_parties', khataParties);
+    mirrorLocalState('accessories_khata_entries', khataEntries);
+    mirrorLocalState('accessories_shop_expenses', shopExpenses);
+    mirrorLocalState('accessories_galla_closings', gallaClosings);
+    mirrorLocalState('accessories_repair_jobs', repairJobs);
+    mirrorLocalState('accessories_shop_profile', shopProfile);
+  }, [
+    categories,
+    products,
+    transactions,
+    khataParties,
+    khataEntries,
+    shopExpenses,
+    gallaClosings,
+    repairJobs,
+    shopProfile,
+    isDbInitialized
+  ]);
 
   // Sync Firestore in background ONLY if user is genuinely logged into Firebase Auth
   useEffect(() => {
@@ -678,17 +902,15 @@ export function useStorage(
   };
 
   const writeProductToFirestore = (
-    docId: string,
     prod: Product,
-    uid: string,
-    opType: OperationType,
-    merge: boolean = false
+    opType: OperationType
   ) => {
-    if (!db) return;
-    const fullPayload = sanitizeProductForCloud(prod, uid);
+    const cloudUser = getActiveCloudUser();
+    if (!db || !cloudUser) return;
+    const docId = prod.id.startsWith(`${cloudUser.uid}_`) ? prod.id : `${cloudUser.uid}_${prod.id}`;
+    const fullPayload = sanitizeProductForCloud(prod, cloudUser.uid);
     const ref = doc(db, 'products', docId);
-    const writePromise = merge ? setDoc(ref, fullPayload, { merge: true }) : setDoc(ref, fullPayload);
-    writePromise.catch((err: any) => {
+    setDoc(ref, fullPayload, { merge: true }).catch((err: any) => {
       const code = String(err?.code || err?.message || '').toLowerCase();
       const hasExtendedGlassFields =
         'boxCode' in fullPayload || 'glassType' in fullPayload || 'compatibleModels' in fullPayload;
@@ -697,10 +919,9 @@ export function useStorage(
         delete legacyPayload.boxCode;
         delete legacyPayload.glassType;
         delete legacyPayload.compatibleModels;
-        const retryPromise = merge
-          ? setDoc(ref, legacyPayload, { merge: true })
-          : setDoc(ref, legacyPayload);
-        retryPromise.catch((retryErr) => handleFirestoreError(retryErr, opType, `products/${docId}`));
+        setDoc(ref, legacyPayload, { merge: true }).catch((retryErr) =>
+          handleFirestoreError(retryErr, opType, `products/${docId}`)
+        );
       } else {
         handleFirestoreError(err, opType, `products/${docId}`);
       }
@@ -746,9 +967,13 @@ export function useStorage(
         lastUpdated: new Date().toISOString()
       };
 
-      setProducts((prev) => prev.map((p, idx) => idx === existingIndex ? mergedProduct : p));
+      setProducts((prev) => {
+        const next = prev.map((p, idx) => (idx === existingIndex ? mergedProduct : p));
+        mirrorLocalState('accessories_products', next);
+        return next;
+      });
 
-      // Save to SQLite
+      // Save to SQLite immediately
       DbRepository.saveProduct(mergedProduct).catch(console.error);
 
       if (addedQty > 0) {
@@ -763,18 +988,16 @@ export function useStorage(
           date: new Date().toISOString(),
           notes: `Restock / merged stock addition for ${mergedProduct.name}`
         };
-        setTransactions((prev) => [newTx, ...prev]);
+        setTransactions((prev) => {
+          const next = [newTx, ...prev];
+          mirrorLocalState('accessories_transactions', next);
+          return next;
+        });
         DbRepository.recordProcurementTransaction(newTx, false).catch(console.error);
-        if (isCloudAuthenticated && user && db) {
-          setDoc(doc(db, 'transactions', `${user.uid}_${newTx.id}`), cleanFirestoreData({ ...newTx, userId: user.uid }))
-            .catch(err => handleFirestoreError(err, OperationType.CREATE, `transactions/${user.uid}_${newTx.id}`));
-        }
+        syncToFirestore('transactions', newTx.id, newTx, OperationType.CREATE);
       }
 
-      if (isCloudAuthenticated && user && db) {
-        const docId = `${user.uid}_${existing.id}`;
-        writeProductToFirestore(docId, { ...mergedProduct, id: existing.id }, user.uid, OperationType.UPDATE, true);
-      }
+      writeProductToFirestore({ ...mergedProduct, id: existing.id }, OperationType.UPDATE);
 
       refreshDbStats();
       return mergedProduct;
@@ -786,7 +1009,11 @@ export function useStorage(
       lastUpdated: new Date().toISOString()
     };
 
-    setProducts((prev) => [newProduct, ...prev]);
+    setProducts((prev) => {
+      const next = [newProduct, ...prev];
+      mirrorLocalState('accessories_products', next);
+      return next;
+    });
     DbRepository.saveProduct(newProduct).catch(console.error);
 
     if (product.quantity > 0) {
@@ -801,18 +1028,16 @@ export function useStorage(
         date: new Date().toISOString(),
         notes: `Initial stock procurement for ${newProduct.name}`
       };
-      setTransactions((prev) => [newTx, ...prev]);
+      setTransactions((prev) => {
+        const next = [newTx, ...prev];
+        mirrorLocalState('accessories_transactions', next);
+        return next;
+      });
       DbRepository.recordProcurementTransaction(newTx, false).catch(console.error);
-      if (isCloudAuthenticated && user && db) {
-        setDoc(doc(db, 'transactions', `${user.uid}_${newTx.id}`), cleanFirestoreData({ ...newTx, userId: user.uid }))
-          .catch(err => handleFirestoreError(err, OperationType.CREATE, `transactions/${user.uid}_${newTx.id}`));
-      }
+      syncToFirestore('transactions', newTx.id, newTx, OperationType.CREATE);
     }
 
-    if (isCloudAuthenticated && user && db) {
-      const docId = `${user.uid}_${newProduct.id}`;
-      writeProductToFirestore(docId, newProduct, user.uid, OperationType.CREATE, true);
-    }
+    writeProductToFirestore(newProduct, OperationType.CREATE);
 
     refreshDbStats();
     return newProduct;
@@ -841,15 +1066,15 @@ export function useStorage(
       }
     }
 
-    setProducts((prev) => prev.map((p) => (p.id === id ? finalProduct : p)));
+    setProducts((prev) => {
+      const next = prev.map((p) => (p.id === id ? finalProduct : p));
+      mirrorLocalState('accessories_products', next);
+      return next;
+    });
 
     // Use UPSERT (saveProduct) so SQLite updates even if row wasn't previously persisted
     DbRepository.saveProduct(finalProduct).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      const docId = id.startsWith(`${user.uid}_`) ? id : `${user.uid}_${id}`;
-      writeProductToFirestore(docId, finalProduct, user.uid, OperationType.UPDATE, false);
-    }
+    writeProductToFirestore(finalProduct, OperationType.UPDATE);
 
     if (updatedFields.quantity !== undefined && updatedFields.quantity > existing.quantity) {
       const addedQty = updatedFields.quantity - existing.quantity;
@@ -864,12 +1089,13 @@ export function useStorage(
         date: new Date().toISOString(),
         notes: `Manual stock level adjustment / procurement`
       };
-      setTransactions((t) => [newTx, ...t]);
+      setTransactions((t) => {
+        const next = [newTx, ...t];
+        mirrorLocalState('accessories_transactions', next);
+        return next;
+      });
       DbRepository.recordProcurementTransaction(newTx, false).catch(console.error);
-      if (isCloudAuthenticated && user && db) {
-        setDoc(doc(db, 'transactions', `${user.uid}_${newTx.id}`), cleanFirestoreData({ ...newTx, userId: user.uid }))
-          .catch(err => handleFirestoreError(err, OperationType.CREATE, `transactions/${user.uid}_${newTx.id}`));
-      }
+      syncToFirestore('transactions', newTx.id, newTx, OperationType.CREATE);
     }
 
     refreshDbStats();
@@ -879,33 +1105,37 @@ export function useStorage(
     if (!id) return;
     const relatedTxIds = transactions.filter((t) => t.productId === id).map((t) => t.id);
 
-    setProducts((prev) => prev.filter((p) => p.id !== id));
-    setTransactions((prevTx) => prevTx.filter((t) => t.productId !== id));
+    setProducts((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      mirrorLocalState('accessories_products', next);
+      return next;
+    });
+    setTransactions((prevTx) => {
+      const next = prevTx.filter((t) => t.productId !== id);
+      mirrorLocalState('accessories_transactions', next);
+      return next;
+    });
 
     DbRepository.deleteProduct(id).catch(console.error);
+    removeFromFirestore('products', id);
 
-    if (isCloudAuthenticated && user && db) {
-      const docId = id.startsWith(`${user.uid}_`) ? id : `${user.uid}_${id}`;
-      deleteDoc(doc(db, 'products', docId)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `products/${docId}`)
-      );
-      if (relatedTxIds.length > 0) {
-        (async () => {
-          try {
-            const CHUNK_SIZE = 450;
-            for (let i = 0; i < relatedTxIds.length; i += CHUNK_SIZE) {
-              const batch = writeBatch(db);
-              relatedTxIds.slice(i, i + CHUNK_SIZE).forEach((txId) => {
-                const txDocId = txId.startsWith(`${user.uid}_`) ? txId : `${user.uid}_${txId}`;
-                batch.delete(doc(db, 'transactions', txDocId));
-              });
-              await batch.commit();
-            }
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `transactions/product_${id}`);
+    const cloudUser = getActiveCloudUser();
+    if (cloudUser && db && relatedTxIds.length > 0) {
+      (async () => {
+        try {
+          const CHUNK_SIZE = 450;
+          for (let i = 0; i < relatedTxIds.length; i += CHUNK_SIZE) {
+            const batch = writeBatch(db);
+            relatedTxIds.slice(i, i + CHUNK_SIZE).forEach((txId) => {
+              const txDocId = txId.startsWith(`${cloudUser.uid}_`) ? txId : `${cloudUser.uid}_${txId}`;
+              batch.delete(doc(db, 'transactions', txDocId));
+            });
+            await batch.commit();
           }
-        })();
-      }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `transactions/product_${id}`);
+        }
+      })();
     }
     refreshDbStats();
   };
@@ -957,9 +1187,7 @@ export function useStorage(
 
     setCategories((prev) => {
       const next = [...prev, newCat];
-      try {
-        window.localStorage.setItem('accessories_categories', JSON.stringify(next));
-      } catch {}
+      mirrorLocalState('accessories_categories', next);
       return next;
     });
 
@@ -975,26 +1203,22 @@ export function useStorage(
     let cloudError: string | undefined;
 
     if (cloudUser && db) {
-      const docId = `${cloudUser.uid}_${newCat.key}`;
       const payload = sanitizeCategoryForCloud(newCat, cloudUser.uid);
       syncedCategoryKeysRef.current.add(`${cloudUser.uid}:${newCat.key}`);
 
-      // Non-blocking setDoc: Firestore's persistentLocalCache writes to IndexedDB immediately
+      // Non-blocking syncToFirestore: persistentLocalCache writes to IndexedDB immediately
       // even when offline and automatically syncs to Cloud Firestore when internet reconnects.
-      try {
-        const writePromise = setDoc(doc(db, 'categories', docId), payload);
-        writePromise.catch((err: any) => {
-          syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${newCat.key}`);
-          handleFirestoreError(err, OperationType.CREATE, `categories/${docId}`);
-          const errMsg = err?.message || err?.code || 'Unable to save category to Firestore.';
-          onCloudError?.(errMsg);
-        });
+      const writePromise = syncToFirestore('categories', newCat.key, payload, OperationType.CREATE, (err) => {
+        syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${newCat.key}`);
+        const errMsg = err?.message || err?.code || 'Unable to save category to Firestore.';
+        onCloudError?.(errMsg);
+      });
 
+      if (writePromise) {
         if (isCurrentlyOffline) {
           queuedOffline = true;
           cloudSynced = true;
         } else {
-          // Wait briefly for quick server ACK or immediate permission-denied rejection without ever blocking offline/slow networks
           const outcome = await Promise.race([
             writePromise.then(() => ({ status: 'synced' as const })).catch((err: any) => ({
               status: 'error' as const,
@@ -1011,10 +1235,6 @@ export function useStorage(
             cloudError = outcome.message;
           }
         }
-      } catch (syncErr: any) {
-        syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${newCat.key}`);
-        handleFirestoreError(syncErr, OperationType.CREATE, `categories/${docId}`);
-        cloudError = syncErr?.message || syncErr?.code || 'Unable to save category to Firestore.';
       }
     }
 
@@ -1043,9 +1263,7 @@ export function useStorage(
 
     setCategories((prev) => {
       const next = prev.map((c) => (c.key === key && finalCat ? finalCat : c));
-      try {
-        window.localStorage.setItem('accessories_categories', JSON.stringify(next));
-      } catch {}
+      mirrorLocalState('accessories_categories', next);
       return next;
     });
 
@@ -1061,16 +1279,13 @@ export function useStorage(
     let cloudError: string | undefined;
 
     if (cloudUser && db && finalCat) {
-      const docId = `${cloudUser.uid}_${key}`;
       const payload = sanitizeCategoryForCloud(finalCat, cloudUser.uid);
-      try {
-        const writePromise = setDoc(doc(db, 'categories', docId), payload, { merge: true });
-        writePromise.catch((err: any) => {
-          handleFirestoreError(err, OperationType.UPDATE, `categories/${docId}`);
-          const errMsg = err?.message || err?.code || 'Unable to update category in Firestore.';
-          onCloudError?.(errMsg);
-        });
+      const writePromise = syncToFirestore('categories', key, payload, OperationType.UPDATE, (err) => {
+        const errMsg = err?.message || err?.code || 'Unable to update category in Firestore.';
+        onCloudError?.(errMsg);
+      });
 
+      if (writePromise) {
         if (isCurrentlyOffline) {
           queuedOffline = true;
           cloudSynced = true;
@@ -1091,9 +1306,6 @@ export function useStorage(
             cloudError = outcome.message;
           }
         }
-      } catch (syncErr: any) {
-        handleFirestoreError(syncErr, OperationType.UPDATE, `categories/${docId}`);
-        cloudError = syncErr?.message || syncErr?.code || 'Unable to update category in Firestore.';
       }
     }
 
@@ -1109,30 +1321,31 @@ export function useStorage(
       }
     } catch {}
 
+    const affectedProducts = products
+      .filter((p) => p.categoryKey === key)
+      .map((p) => ({ ...p, categoryKey: 'other', lastUpdated: new Date().toISOString() }));
+
     setCategories((prev) => {
       const next = prev.filter((c) => c.key !== key);
-      try {
-        window.localStorage.setItem('accessories_categories', JSON.stringify(next));
-      } catch {}
+      mirrorLocalState('accessories_categories', next);
       return next;
     });
-    setProducts((prevProducts) =>
-      prevProducts.map((p) => (p.categoryKey === key ? { ...p, categoryKey: 'other' } : p))
-    );
+    setProducts((prevProducts) => {
+      const next = prevProducts.map((p) =>
+        p.categoryKey === key ? { ...p, categoryKey: 'other', lastUpdated: new Date().toISOString() } : p
+      );
+      mirrorLocalState('accessories_products', next);
+      return next;
+    });
 
     DbRepository.deleteCategory(key).catch(console.error);
 
     const cloudUser = getActiveCloudUser();
-    if (cloudUser && db) {
+    if (cloudUser) {
       syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${key}`);
-      (async () => {
-        try {
-          await deleteDoc(doc(db, 'categories', `${cloudUser.uid}_${key}`));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, `categories/${cloudUser.uid}_${key}`);
-        }
-      })();
     }
+    removeFromFirestore('categories', key);
+    affectedProducts.forEach((p) => writeProductToFirestore(p, OperationType.UPDATE));
   };
 
   // =========================================================================
@@ -1147,13 +1360,37 @@ export function useStorage(
       date: txData.date || new Date().toISOString()
     } as Transaction;
 
-    setTransactions((prev) => [newTx, ...prev]);
+    setTransactions((prev) => {
+      const next = [newTx, ...prev];
+      mirrorLocalState('accessories_transactions', next);
+      return next;
+    });
 
-    // Update corresponding product quantity in state AND sync updated stock to Firestore
+    // Compute updated product synchronously so Firestore always gets the exact new stock
     let updatedProductForCloud: Product | null = null;
     if (!skipProductQuantityUpdate) {
-      setProducts((prevProducts) =>
-        prevProducts.map((p) => {
+      const existingProd = products.find((p) => p.id === tx.productId);
+      if (existingProd) {
+        let newQty = existingProd.quantity;
+        let newDefectiveQty = existingProd.defectiveQuantity || 0;
+        if (tx.type === 'sale') {
+          newQty = Math.max(0, existingProd.quantity - tx.quantity);
+        } else if (tx.type === 'warranty_claim') {
+          newQty = Math.max(0, existingProd.quantity - tx.quantity);
+          newDefectiveQty = (existingProd.defectiveQuantity || 0) + tx.quantity;
+        } else {
+          newQty = existingProd.quantity + tx.quantity;
+        }
+        updatedProductForCloud = {
+          ...existingProd,
+          quantity: newQty,
+          defectiveQuantity: newDefectiveQty,
+          lastUpdated: new Date().toISOString()
+        };
+      }
+
+      setProducts((prevProducts) => {
+        const next = prevProducts.map((p) => {
           if (p.id === tx.productId) {
             let newQty = p.quantity;
             let newDefectiveQty = p.defectiveQuantity || 0;
@@ -1165,13 +1402,13 @@ export function useStorage(
             } else {
               newQty = p.quantity + tx.quantity;
             }
-            const nextProd = { ...p, quantity: newQty, defectiveQuantity: newDefectiveQty, lastUpdated: new Date().toISOString() };
-            updatedProductForCloud = nextProd;
-            return nextProd;
+            return { ...p, quantity: newQty, defectiveQuantity: newDefectiveQty, lastUpdated: new Date().toISOString() };
           }
           return p;
-        })
-      );
+        });
+        mirrorLocalState('accessories_products', next);
+        return next;
+      });
     }
 
     // Atomic write to SQLite
@@ -1181,40 +1418,9 @@ export function useStorage(
       DbRepository.recordProcurementTransaction(newTx, !skipProductQuantityUpdate).catch(console.error);
     }
 
-    if (isCloudAuthenticated && user && db) {
-      setDoc(doc(db, 'transactions', `${user.uid}_${newTx.id}`), cleanFirestoreData({ ...newTx, userId: user.uid }))
-        .catch(err => handleFirestoreError(err, OperationType.CREATE, `transactions/${user.uid}_${newTx.id}`));
-
-      // Also sync the updated product stock quantity to Firestore so other devices stay in sync
-      if (!skipProductQuantityUpdate) {
-        const targetProd = updatedProductForCloud || products.find((p) => p.id === tx.productId);
-        if (targetProd) {
-          let syncedQty = targetProd.quantity;
-          let syncedDefective = targetProd.defectiveQuantity || 0;
-          if (!updatedProductForCloud) {
-            if (tx.type === 'sale') {
-              syncedQty = Math.max(0, targetProd.quantity - tx.quantity);
-            } else if (tx.type === 'warranty_claim') {
-              syncedQty = Math.max(0, targetProd.quantity - tx.quantity);
-              syncedDefective = (targetProd.defectiveQuantity || 0) + tx.quantity;
-            } else {
-              syncedQty = targetProd.quantity + tx.quantity;
-            }
-          }
-          const prodDocId = `${user.uid}_${targetProd.id}`;
-          setDoc(
-            doc(db, 'products', prodDocId),
-            cleanFirestoreData({
-              ...targetProd,
-              quantity: syncedQty,
-              defectiveQuantity: syncedDefective,
-              lastUpdated: new Date().toISOString(),
-              userId: user.uid
-            }),
-            { merge: true }
-          ).catch(err => handleFirestoreError(err, OperationType.UPDATE, `products/${prodDocId}`));
-        }
-      }
+    syncToFirestore('transactions', newTx.id, newTx, OperationType.CREATE);
+    if (!skipProductQuantityUpdate && updatedProductForCloud) {
+      writeProductToFirestore(updatedProductForCloud, OperationType.UPDATE);
     }
 
     refreshDbStats();
@@ -1226,8 +1432,28 @@ export function useStorage(
     let revertedProductForCloud: Product | null = null;
 
     if (txToDelete) {
-      setProducts((prevProducts) =>
-        prevProducts.map((p) => {
+      const existingProd = products.find((p) => p.id === txToDelete.productId);
+      if (existingProd) {
+        let newQty = existingProd.quantity;
+        let newDefectiveQty = existingProd.defectiveQuantity || 0;
+        if (txToDelete.type === 'sale' || txToDelete.type === 'warranty_claim') {
+          newQty = existingProd.quantity + txToDelete.quantity;
+          if (txToDelete.type === 'warranty_claim') {
+            newDefectiveQty = Math.max(0, (existingProd.defectiveQuantity || 0) - txToDelete.quantity);
+          }
+        } else if (txToDelete.type === 'procurement') {
+          newQty = Math.max(0, existingProd.quantity - txToDelete.quantity);
+        }
+        revertedProductForCloud = {
+          ...existingProd,
+          quantity: newQty,
+          defectiveQuantity: newDefectiveQty,
+          lastUpdated: new Date().toISOString()
+        };
+      }
+
+      setProducts((prevProducts) => {
+        const next = prevProducts.map((p) => {
           if (p.id === txToDelete.productId) {
             let newQty = p.quantity;
             let newDefectiveQty = p.defectiveQuantity || 0;
@@ -1239,53 +1465,25 @@ export function useStorage(
             } else if (txToDelete.type === 'procurement') {
               newQty = Math.max(0, p.quantity - txToDelete.quantity);
             }
-            const nextProd = { ...p, quantity: newQty, defectiveQuantity: newDefectiveQty, lastUpdated: new Date().toISOString() };
-            revertedProductForCloud = nextProd;
-            return nextProd;
+            return { ...p, quantity: newQty, defectiveQuantity: newDefectiveQty, lastUpdated: new Date().toISOString() };
           }
           return p;
-        })
-      );
+        });
+        mirrorLocalState('accessories_products', next);
+        return next;
+      });
     }
 
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
+    setTransactions((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      mirrorLocalState('accessories_transactions', next);
+      return next;
+    });
     DbRepository.deleteTransaction(id).catch(console.error);
 
-    if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'transactions', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `transactions/${user.uid}_${id}`)
-      );
-
-      // Sync reverted product stock quantity back to Firestore
-      if (txToDelete) {
-        const targetProd = revertedProductForCloud || products.find((p) => p.id === txToDelete.productId);
-        if (targetProd) {
-          let syncedQty = targetProd.quantity;
-          let syncedDefective = targetProd.defectiveQuantity || 0;
-          if (!revertedProductForCloud) {
-            if (txToDelete.type === 'sale' || txToDelete.type === 'warranty_claim') {
-              syncedQty = targetProd.quantity + txToDelete.quantity;
-              if (txToDelete.type === 'warranty_claim') {
-                syncedDefective = Math.max(0, (targetProd.defectiveQuantity || 0) - txToDelete.quantity);
-              }
-            } else if (txToDelete.type === 'procurement') {
-              syncedQty = Math.max(0, targetProd.quantity - txToDelete.quantity);
-            }
-          }
-          const prodDocId = `${user.uid}_${targetProd.id}`;
-          setDoc(
-            doc(db, 'products', prodDocId),
-            cleanFirestoreData({
-              ...targetProd,
-              quantity: syncedQty,
-              defectiveQuantity: syncedDefective,
-              lastUpdated: new Date().toISOString(),
-              userId: user.uid
-            }),
-            { merge: true }
-          ).catch(err => handleFirestoreError(err, OperationType.UPDATE, `products/${prodDocId}`));
-        }
-      }
+    removeFromFirestore('transactions', id);
+    if (revertedProductForCloud) {
+      writeProductToFirestore(revertedProductForCloud, OperationType.UPDATE);
     }
 
     refreshDbStats();
@@ -1294,23 +1492,22 @@ export function useStorage(
   const clearAllTransactions = async () => {
     const existingIds = transactions.map((t) => t.id);
     setTransactions([]);
+    mirrorLocalState('accessories_transactions', []);
 
     try {
       await DbRepository.clearAllTransactions();
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('accessories_transactions', JSON.stringify([]));
-      }
     } catch (err) {
       console.error('Failed to clear SQLite transactions:', err);
     }
 
-    if (isCloudAuthenticated && user && db && existingIds.length > 0) {
+    const cloudUser = getActiveCloudUser();
+    if (cloudUser && db && existingIds.length > 0) {
       try {
         const CHUNK_SIZE = 450;
         for (let i = 0; i < existingIds.length; i += CHUNK_SIZE) {
           const batch = writeBatch(db);
           existingIds.slice(i, i + CHUNK_SIZE).forEach((txId) => {
-            batch.delete(doc(db, 'transactions', `${user.uid}_${txId}`));
+            batch.delete(doc(db, 'transactions', `${cloudUser.uid}_${txId}`));
           });
           await batch.commit();
         }
@@ -1347,6 +1544,7 @@ export function useStorage(
 
     // Save to SQLite with automatic field-level encryption for Aadhaar & IMEI
     DbRepository.saveFrpRecord(newFrp, addToLedger).catch(console.error);
+    syncToFirestore('frp_records', newFrp.id, newFrp, OperationType.CREATE);
 
     if (addToLedger && newFrp.charge > 0) {
       const repairTx: Transaction = {
@@ -1364,13 +1562,12 @@ export function useStorage(
         notes: `IMEI: ${maskImei(newFrp.imei1)}${newFrp.imei2 ? ' / ' + maskImei(newFrp.imei2) : ''} • Token: ${newFrp.tokenNo} • Baseband: ${newFrp.basebandVersion || 'N/A'}`,
         frpRecordId: newFrp.id
       };
-      setTransactions((prev) => [repairTx, ...prev]);
-    }
-
-    if (isCloudAuthenticated && user && db) {
-      const docId = `${user.uid}_${newFrp.id}`;
-      setDoc(doc(db, 'frp_records', docId), cleanFirestoreData({ ...newFrp, userId: user.uid }))
-        .catch(err => handleFirestoreError(err, OperationType.CREATE, `frp_records/${docId}`));
+      setTransactions((prev) => {
+        const next = [repairTx, ...prev];
+        mirrorLocalState('accessories_transactions', next);
+        return next;
+      });
+      syncToFirestore('transactions', repairTx.id, repairTx, OperationType.CREATE);
     }
 
     refreshDbStats();
@@ -1379,13 +1576,13 @@ export function useStorage(
 
   const updateFrpRecord = (id: string, updates: Partial<FrpRecord>) => {
     if (!id) return;
-    let targetFrp: FrpRecord | null = null;
+    const existing = frpRecords.find((item) => item.id === id);
+    const updatedFrp: FrpRecord | null = existing ? { ...existing, ...updates } : null;
 
     setFrpRecords((prev) =>
       prev.map((item) => {
         if (item.id === id) {
           const updated = { ...item, ...updates };
-          targetFrp = updated;
           DbRepository.saveFrpRecord(updated, false).catch(console.error);
           return updated;
         }
@@ -1393,43 +1590,43 @@ export function useStorage(
       })
     );
 
-    if (targetFrp) {
-      setTransactions((prev) =>
-        prev.map((tx) => {
+    if (updatedFrp) {
+      setTransactions((prev) => {
+        const next = prev.map((tx) => {
           if (tx.frpRecordId === id || tx.id === `tx_frp_${id}`) {
-            return {
+            const updatedTx: Transaction = {
               ...tx,
               unitPrice: updates.charge !== undefined ? Number(updates.charge) || 0 : tx.unitPrice,
-              productName: `FRP/Unlock: ${targetFrp?.mobileBrand} ${targetFrp?.modelName} (${targetFrp?.workType})`,
-              customerName: targetFrp?.customerName || tx.customerName,
-              customerPhone: targetFrp?.customerMobile || tx.customerPhone
+              productName: `FRP/Unlock: ${updatedFrp.mobileBrand} ${updatedFrp.modelName} (${updatedFrp.workType})`,
+              customerName: updatedFrp.customerName || tx.customerName,
+              customerPhone: updatedFrp.customerMobile || tx.customerPhone
             };
+            syncToFirestore('transactions', updatedTx.id, updatedTx, OperationType.UPDATE);
+            return updatedTx;
           }
           return tx;
-        })
-      );
+        });
+        mirrorLocalState('accessories_transactions', next);
+        return next;
+      });
     }
 
-    if (isCloudAuthenticated && user && db) {
-      setDoc(doc(db, 'frp_records', `${user.uid}_${id}`), cleanFirestoreData({ ...(targetFrp || updates), userId: user.uid }), { merge: true })
-        .catch(err => handleFirestoreError(err, OperationType.UPDATE, `frp_records/${user.uid}_${id}`));
-    }
-
+    syncToFirestore('frp_records', id, updatedFrp || updates, OperationType.UPDATE);
     refreshDbStats();
   };
 
   const deleteFrpRecord = (id: string) => {
     if (!id) return;
     setFrpRecords((prev) => prev.filter((r) => r.id !== id));
-    setTransactions((prev) => prev.filter((t) => t.frpRecordId !== id && t.id !== `tx_frp_${id}`));
+    setTransactions((prev) => {
+      const next = prev.filter((t) => t.frpRecordId !== id && t.id !== `tx_frp_${id}`);
+      mirrorLocalState('accessories_transactions', next);
+      return next;
+    });
 
     DbRepository.deleteFrpRecord(id).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'frp_records', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `frp_records/${user.uid}_${id}`)
-      );
-    }
+    removeFromFirestore('frp_records', id);
+    removeFromFirestore('transactions', `tx_frp_${id}`);
 
     refreshDbStats();
   };
@@ -1456,14 +1653,13 @@ export function useStorage(
       updatedAt: now
     };
 
-    setKhataParties((prev) => [newParty, ...prev]);
+    setKhataParties((prev) => {
+      const next = [newParty, ...prev];
+      mirrorLocalState('accessories_khata_parties', next);
+      return next;
+    });
     DbRepository.saveKhataParty(newParty).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      const docId = `${user.uid}_${newParty.id}`;
-      setDoc(doc(db, 'khata_parties', docId), cleanFirestoreData({ ...newParty, userId: user.uid }))
-        .catch(err => handleFirestoreError(err, OperationType.CREATE, `khata_parties/${docId}`));
-    }
+    syncToFirestore('khata_parties', newParty.id, newParty, OperationType.CREATE);
 
     if (openingUdhaar && openingUdhaar.amount > 0) {
       addKhataEntry({
@@ -1482,65 +1678,63 @@ export function useStorage(
   const updateKhataParty = (id: string, updates: Partial<KhataParty>) => {
     if (!id) return;
     const now = new Date().toISOString();
-    let updatedPartyRef: KhataParty | null = null;
+    const existing = khataParties.find((p) => p.id === id);
+    if (!existing) return;
 
-    setKhataParties((prev) =>
-      prev.map((p) => {
-        if (p.id === id) {
-          const next: KhataParty = {
-            ...p,
-            ...updates,
-            id,
-            name: (updates.name !== undefined ? updates.name : p.name).trim().slice(0, 150),
-            phone: (updates.phone !== undefined ? updates.phone : p.phone).trim().slice(0, 40),
-            shopName: (updates.shopName !== undefined ? updates.shopName : (p.shopName || '')).trim().slice(0, 150),
-            address: (updates.address !== undefined ? updates.address : (p.address || '')).trim().slice(0, 300),
-            notes: (updates.notes !== undefined ? updates.notes : (p.notes || '')).trim().slice(0, 500),
-            dueDate: (updates.dueDate !== undefined ? updates.dueDate : (p.dueDate || '')).trim().slice(0, 32),
-            updatedAt: now
-          };
-          updatedPartyRef = next;
-          DbRepository.saveKhataParty(next).catch(console.error);
-          return next;
-        }
-        return p;
-      })
-    );
+    const updatedParty: KhataParty = {
+      ...existing,
+      ...updates,
+      id,
+      name: (updates.name !== undefined ? updates.name : existing.name).trim().slice(0, 150),
+      phone: (updates.phone !== undefined ? updates.phone : existing.phone).trim().slice(0, 40),
+      shopName: (updates.shopName !== undefined ? updates.shopName : (existing.shopName || '')).trim().slice(0, 150),
+      address: (updates.address !== undefined ? updates.address : (existing.address || '')).trim().slice(0, 300),
+      notes: (updates.notes !== undefined ? updates.notes : (existing.notes || '')).trim().slice(0, 500),
+      dueDate: (updates.dueDate !== undefined ? updates.dueDate : (existing.dueDate || '')).trim().slice(0, 32),
+      updatedAt: now
+    };
 
-    if (isCloudAuthenticated && user && db && updatedPartyRef) {
-      const docId = `${user.uid}_${id}`;
-      setDoc(doc(db, 'khata_parties', docId), cleanFirestoreData({ ...(updatedPartyRef as KhataParty), userId: user.uid }), { merge: true })
-        .catch(err => handleFirestoreError(err, OperationType.UPDATE, `khata_parties/${docId}`));
-    }
+    setKhataParties((prev) => {
+      const next = prev.map((p) => (p.id === id ? updatedParty : p));
+      mirrorLocalState('accessories_khata_parties', next);
+      return next;
+    });
+    DbRepository.saveKhataParty(updatedParty).catch(console.error);
+    syncToFirestore('khata_parties', id, updatedParty, OperationType.UPDATE);
   };
 
   const deleteKhataParty = (id: string) => {
     if (!id) return;
     const relatedEntryIds = khataEntries.filter((e) => e.partyId === id).map((e) => e.id);
-    setKhataParties((prev) => prev.filter((p) => p.id !== id));
-    setKhataEntries((prev) => prev.filter((e) => e.partyId !== id));
+    setKhataParties((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      mirrorLocalState('accessories_khata_parties', next);
+      return next;
+    });
+    setKhataEntries((prev) => {
+      const next = prev.filter((e) => e.partyId !== id);
+      mirrorLocalState('accessories_khata_entries', next);
+      return next;
+    });
     DbRepository.deleteKhataParty(id).catch(console.error);
+    removeFromFirestore('khata_parties', id);
 
-    if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'khata_parties', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `khata_parties/${user.uid}_${id}`)
-      );
-      if (relatedEntryIds.length > 0) {
-        (async () => {
-          try {
-            const CHUNK_SIZE = 450;
-            for (let i = 0; i < relatedEntryIds.length; i += CHUNK_SIZE) {
-              const batch = writeBatch(db);
-              relatedEntryIds.slice(i, i + CHUNK_SIZE).forEach((entryId) => {
-                batch.delete(doc(db, 'khata_entries', `${user.uid}_${entryId}`));
-              });
-              await batch.commit();
-            }
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, `khata_entries/party_${id}`);
+    const cloudUser = getActiveCloudUser();
+    if (cloudUser && db && relatedEntryIds.length > 0) {
+      (async () => {
+        try {
+          const CHUNK_SIZE = 450;
+          for (let i = 0; i < relatedEntryIds.length; i += CHUNK_SIZE) {
+            const batch = writeBatch(db);
+            relatedEntryIds.slice(i, i + CHUNK_SIZE).forEach((entryId) => {
+              batch.delete(doc(db, 'khata_entries', `${cloudUser.uid}_${entryId}`));
+            });
+            await batch.commit();
           }
-        })();
-      }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `khata_entries/party_${id}`);
+        }
+      })();
     }
   };
 
@@ -1564,26 +1758,25 @@ export function useStorage(
       recordedBy: (entryInput.recordedBy || '').slice(0, 120)
     };
 
-    setKhataEntries((prev) => [newEntry, ...prev]);
-    setKhataParties((prev) =>
-      prev
+    setKhataEntries((prev) => {
+      const next = [newEntry, ...prev];
+      mirrorLocalState('accessories_khata_entries', next);
+      return next;
+    });
+    setKhataParties((prev) => {
+      const next = prev
         .map((p) => (p.id === newEntry.partyId ? { ...p, updatedAt: now } : p))
-        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-    );
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      mirrorLocalState('accessories_khata_parties', next);
+      return next;
+    });
 
     DbRepository.saveKhataEntry(newEntry).catch(console.error);
+    syncToFirestore('khata_entries', newEntry.id, newEntry, OperationType.CREATE);
 
-    if (isCloudAuthenticated && user && db) {
-      const docId = `${user.uid}_${newEntry.id}`;
-      setDoc(doc(db, 'khata_entries', docId), cleanFirestoreData({ ...newEntry, userId: user.uid }))
-        .catch(err => handleFirestoreError(err, OperationType.CREATE, `khata_entries/${docId}`));
-
-      const matchedParty = khataParties.find((p) => p.id === newEntry.partyId);
-      if (matchedParty) {
-        const partyDocId = `${user.uid}_${matchedParty.id}`;
-        setDoc(doc(db, 'khata_parties', partyDocId), cleanFirestoreData({ ...matchedParty, updatedAt: now, userId: user.uid }), { merge: true })
-          .catch(err => handleFirestoreError(err, OperationType.UPDATE, `khata_parties/${partyDocId}`));
-      }
+    const matchedParty = khataParties.find((p) => p.id === newEntry.partyId);
+    if (matchedParty) {
+      syncToFirestore('khata_parties', matchedParty.id, { ...matchedParty, updatedAt: now }, OperationType.UPDATE);
     }
 
     return newEntry;
@@ -1591,14 +1784,13 @@ export function useStorage(
 
   const deleteKhataEntry = (id: string) => {
     if (!id) return;
-    setKhataEntries((prev) => prev.filter((e) => e.id !== id));
+    setKhataEntries((prev) => {
+      const next = prev.filter((e) => e.id !== id);
+      mirrorLocalState('accessories_khata_entries', next);
+      return next;
+    });
     DbRepository.deleteKhataEntry(id).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'khata_entries', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `khata_entries/${user.uid}_${id}`)
-      );
-    }
+    removeFromFirestore('khata_entries', id);
   };
 
   /**
@@ -1691,28 +1883,26 @@ export function useStorage(
       recordedBy: (expInput.recordedBy || '').slice(0, 120)
     };
 
-    setShopExpenses((prev) => [newExp, ...prev]);
+    setShopExpenses((prev) => {
+      const next = [newExp, ...prev];
+      mirrorLocalState('accessories_shop_expenses', next);
+      return next;
+    });
     DbRepository.saveShopExpense(newExp).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      const docId = `${user.uid}_${newExp.id}`;
-      setDoc(doc(db, 'shop_expenses', docId), cleanFirestoreData({ ...newExp, userId: user.uid }))
-        .catch(err => handleFirestoreError(err, OperationType.CREATE, `shop_expenses/${docId}`));
-    }
+    syncToFirestore('shop_expenses', newExp.id, newExp, OperationType.CREATE);
 
     return newExp;
   };
 
   const deleteShopExpense = (id: string) => {
     if (!id) return;
-    setShopExpenses((prev) => prev.filter((e) => e.id !== id));
+    setShopExpenses((prev) => {
+      const next = prev.filter((e) => e.id !== id);
+      mirrorLocalState('accessories_shop_expenses', next);
+      return next;
+    });
     DbRepository.deleteShopExpense(id).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'shop_expenses', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `shop_expenses/${user.uid}_${id}`)
-      );
-    }
+    removeFromFirestore('shop_expenses', id);
   };
 
   const saveGallaClosing = (closingInput: Omit<GallaClosing, 'id' | 'closedAt'>): GallaClosing => {
@@ -1739,37 +1929,35 @@ export function useStorage(
 
     setGallaClosings((prev) => {
       const filtered = prev.filter((c) => c.dateKey !== closing.dateKey);
-      return [closing, ...filtered].sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+      const next = [closing, ...filtered].sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+      mirrorLocalState('accessories_galla_closings', next);
+      return next;
     });
 
     DbRepository.saveGallaClosing(closing).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      const docId = `${user.uid}_${closing.id}`;
-      setDoc(doc(db, 'galla_closings', docId), cleanFirestoreData({ ...closing, userId: user.uid }), { merge: true })
-        .catch(err => handleFirestoreError(err, OperationType.WRITE, `galla_closings/${docId}`));
-    }
+    syncToFirestore('galla_closings', closing.id, closing, OperationType.WRITE);
 
     return closing;
   };
 
   const deleteGallaClosing = (id: string) => {
     if (!id) return;
-    setGallaClosings((prev) => prev.filter((c) => c.id !== id));
+    setGallaClosings((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      mirrorLocalState('accessories_galla_closings', next);
+      return next;
+    });
     DbRepository.deleteGallaClosing(id).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'galla_closings', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `galla_closings/${user.uid}_${id}`)
-      );
-    }
+    removeFromFirestore('galla_closings', id);
   };
 
   const syncShopProfileToCloud = (profile: ShopProfile) => {
-    if (!isCloudAuthenticated || !user || !db) return;
-    setDoc(
-      doc(db, 'shop_profiles', user.uid),
-      cleanFirestoreData({
+    const cloudUser = getActiveCloudUser();
+    if (!cloudUser || !db) return;
+    syncToFirestore(
+      'shop_profiles',
+      cloudUser.uid,
+      {
         shopName: profile.shopName.trim().slice(0, 120),
         tagline: (profile.tagline || '').trim().slice(0, 200),
         address: (profile.address || '').trim().slice(0, 300),
@@ -1779,24 +1967,20 @@ export function useStorage(
         receiptFooter: (profile.receiptFooter || '').trim().slice(0, 240),
         instagramHandle: (profile.instagramHandle || '').trim().slice(0, 80),
         instagramUrl: (profile.instagramUrl || '').trim().slice(0, 300),
-        updatedAt: new Date().toISOString(),
-        userId: user.uid
-      }),
-      { merge: true }
-    ).catch((err) =>
-      handleFirestoreError(err, OperationType.WRITE, `shop_profiles/${user.uid}`)
+        updatedAt: new Date().toISOString()
+      },
+      OperationType.WRITE
     );
   };
 
   const updateShopUpiId = (upiId: string) => {
     const cleaned = upiId.trim().slice(0, 100);
     setShopUpiIdState(cleaned);
-    setShopProfileState((prev) => {
-      const next = { ...prev, upiId: cleaned };
-      syncShopProfileToCloud(next);
-      return next;
-    });
+    const nextProfile = { ...shopProfile, upiId: cleaned };
+    setShopProfileState(nextProfile);
+    mirrorLocalState('accessories_shop_profile', nextProfile);
     DbRepository.setShopUpiId(cleaned).catch(console.error);
+    syncShopProfileToCloud(nextProfile);
   };
 
   const updateShopProfile = (profile: ShopProfile) => {
@@ -1813,6 +1997,7 @@ export function useStorage(
     };
     setShopProfileState(next);
     setShopUpiIdState(next.upiId);
+    mirrorLocalState('accessories_shop_profile', next);
     DbRepository.setShopProfile(next).catch(console.error);
     syncShopProfileToCloud(next);
   };
@@ -1857,14 +2042,13 @@ export function useStorage(
       updatedAt: now
     };
 
-    setRepairJobs((prev) => [newJob, ...prev]);
+    setRepairJobs((prev) => {
+      const next = [newJob, ...prev];
+      mirrorLocalState('accessories_repair_jobs', next);
+      return next;
+    });
     DbRepository.saveRepairJob(newJob).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      const docId = `${user.uid}_${newJob.id}`;
-      setDoc(doc(db, 'repair_jobs', docId), cleanFirestoreData({ ...newJob, userId: user.uid }))
-        .catch(err => handleFirestoreError(err, OperationType.CREATE, `repair_jobs/${docId}`));
-    }
+    syncToFirestore('repair_jobs', newJob.id, newJob, OperationType.CREATE);
 
     return newJob;
   };
@@ -1872,48 +2056,43 @@ export function useStorage(
   const updateRepairJob = (id: string, updates: Partial<RepairJob>) => {
     if (!id) return;
     const now = new Date().toISOString();
+    const existing = repairJobs.find((j) => j.id === id);
+    if (!existing) return;
 
-    setRepairJobs((prev) =>
-      prev.map((j) => {
-        if (j.id === id) {
-          const next: RepairJob = {
-            ...j,
-            ...updates,
-            id,
-            customerName: (updates.customerName !== undefined ? updates.customerName : j.customerName).trim().slice(0, 150),
-            customerPhone: (updates.customerPhone !== undefined ? updates.customerPhone : j.customerPhone).trim().slice(0, 40),
-            deviceBrand: (updates.deviceBrand !== undefined ? updates.deviceBrand : j.deviceBrand).trim().slice(0, 80),
-            deviceModel: (updates.deviceModel !== undefined ? updates.deviceModel : j.deviceModel).trim().slice(0, 120),
-            problemDescription: (updates.problemDescription !== undefined ? updates.problemDescription : j.problemDescription).trim().slice(0, 500),
-            accessoriesReceived: (updates.accessoriesReceived !== undefined ? updates.accessoriesReceived : (j.accessoriesReceived || [])).slice(0, 10),
-            estimatedCost: Math.max(0, Number(updates.estimatedCost !== undefined ? updates.estimatedCost : j.estimatedCost) || 0),
-            advancePaid: Math.max(0, Number(updates.advancePaid !== undefined ? updates.advancePaid : j.advancePaid) || 0),
-            finalCost: Math.max(0, Number(updates.finalCost !== undefined ? updates.finalCost : j.finalCost) || 0),
-            updatedAt: now
-          };
-          DbRepository.saveRepairJob(next).catch(console.error);
-          if (isCloudAuthenticated && user && db) {
-            const docId = `${user.uid}_${id}`;
-            setDoc(doc(db, 'repair_jobs', docId), cleanFirestoreData({ ...next, userId: user.uid }), { merge: true })
-              .catch(err => handleFirestoreError(err, OperationType.UPDATE, `repair_jobs/${docId}`));
-          }
-          return next;
-        }
-        return j;
-      })
-    );
+    const updatedJob: RepairJob = {
+      ...existing,
+      ...updates,
+      id,
+      customerName: (updates.customerName !== undefined ? updates.customerName : existing.customerName).trim().slice(0, 150),
+      customerPhone: (updates.customerPhone !== undefined ? updates.customerPhone : existing.customerPhone).trim().slice(0, 40),
+      deviceBrand: (updates.deviceBrand !== undefined ? updates.deviceBrand : existing.deviceBrand).trim().slice(0, 80),
+      deviceModel: (updates.deviceModel !== undefined ? updates.deviceModel : existing.deviceModel).trim().slice(0, 120),
+      problemDescription: (updates.problemDescription !== undefined ? updates.problemDescription : existing.problemDescription).trim().slice(0, 500),
+      accessoriesReceived: (updates.accessoriesReceived !== undefined ? updates.accessoriesReceived : (existing.accessoriesReceived || [])).slice(0, 10),
+      estimatedCost: Math.max(0, Number(updates.estimatedCost !== undefined ? updates.estimatedCost : existing.estimatedCost) || 0),
+      advancePaid: Math.max(0, Number(updates.advancePaid !== undefined ? updates.advancePaid : existing.advancePaid) || 0),
+      finalCost: Math.max(0, Number(updates.finalCost !== undefined ? updates.finalCost : existing.finalCost) || 0),
+      updatedAt: now
+    };
+
+    setRepairJobs((prev) => {
+      const next = prev.map((j) => (j.id === id ? updatedJob : j));
+      mirrorLocalState('accessories_repair_jobs', next);
+      return next;
+    });
+    DbRepository.saveRepairJob(updatedJob).catch(console.error);
+    syncToFirestore('repair_jobs', id, updatedJob, OperationType.UPDATE);
   };
 
   const deleteRepairJob = (id: string) => {
     if (!id) return;
-    setRepairJobs((prev) => prev.filter((j) => j.id !== id));
+    setRepairJobs((prev) => {
+      const next = prev.filter((j) => j.id !== id);
+      mirrorLocalState('accessories_repair_jobs', next);
+      return next;
+    });
     DbRepository.deleteRepairJob(id).catch(console.error);
-
-    if (isCloudAuthenticated && user && db) {
-      deleteDoc(doc(db, 'repair_jobs', `${user.uid}_${id}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `repair_jobs/${user.uid}_${id}`)
-      );
-    }
+    removeFromFirestore('repair_jobs', id);
   };
 
   // =========================================================================
@@ -2011,52 +2190,58 @@ export function useStorage(
             }
           });
           const finalCats = ensureDefaultCategories(merged);
-          try {
-            window.localStorage.setItem('accessories_categories', JSON.stringify(finalCats));
-          } catch {}
+          mirrorLocalState('accessories_categories', finalCats);
           finalCats.forEach(c => DbRepository.saveCategory(c).catch(console.error));
           return finalCats;
         });
       }
       if (newProducts && Array.isArray(newProducts)) {
         setProducts(newProducts);
-        newProducts.forEach(p => DbRepository.saveProduct(p));
+        mirrorLocalState('accessories_products', newProducts);
+        newProducts.forEach(p => DbRepository.saveProduct(p).catch(console.error));
       }
       if (newTransactions && Array.isArray(newTransactions)) {
         setTransactions(newTransactions);
+        mirrorLocalState('accessories_transactions', newTransactions);
         newTransactions.forEach(t => {
-          if (t.type === 'sale') DbRepository.recordSaleTransaction(t, undefined, false);
-          else DbRepository.recordProcurementTransaction(t, false);
+          if (t.type === 'sale' || t.type === 'warranty_claim') DbRepository.recordSaleTransaction(t, undefined, false).catch(console.error);
+          else DbRepository.recordProcurementTransaction(t, false).catch(console.error);
         });
       }
       if (newFrpRecords && Array.isArray(newFrpRecords)) {
         setFrpRecords(newFrpRecords);
-        newFrpRecords.forEach(f => DbRepository.saveFrpRecord(f, false));
+        newFrpRecords.forEach(f => DbRepository.saveFrpRecord(f, false).catch(console.error));
       }
       if (newKhataParties && Array.isArray(newKhataParties)) {
         setKhataParties(newKhataParties);
-        newKhataParties.forEach(kp => DbRepository.saveKhataParty(kp));
+        mirrorLocalState('accessories_khata_parties', newKhataParties);
+        newKhataParties.forEach(kp => DbRepository.saveKhataParty(kp).catch(console.error));
       }
       if (newKhataEntries && Array.isArray(newKhataEntries)) {
         setKhataEntries(newKhataEntries);
-        newKhataEntries.forEach(ke => DbRepository.saveKhataEntry(ke));
+        mirrorLocalState('accessories_khata_entries', newKhataEntries);
+        newKhataEntries.forEach(ke => DbRepository.saveKhataEntry(ke).catch(console.error));
       }
       if (newShopExpenses && Array.isArray(newShopExpenses)) {
         setShopExpenses(newShopExpenses);
-        newShopExpenses.forEach(ex => DbRepository.saveShopExpense(ex));
+        mirrorLocalState('accessories_shop_expenses', newShopExpenses);
+        newShopExpenses.forEach(ex => DbRepository.saveShopExpense(ex).catch(console.error));
       }
       if (newGallaClosings && Array.isArray(newGallaClosings)) {
         setGallaClosings(newGallaClosings);
-        newGallaClosings.forEach(gc => DbRepository.saveGallaClosing(gc));
+        mirrorLocalState('accessories_galla_closings', newGallaClosings);
+        newGallaClosings.forEach(gc => DbRepository.saveGallaClosing(gc).catch(console.error));
       }
       if (newRepairJobs && Array.isArray(newRepairJobs)) {
         setRepairJobs(newRepairJobs);
-        newRepairJobs.forEach(rj => DbRepository.saveRepairJob(rj));
+        mirrorLocalState('accessories_repair_jobs', newRepairJobs);
+        newRepairJobs.forEach(rj => DbRepository.saveRepairJob(rj).catch(console.error));
       }
       if (newShopProfile && typeof newShopProfile === 'object') {
         const mergedProfile = { ...DEFAULT_SHOP_PROFILE, ...newShopProfile };
         setShopProfileState(mergedProfile);
         setShopUpiIdState(mergedProfile.upiId || '');
+        mirrorLocalState('accessories_shop_profile', mergedProfile);
         DbRepository.setShopProfile(mergedProfile).catch(console.error);
       }
 
@@ -2068,6 +2253,198 @@ export function useStorage(
       return false;
     }
   };
+
+  // Non-destructive cloud-to-local merge: NEVER overwrites unsynced local items or newer local edits
+  const mergeCloudData = useCallback((
+    cloudCategories?: Category[],
+    cloudProducts?: Product[],
+    cloudTransactions?: Transaction[],
+    cloudFrpRecords?: FrpRecord[],
+    cloudKhataParties?: KhataParty[],
+    cloudKhataEntries?: KhataEntry[],
+    cloudShopExpenses?: ShopExpense[],
+    cloudGallaClosings?: GallaClosing[],
+    cloudRepairJobs?: RepairJob[],
+    cloudShopProfile?: ShopProfile | null
+  ): boolean => {
+    try {
+      let deletedKeys = new Set<string>();
+      try {
+        const rawDel = window.localStorage?.getItem('ap_deleted_category_keys');
+        if (rawDel) {
+          const parsed = JSON.parse(rawDel);
+          if (Array.isArray(parsed)) deletedKeys = new Set(parsed);
+        }
+      } catch {}
+
+      if (cloudCategories && cloudCategories.length > 0) {
+        setCategories((prev) => {
+          const next = [...prev];
+          const toSave: Category[] = [];
+          cloudCategories.forEach((fc) => {
+            if (!fc?.key || !fc?.name || deletedKeys.has(fc.key)) return;
+            if (!next.some((lc) => lc.key === fc.key)) {
+              next.push(fc);
+              toSave.push(fc);
+            }
+          });
+          if (toSave.length === 0) return prev;
+          const finalCats = ensureDefaultCategories(next);
+          mirrorLocalState('accessories_categories', finalCats);
+          toSave.forEach((c) => DbRepository.saveCategory(c).catch(console.error));
+          return finalCats;
+        });
+      }
+
+      if (cloudProducts && cloudProducts.length > 0) {
+        setProducts((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudProducts,
+            (p) => parseTimestampMs(p.lastUpdated)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          mirrorLocalState('accessories_products', merged);
+          addedOrUpdatedFromSecondary.forEach((p) => DbRepository.saveProduct(p).catch(console.error));
+          return merged;
+        });
+      }
+
+      if (cloudTransactions && cloudTransactions.length > 0) {
+        setTransactions((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudTransactions,
+            (t) => parseTimestampMs(t.date)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+          mirrorLocalState('accessories_transactions', merged);
+          addedOrUpdatedFromSecondary.forEach((t) => {
+            if (t.type === 'sale' || t.type === 'warranty_claim') {
+              DbRepository.recordSaleTransaction(t, undefined, false).catch(console.error);
+            } else {
+              DbRepository.recordProcurementTransaction(t, false).catch(console.error);
+            }
+          });
+          return merged;
+        });
+      }
+
+      if (cloudFrpRecords && cloudFrpRecords.length > 0) {
+        setFrpRecords((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudFrpRecords,
+            (r) => parseTimestampMs(r.date)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+          addedOrUpdatedFromSecondary.forEach((f) => DbRepository.saveFrpRecord(f, false).catch(console.error));
+          return merged;
+        });
+      }
+
+      if (cloudKhataParties && cloudKhataParties.length > 0) {
+        setKhataParties((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudKhataParties,
+            (p) => parseTimestampMs(p.updatedAt)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          merged.sort((a, b) => parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt));
+          mirrorLocalState('accessories_khata_parties', merged);
+          addedOrUpdatedFromSecondary.forEach((kp) => DbRepository.saveKhataParty(kp).catch(console.error));
+          return merged;
+        });
+      }
+
+      if (cloudKhataEntries && cloudKhataEntries.length > 0) {
+        setKhataEntries((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudKhataEntries,
+            (e) => parseTimestampMs(e.date)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+          mirrorLocalState('accessories_khata_entries', merged);
+          addedOrUpdatedFromSecondary.forEach((ke) => DbRepository.saveKhataEntry(ke).catch(console.error));
+          return merged;
+        });
+      }
+
+      if (cloudShopExpenses && cloudShopExpenses.length > 0) {
+        setShopExpenses((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudShopExpenses,
+            (e) => parseTimestampMs(e.date)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
+          mirrorLocalState('accessories_shop_expenses', merged);
+          addedOrUpdatedFromSecondary.forEach((ex) => DbRepository.saveShopExpense(ex).catch(console.error));
+          return merged;
+        });
+      }
+
+      if (cloudGallaClosings && cloudGallaClosings.length > 0) {
+        setGallaClosings((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudGallaClosings,
+            (c) => parseTimestampMs(c.closedAt)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          merged.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+          mirrorLocalState('accessories_galla_closings', merged);
+          addedOrUpdatedFromSecondary.forEach((gc) => DbRepository.saveGallaClosing(gc).catch(console.error));
+          return merged;
+        });
+      }
+
+      if (cloudRepairJobs && cloudRepairJobs.length > 0) {
+        setRepairJobs((prev) => {
+          const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
+            prev,
+            cloudRepairJobs,
+            (j) => parseTimestampMs(j.updatedAt || j.createdAt)
+          );
+          if (addedOrUpdatedFromSecondary.length === 0) return prev;
+          merged.sort((a, b) => parseTimestampMs(b.createdAt) - parseTimestampMs(a.createdAt));
+          mirrorLocalState('accessories_repair_jobs', merged);
+          addedOrUpdatedFromSecondary.forEach((rj) => DbRepository.saveRepairJob(rj).catch(console.error));
+          return merged;
+        });
+      }
+
+      if (cloudShopProfile && cloudShopProfile.shopName?.trim()) {
+        setShopProfileState((prev) => {
+          const isLocalDefault =
+            prev.shopName === DEFAULT_SHOP_PROFILE.shopName &&
+            !prev.upiId &&
+            prev.phone === DEFAULT_SHOP_PROFILE.phone;
+          if (!isLocalDefault) return prev;
+          const mergedProfile: ShopProfile = {
+            ...DEFAULT_SHOP_PROFILE,
+            ...cloudShopProfile
+          };
+          setShopUpiIdState(mergedProfile.upiId || '');
+          mirrorLocalState('accessories_shop_profile', mergedProfile);
+          DbRepository.setShopProfile(mergedProfile).catch(console.error);
+          return mergedProfile;
+        });
+      }
+
+      refreshDbStats();
+      return true;
+    } catch (err) {
+      console.error('Non-destructive cloud merge error:', err);
+      return false;
+    }
+  }, [refreshDbStats]);
 
   return {
     categories,
@@ -2109,6 +2486,7 @@ export function useStorage(
     updateShopUpiId,
     updateShopProfile,
     restoreDatabase,
+    mergeCloudData,
     isSynced,
     isDbInitialized,
     markAsSynced,

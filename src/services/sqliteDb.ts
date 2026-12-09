@@ -452,18 +452,14 @@ class SqliteEngine {
     return this.initPromise;
   }
 
-  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistChain: Promise<void> = Promise.resolve();
   private unloadAttached = false;
 
   private attachUnloadFlush(): void {
     if (this.unloadAttached || typeof window === 'undefined') return;
     this.unloadAttached = true;
     const flushNow = () => {
-      if (this.persistTimer) {
-        clearTimeout(this.persistTimer);
-        this.persistTimer = null;
-        void this.persist();
-      }
+      void this.persist();
     };
     window.addEventListener('pagehide', flushNow);
     window.addEventListener('beforeunload', flushNow);
@@ -471,13 +467,7 @@ class SqliteEngine {
 
   private schedulePersist(): void {
     if (this.isElectron || !this.db) return;
-    if (this.persistTimer) {
-      clearTimeout(this.persistTimer);
-    }
-    this.persistTimer = setTimeout(() => {
-      this.persistTimer = null;
-      void this.persist();
-    }, 150);
+    void this.persist();
   }
 
   private async runMigrations(): Promise<boolean> {
@@ -528,21 +518,22 @@ class SqliteEngine {
       return;
     }
     if (!this.db) return;
-    if (this.persistTimer) {
-      clearTimeout(this.persistTimer);
-      this.persistTimer = null;
-    }
 
-    try {
-      const data = this.db.export();
-      await setIndexedDBItem(SQLITE_BINARY_STORAGE_KEY, data);
-    } catch (err) {
-      console.warn('Failed to save SQLite binary snapshot to IndexedDB:', err);
-    }
+    this.persistChain = this.persistChain.then(async () => {
+      if (!this.db) return;
+      try {
+        const data = this.db.export();
+        await setIndexedDBItem(SQLITE_BINARY_STORAGE_KEY, data);
+      } catch (err) {
+        console.warn('Failed to save SQLite binary snapshot to IndexedDB:', err);
+      }
+    });
+
+    return this.persistChain;
   }
 
   /**
-   * Execute raw SQL statements (DDL / DML)
+   * Execute raw SQL statements (DDL / DML) and flush immediately to IndexedDB
    */
   public async run(sql: string, params?: any[]): Promise<void> {
     await this.init();
@@ -553,7 +544,7 @@ class SqliteEngine {
 
     if (!this.db) throw new Error('Database not initialized');
     this.db.run(sql, params);
-    this.schedulePersist();
+    await this.persist();
   }
 
   /**

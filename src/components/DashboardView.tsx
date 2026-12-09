@@ -2704,9 +2704,6 @@ _Visit again soon!_`;
                           </div>
                           <div className="text-right flex-shrink-0">
                             <p className="font-mono font-bold text-[#2DD4BF]">{formatCurrency(p.recommendedSellPrice)}</p>
-                            {isAdmin && (
-                              <p className="text-[8px] text-gray-500">Cost: {formatCurrency(p.purchaseCost)}</p>
-                            )}
                           </div>
                         </button>
 
@@ -2737,21 +2734,11 @@ _Visit again soon!_`;
 
           {selectedProduct && (
             <div className="bg-[#0F1117]/80 rounded-xl p-3 border border-[#202533] space-y-2.5">
-              {/* Product Specifications & Guardrails */}
+              {/* Product Specifications & Guardrails (Purchase Cost hidden on counter POS — visible in Inventory only) */}
               <div className="grid grid-cols-2 gap-2 text-xs">
-                {isAdmin && (
-                  <div>
-                    <span className="text-gray-500 block">Unit Cost:</span>
-                    <span className="font-mono text-white">{formatCurrency(selectedProduct.purchaseCost)}</span>
-                  </div>
-                )}
-                <div>
-                  <span className="text-gray-500 block">Secure Floor (Min):</span>
-                  <span className="font-mono text-[#EF4444] font-semibold">{formatCurrency(priceFloor)}</span>
-                </div>
                 <div>
                   <span className="text-gray-500 block">Recommended Price:</span>
-                  <span className="font-mono text-[#2DD4BF]">{formatCurrency(selectedProduct.recommendedSellPrice)}</span>
+                  <span className="font-mono text-[#2DD4BF] font-semibold">{formatCurrency(selectedProduct.recommendedSellPrice)}</span>
                 </div>
                 <div>
                   <span className="text-gray-500 block">In Stock:</span>
@@ -2759,6 +2746,12 @@ _Visit again soon!_`;
                     {selectedProduct.quantity} units
                   </span>
                 </div>
+                {selectedProduct.minSellPrice !== null && selectedProduct.minSellPrice !== undefined && (
+                  <div className="col-span-2">
+                    <span className="text-gray-500 block">Min Sell Floor:</span>
+                    <span className="font-mono text-[#EF4444] font-semibold">{formatCurrency(selectedProduct.minSellPrice)}</span>
+                  </div>
+                )}
               </div>
 
               {/* SMART INFO FOR DIRECT MATCH (CASE A) */}
@@ -2820,19 +2813,11 @@ _Visit again soon!_`;
                 </div>
               </div>
 
-              {/* REAL-TIME DRAFT VALUES PANEL */}
+              {/* REAL-TIME DRAFT VALUES PANEL (Revenue only — keeps purchase cost & margin private from counter view) */}
               {!isBelowFloor && !isOutOfStock && !isInvalidQty && (
                 <div className="bg-[#2DD4BF]/5 border border-[#2DD4BF]/20 rounded-lg p-2 flex justify-between items-center text-xs">
-                  <div>
-                    <span className="text-gray-400">Est. Revenue:</span>
-                    <span className="font-mono text-white ml-1.5 font-semibold">{formatCurrency(terminalDraft.revenue)}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400">Profit:</span>
-                    <span className={`font-mono ml-1.5 font-bold ${terminalDraft.profit >= 0 ? 'text-[#2DD4BF]' : 'text-[#EF4444]'}`}>
-                      {formatCurrency(terminalDraft.profit)} ({terminalDraft.margin.toFixed(0)}%)
-                    </span>
-                  </div>
+                  <span className="text-gray-400">Item Total ({saleQty} × {formatCurrency(parseFloat(salePriceInput) || 0)}):</span>
+                  <span className="font-mono text-[#2DD4BF] font-bold">{formatCurrency(terminalDraft.revenue)}</span>
                 </div>
               )}
 
@@ -2844,7 +2829,7 @@ _Visit again soon!_`;
                     <div>
                       <p className="font-semibold">Secured Floor Breach Alert</p>
                       <p className="text-[11px] text-gray-300 mt-0.5">
-                        Selling below ₹{priceFloor} is prohibited. Set a price equal or greater than the cost/floor limit to complete this order.
+                        Entered sale price is below the allowed minimum price limit. Please increase the selling price to continue.
                       </p>
                     </div>
                   </div>
@@ -3181,7 +3166,7 @@ _Visit again soon!_`;
                     <div>
                       <p className="text-xs font-semibold text-white">{p.name}</p>
                       <p className="text-[10px] font-mono text-gray-400">
-                        SKU: {p.sku}{isAdmin ? ` | Cost: ${formatCurrency(p.purchaseCost)}` : ''}
+                        SKU: {p.sku}
                       </p>
                     </div>
                   </div>

@@ -195,6 +195,7 @@ export default function App() {
     updateRepairJob,
     deleteRepairJob,
     restoreDatabase,
+    mergeCloudData,
     isDbInitialized,
     markAsSynced,
     snapshots,
@@ -222,35 +223,34 @@ export default function App() {
     fbCategoriesLoaded
   );
 
-  // --- AUTO-PULL ON LOGIN (Runs ONCE per authenticated login when local SQLite is genuinely empty) ---
-  const hasAutoPulledForUidRef = useRef<string | null>(null);
+  // --- SAFE NON-DESTRUCTIVE AUTO-MERGE ON LOGIN (Never overwrites newer or unsynced local data) ---
+  const hasAutoMergedForUidRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!user) {
-      hasAutoPulledForUidRef.current = null;
+    if (!user || user.isAnonymous) {
+      hasAutoMergedForUidRef.current = null;
       return;
     }
     if (!isDbInitialized || !dbLoaded || fbLoading) return;
-    if (hasAutoPulledForUidRef.current === user.uid) return;
+    if (hasAutoMergedForUidRef.current === user.uid) return;
 
-    // Mark checked for this login session so deleting the last product later NEVER resurrects it from cloud cache
-    hasAutoPulledForUidRef.current = user.uid;
+    hasAutoMergedForUidRef.current = user.uid;
 
-    const isLocalEmpty =
-      products.length === 0 &&
-      categories.length <= DEFAULT_CATEGORIES.length &&
-      frpRecords.length <= 2 &&
-      repairJobs.length === 0;
     const hasCloudData =
       fbCategories.length > 0 ||
       fbProducts.length > 0 ||
+      fbTransactions.length > 0 ||
       (fbFrpRecords && fbFrpRecords.length > 0) ||
       (fbKhataParties && fbKhataParties.length > 0) ||
-      (fbRepairJobs && fbRepairJobs.length > 0);
+      (fbKhataEntries && fbKhataEntries.length > 0) ||
+      (fbShopExpenses && fbShopExpenses.length > 0) ||
+      (fbGallaClosings && fbGallaClosings.length > 0) ||
+      (fbRepairJobs && fbRepairJobs.length > 0) ||
+      !!fbShopProfile;
 
-    if (isLocalEmpty && hasCloudData) {
-      console.log("Auto-restoring from cloud...");
-      restoreDatabase(
+    if (hasCloudData) {
+      console.log('Merging cloud records safely into local storage...');
+      mergeCloudData(
         fbCategories,
         fbProducts,
         fbTransactions,
@@ -259,7 +259,8 @@ export default function App() {
         fbKhataEntries,
         fbShopExpenses,
         fbGallaClosings,
-        fbRepairJobs
+        fbRepairJobs,
+        fbShopProfile
       );
     }
   }, [
@@ -276,15 +277,13 @@ export default function App() {
     fbShopExpenses,
     fbGallaClosings,
     fbRepairJobs,
-    products.length,
-    categories.length,
-    frpRecords.length,
-    repairJobs.length,
-    restoreDatabase
+    fbShopProfile,
+    mergeCloudData
   ]);
 
   // --- DISASTER RECOVERY & SAFETY MONITORING ---
   useEffect(() => {
+    if (!isDbInitialized) return;
     let cancelled = false;
     const productsEmpty = products.length === 0;
     const transactionsEmpty = transactions.length === 0;
@@ -445,6 +444,205 @@ export default function App() {
 
   // --- REAL-TIME CLOUD SYNC STATE ---
   const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [reconnectTrigger, setReconnectTrigger] = useState<number>(0);
+  const autoSyncInFlightRef = useRef<boolean>(false);
+  const lastAutoSyncSigRef = useRef<string>('');
+  const prevAuthUidRef = useRef<string | null>(null);
+
+  // Trigger automatic scan & sync whenever browser comes back online
+  useEffect(() => {
+    const handleOnline = () => {
+      lastAutoSyncSigRef.current = '';
+      setReconnectTrigger((c) => c + 1);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
+
+  // Reset sync signature whenever the authenticated Google user changes (login/logout)
+  useEffect(() => {
+    const nextUid = user && !user.isAnonymous ? user.uid : null;
+    if (prevAuthUidRef.current !== nextUid) {
+      prevAuthUidRef.current = nextUid;
+      lastAutoSyncSigRef.current = '';
+    }
+  }, [user]);
+
+  // --- AUTOMATIC SCAN & SYNC ON LOGIN OR RECONNECT ---
+  useEffect(() => {
+    if (!user || user.isAnonymous || !isDbInitialized || !dbLoaded || fbLoading || !isOnline) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (autoSyncInFlightRef.current) return;
+
+    const toMs = (v?: string) => {
+      if (!v) return 0;
+      const ms = Date.parse(v);
+      return Number.isFinite(ms) ? ms : 0;
+    };
+
+    const fbCatMap = new Map<string, (typeof fbCategories)[number]>();
+    fbCategories.forEach((c) => fbCatMap.set(c.key, c));
+    const missingOrModifiedCategories = categories.filter((c) => {
+      const fc = fbCatMap.get(c.key);
+      if (!fc) return true;
+      return (
+        fc.name !== c.name ||
+        fc.icon !== c.icon ||
+        fc.gradientFrom !== c.gradientFrom ||
+        fc.gradientTo !== c.gradientTo
+      );
+    });
+
+    const fbProdMap = new Map<string, (typeof fbProducts)[number]>();
+    fbProducts.forEach((p) => fbProdMap.set(p.id, p));
+    const missingOrModifiedProducts = products.filter((p) => {
+      const fp = fbProdMap.get(p.id);
+      if (!fp) return true;
+      const localTs = toMs(p.lastUpdated);
+      const cloudTs = toMs(fp.lastUpdated);
+      if (localTs > cloudTs) return true;
+      if (localTs === cloudTs) {
+        return (
+          fp.quantity !== p.quantity ||
+          fp.purchaseCost !== p.purchaseCost ||
+          fp.recommendedSellPrice !== p.recommendedSellPrice ||
+          fp.name !== p.name ||
+          fp.categoryKey !== p.categoryKey
+        );
+      }
+      return false;
+    });
+
+    const fbTxIds = new Set(fbTransactions.map((t) => t.id));
+    const missingTransactions = transactions.filter((t) => !fbTxIds.has(t.id));
+
+    const fbFrpIds = new Set((fbFrpRecords || []).map((r) => r.id));
+    const missingFrpRecords = frpRecords.filter((r) => !fbFrpIds.has(r.id));
+
+    const fbPartyMap = new Map<string, (typeof khataParties)[number]>();
+    (fbKhataParties || []).forEach((p) => fbPartyMap.set(p.id, p));
+    const missingOrModifiedKhataParties = khataParties.filter((p) => {
+      const fp = fbPartyMap.get(p.id);
+      return !fp || toMs(p.updatedAt) > toMs(fp.updatedAt);
+    });
+
+    const fbEntryIds = new Set((fbKhataEntries || []).map((e) => e.id));
+    const missingKhataEntries = khataEntries.filter((e) => !fbEntryIds.has(e.id));
+
+    const fbExpIds = new Set((fbShopExpenses || []).map((e) => e.id));
+    const missingShopExpenses = shopExpenses.filter((e) => !fbExpIds.has(e.id));
+
+    const fbGallaMap = new Map<string, (typeof gallaClosings)[number]>();
+    (fbGallaClosings || []).forEach((g) => fbGallaMap.set(g.id, g));
+    const missingOrModifiedGallaClosings = gallaClosings.filter((g) => {
+      const fg = fbGallaMap.get(g.id);
+      return !fg || toMs(g.closedAt) > toMs(fg.closedAt);
+    });
+
+    const fbJobMap = new Map<string, (typeof repairJobs)[number]>();
+    (fbRepairJobs || []).forEach((j) => fbJobMap.set(j.id, j));
+    const missingOrModifiedRepairJobs = repairJobs.filter((j) => {
+      const fj = fbJobMap.get(j.id);
+      return !fj || toMs(j.updatedAt || j.createdAt) > toMs(fj.updatedAt || fj.createdAt);
+    });
+
+    const needsProfileSync =
+      !!shopProfile?.shopName?.trim() &&
+      (!fbShopProfile ||
+        fbShopProfile.shopName !== shopProfile.shopName ||
+        fbShopProfile.upiId !== shopProfile.upiId ||
+        fbShopProfile.phone !== shopProfile.phone ||
+        fbShopProfile.address !== shopProfile.address);
+
+    const totalPending =
+      missingOrModifiedCategories.length +
+      missingOrModifiedProducts.length +
+      missingTransactions.length +
+      missingFrpRecords.length +
+      missingOrModifiedKhataParties.length +
+      missingKhataEntries.length +
+      missingShopExpenses.length +
+      missingOrModifiedGallaClosings.length +
+      missingOrModifiedRepairJobs.length +
+      (needsProfileSync ? 1 : 0);
+
+    if (totalPending === 0) return;
+
+    const diffSig = [
+      user.uid,
+      reconnectTrigger,
+      missingOrModifiedCategories.map((c) => c.key).join(','),
+      missingOrModifiedProducts.map((p) => `${p.id}:${p.lastUpdated}`).join(','),
+      missingTransactions.map((t) => t.id).join(','),
+      missingFrpRecords.map((r) => r.id).join(','),
+      missingOrModifiedKhataParties.map((p) => `${p.id}:${p.updatedAt}`).join(','),
+      missingKhataEntries.map((e) => e.id).join(','),
+      missingShopExpenses.map((e) => e.id).join(','),
+      missingOrModifiedGallaClosings.map((g) => `${g.id}:${g.closedAt}`).join(','),
+      missingOrModifiedRepairJobs.map((j) => `${j.id}:${j.updatedAt}`).join(','),
+      needsProfileSync ? shopProfile.shopName : ''
+    ].join('|');
+
+    if (lastAutoSyncSigRef.current === diffSig) return;
+    lastAutoSyncSigRef.current = diffSig;
+    autoSyncInFlightRef.current = true;
+
+    (async () => {
+      try {
+        setCloudSyncState('syncing');
+        await pushLocalToCloud(
+          missingOrModifiedCategories,
+          missingOrModifiedProducts,
+          missingTransactions,
+          missingFrpRecords,
+          missingOrModifiedKhataParties,
+          missingKhataEntries,
+          missingShopExpenses,
+          missingOrModifiedGallaClosings,
+          missingOrModifiedRepairJobs,
+          needsProfileSync ? shopProfile : undefined
+        );
+        markAsSynced();
+        setCloudSyncState('synced');
+        setTimeout(() => setCloudSyncState('idle'), 2000);
+      } catch (err) {
+        console.warn('Automatic offline-to-cloud scan & sync deferred:', err);
+        lastAutoSyncSigRef.current = '';
+        setCloudSyncState('idle');
+      } finally {
+        autoSyncInFlightRef.current = false;
+      }
+    })();
+  }, [
+    user,
+    isDbInitialized,
+    dbLoaded,
+    fbLoading,
+    isOnline,
+    reconnectTrigger,
+    categories,
+    products,
+    transactions,
+    frpRecords,
+    khataParties,
+    khataEntries,
+    shopExpenses,
+    gallaClosings,
+    repairJobs,
+    shopProfile,
+    fbCategories,
+    fbProducts,
+    fbTransactions,
+    fbFrpRecords,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    fbRepairJobs,
+    fbShopProfile,
+    pushLocalToCloud,
+    markAsSynced
+  ]);
 
   const handleLoginClick = async () => {
     if (!isConfigured) {
