@@ -684,6 +684,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           gradientFrom: gradient.from,
           gradientTo: gradient.to
         });
+        notify(`Category "${catName.trim()}" updated and synced.`, 'success');
         setStatusMessage(`Category "${catName}" successfully updated!`);
         setTimeout(() => setStatusMessage(''), 3000);
       }
@@ -696,6 +697,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         setCatName('');
         setProdCategory(newCat.key);
         setIsCatFormOpen(false);
+        notify(`Category "${newCat.name}" saved to inventory & cloud.`, 'success');
         setStatusMessage(`Category "${newCat.name}" successfully integrated!`);
         setTimeout(() => setStatusMessage(''), 3000);
       }

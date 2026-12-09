@@ -94,9 +94,10 @@ export async function setIndexedDBItem(key: string, value: any): Promise<boolean
     return new Promise((resolve) => {
       const tx = db.transaction(STORE_DATA, 'readwrite');
       const store = tx.objectStore(STORE_DATA);
-      const req = store.put({ key, value, updatedAt: new Date().toISOString() });
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
+      store.put({ key, value, updatedAt: new Date().toISOString() });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     });
   } catch (err) {
     console.warn('IndexedDB write error:', err);

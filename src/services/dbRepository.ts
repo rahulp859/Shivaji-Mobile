@@ -65,6 +65,7 @@ export class DbRepository {
          updated_at = excluded.updated_at;`,
       [cat.key, cat.name, cat.icon, cat.gradientFrom, cat.gradientTo, now, now]
     );
+    await sqliteDb.persist();
   }
 
   static async updateCategory(key: string, updates: Partial<Category>): Promise<void> {
@@ -89,6 +90,7 @@ export class DbRepository {
         key
       ]
     );
+    await sqliteDb.persist();
   }
 
   static async deleteCategory(key: string): Promise<void> {

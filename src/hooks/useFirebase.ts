@@ -120,6 +120,18 @@ export function useFirebase() {
     getRedirectResult(auth)
       .then((result) => {
         if (result && result.user) {
+          setLoadedQueries({
+            categories: false,
+            products: false,
+            transactions: false,
+            frpRecords: false,
+            khataParties: false,
+            khataEntries: false,
+            shopExpenses: false,
+            gallaClosings: false,
+            repairJobs: false,
+            shopProfile: false
+          });
           setUser(result.user);
           setAuthError(null);
         }
@@ -133,6 +145,18 @@ export function useFirebase() {
 
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       if (u && !u.isAnonymous) {
+        setLoadedQueries({
+          categories: false,
+          products: false,
+          transactions: false,
+          frpRecords: false,
+          khataParties: false,
+          khataEntries: false,
+          shopExpenses: false,
+          gallaClosings: false,
+          repairJobs: false,
+          shopProfile: false
+        });
         setUser(u);
       } else {
         // Operate locally with SQLite when signed out (Anonymous Auth is disabled in Firebase Console)
@@ -197,6 +221,18 @@ export function useFirebase() {
     }
 
     setLoading(true);
+    setLoadedQueries({
+      categories: false,
+      products: false,
+      transactions: false,
+      frpRecords: false,
+      khataParties: false,
+      khataEntries: false,
+      shopExpenses: false,
+      gallaClosings: false,
+      repairJobs: false,
+      shopProfile: false
+    });
 
     // Queries scoped to the active authenticated user with safe upper bounds
     const activeUserId = user.uid;
@@ -220,8 +256,12 @@ export function useFirebase() {
         const data = docSnap.data() as Category;
         const rawKey = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
         items.push({
-          ...data,
-          key: data.key || rawKey
+          key: data.key || rawKey,
+          name: data.name || rawKey,
+          icon: data.icon || 'Layers',
+          gradientFrom: data.gradientFrom || '#5B8DEF',
+          gradientTo: data.gradientTo || '#2DD4BF',
+          userId: data.userId || activeUserId
         });
       });
       setFbCategories(items);
@@ -522,10 +562,19 @@ export function useFirebase() {
 
       // 1. Categories
       localCategories.forEach((cat) => {
-        const docId = `${activeUserId}_${cat.key}`;
+        const cleanKey = String(cat.key || '').trim().slice(0, 80);
+        if (!cleanKey) return;
+        const docId = `${activeUserId}_${cleanKey}`;
         operations.push({
           ref: doc(db, 'categories', docId),
-          data: cleanFirestoreData({ ...cat, userId: activeUserId })
+          data: {
+            key: cleanKey,
+            name: String(cat.name || cleanKey).trim().slice(0, 100),
+            icon: String(cat.icon || 'Layers').trim().slice(0, 60),
+            gradientFrom: String(cat.gradientFrom || '#5B8DEF').trim().slice(0, 32),
+            gradientTo: String(cat.gradientTo || '#2DD4BF').trim().slice(0, 32),
+            userId: activeUserId
+          }
         });
       });
 
