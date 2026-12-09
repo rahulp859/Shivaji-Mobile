@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Product, Category, MOBILE_BRANDS, FOLDER_QUALITIES, FolderVariant, Transaction } from '../types';
+import { Product, Category, MOBILE_BRANDS, FOLDER_QUALITIES, GLASS_TYPES, FolderVariant, Transaction } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { 
   Search, 
@@ -18,8 +18,11 @@ import {
   Headphones,
   Smartphone,
   ChevronDown,
+  ChevronUp,
   Database,
-  ScanBarcode
+  ScanBarcode,
+  Shield,
+  Box
 } from 'lucide-react';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { useAppDialog } from './AppDialogProvider';
@@ -40,6 +43,7 @@ interface InventoryViewProps {
 }
 
 const NATIVE_ICONS = [
+  { name: 'Shield', label: 'Tempered Glass Shield' },
   { name: 'Zap', label: 'Charger Zap' },
   { name: 'Cable', label: 'Cable Wired' },
   { name: 'Headphones', label: 'Headphones/Audio' },
@@ -185,8 +189,43 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [prodCompatibility, setProdCompatibility] = useState<string>('');
   const [prodVariants, setProdVariants] = useState<FolderVariant[]>([]);
 
+  // Universal Fitting / Tempered Glass & Rack states
+  const [prodBoxCode, setProdBoxCode] = useState<string>('');
+  const [prodGlassType, setProdGlassType] = useState<string>('');
+  const [prodCompatibleModels, setProdCompatibleModels] = useState<string>('');
+  const [expandedCompatIds, setExpandedCompatIds] = useState<Record<string, boolean>>({});
+
   const [statusMessage, setStatusMessage] = useState<string>('');
   const formDrawerRef = useRef<HTMLDivElement | null>(null);
+
+  const parseCompatibleModelsList = (rawText?: string, compatArr?: string[]): string[] => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    const pushModel = (item: string) => {
+      const cleaned = item.trim();
+      if (!cleaned) return;
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(cleaned);
+      }
+    };
+    if (rawText) {
+      rawText.split(/[,\n;]+/).forEach(pushModel);
+    }
+    if (Array.isArray(compatArr)) {
+      compatArr.forEach(pushModel);
+    }
+    return result;
+  };
+
+  const isUniversalFittingCategory = (catKey: string): boolean => {
+    const norm = (catKey || '').toLowerCase();
+    if (norm === 'tempered_glass' || norm === 'folder' || norm === 'cover') return true;
+    const cat = categories.find((c) => c.key === catKey);
+    const catName = (cat?.name || '').toLowerCase();
+    return catName.includes('tempered') || catName.includes('glass');
+  };
 
   const escapeRegExp = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -333,6 +372,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setProdBrand(brand);
     setProdPrimaryModel(primaryModel);
     setProdCompatibility(compatModels.join(', '));
+    setProdBoxCode('');
+    setProdGlassType('');
+    setProdCompatibleModels(compatModels.join(', '));
     // Pre-fill default folder qualities with zero stock to let them easily edit
     const defaultVariants: FolderVariant[] = [
       { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
@@ -371,7 +413,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       setIsFolder(selectedProductForEdit.isFolder || false);
       setProdBrand(selectedProductForEdit.brand || MOBILE_BRANDS[0]);
       setProdPrimaryModel(selectedProductForEdit.primaryModel || '');
-      setProdCompatibility(selectedProductForEdit.compatibility?.join(', ') || '');
+      const mergedModelsText = selectedProductForEdit.compatibleModels || selectedProductForEdit.compatibility?.join(', ') || '';
+      setProdCompatibility(mergedModelsText);
+      setProdCompatibleModels(mergedModelsText);
+      setProdBoxCode(selectedProductForEdit.boxCode || '');
+      setProdGlassType(selectedProductForEdit.glassType || '');
       setProdVariants((selectedProductForEdit.variants || []).map((v) => ({ ...v })));
       setIsFormOpen(true);
       setIsRestockOpen(false);
@@ -381,21 +427,39 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   // Open Add Form cleanly
   const openAddForm = () => {
+    const initialCat =
+      selectedCategoryKey !== 'all'
+        ? selectedCategoryKey
+        : (categories[0]?.key || 'charger');
+    const startAsFolder = initialCat === 'folder';
+    const isTempered = initialCat === 'tempered_glass';
+
     setEditingId(null);
     setProdName('');
     setProdSku(`SKU-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
-    setProdCategory(categories[0]?.key || 'charger');
-    setProdQuantity('10');
-    setProdCost('150');
+    setProdCategory(initialCat);
+    setProdQuantity(isTempered ? '20' : '10');
+    setProdCost(isTempered ? '25' : '150');
     setProdMinPrice('');
-    setProdRecPrice('299');
+    setProdRecPrice(isTempered ? '100' : '299');
     setProdWarranty('');
-    setIsFolder(false);
+    setIsFolder(startAsFolder);
     setProdBrand(MOBILE_BRANDS[0]);
     setProdPrimaryModel('');
     setProdCompatibility('');
-    setProdVariants([]);
+    setProdBoxCode('');
+    setProdGlassType(isTempered ? GLASS_TYPES[0] : '');
+    setProdCompatibleModels('');
+    setProdVariants(
+      startAsFolder
+        ? [
+            { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
+            { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
+          ]
+        : []
+    );
     setIsFormOpen(true);
+    scrollFormIntoView();
     if (clearSelectedProductForEdit) clearSelectedProductForEdit();
   };
 
@@ -534,10 +598,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const parsedRecPrice = parseFloat(prodRecPrice) || 0;
     const parsedWarranty = prodWarranty.trim() !== '' ? parseInt(prodWarranty) : 0;
 
-    const compatibilityArray = prodCompatibility
-      .split(',')
-      .map(s => s.trim())
-      .filter(s => s !== '');
+    const effectiveCategoryKey = isFolder ? 'folder' : prodCategory;
+    const showUniversalFields = isUniversalFittingCategory(effectiveCategoryKey);
+    const parsedCompatibleModels = parseCompatibleModelsList(
+      prodCompatibleModels.trim() ? prodCompatibleModels : prodCompatibility
+    );
+    const cleanBoxCode = showUniversalFields && prodBoxCode.trim() ? prodBoxCode.trim().toUpperCase().slice(0, 40) : undefined;
+    const cleanGlassType = showUniversalFields && prodGlassType.trim() ? prodGlassType.trim().slice(0, 80) : undefined;
+    const cleanCompatibleModelsStr =
+      showUniversalFields && parsedCompatibleModels.length > 0
+        ? parsedCompatibleModels.join(', ').slice(0, 2000)
+        : undefined;
 
     const cleanVariants = prodVariants.map((v) => ({
       ...v,
@@ -563,7 +634,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const productData: Omit<Product, 'id' | 'lastUpdated'> = {
       name: finalName,
       sku: finalSku,
-      categoryKey: isFolder ? 'folder' : prodCategory,
+      categoryKey: effectiveCategoryKey,
       quantity: finalQuantity,
       purchaseCost: finalCost,
       minSellPrice: minPriceValue,
@@ -572,8 +643,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       isFolder,
       brand: isFolder ? prodBrand : undefined,
       primaryModel: isFolder ? prodPrimaryModel.trim() : undefined,
-      compatibility: isFolder ? compatibilityArray : undefined,
-      variants: isFolder ? cleanVariants : undefined
+      compatibility: showUniversalFields && parsedCompatibleModels.length > 0 ? parsedCompatibleModels : undefined,
+      variants: isFolder ? cleanVariants : undefined,
+      boxCode: cleanBoxCode,
+      glassType: cleanGlassType,
+      compatibleModels: cleanCompatibleModelsStr
     };
 
     if (editingId) {
@@ -641,15 +715,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   }, [editingId, prodName, prodCategory, isFolder, products]);
 
   const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
-      // Alphanumeric query search matching Name, SKU, and Category
-      const matchQuery = 
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.sku.toLowerCase().includes(searchQuery.toLowerCase());
-
       const matchCategory = selectedCategoryKey === 'all' || p.categoryKey === selectedCategoryKey;
+      if (!matchCategory) return false;
+      if (!q) return true;
 
-      return matchQuery && matchCategory;
+      const modelsList = parseCompatibleModelsList(p.compatibleModels, p.compatibility);
+      const matchQuery =
+        p.name.toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.boxCode || '').toLowerCase().includes(q) ||
+        (p.glassType || '').toLowerCase().includes(q) ||
+        (p.brand || '').toLowerCase().includes(q) ||
+        (p.primaryModel || '').toLowerCase().includes(q) ||
+        (p.compatibleModels || '').toLowerCase().includes(q) ||
+        modelsList.some((m) => m.toLowerCase().includes(q));
+
+      return matchQuery;
     });
   }, [products, searchQuery, selectedCategoryKey]);
 
@@ -666,7 +749,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setIsFolder(p.isFolder || false);
     setProdBrand(p.brand && MOBILE_BRANDS.includes(p.brand) ? p.brand : (p.brand || MOBILE_BRANDS[0]));
     setProdPrimaryModel(p.primaryModel || '');
-    setProdCompatibility(p.compatibility?.join(', ') || '');
+    const mergedModelsText = p.compatibleModels || p.compatibility?.join(', ') || '';
+    setProdCompatibility(mergedModelsText);
+    setProdCompatibleModels(mergedModelsText);
+    setProdBoxCode(p.boxCode || '');
+    setProdGlassType(p.glassType || '');
     setProdVariants((p.variants || []).map((v) => ({ ...v })));
     setIsRestockOpen(false);
     setIsCategoryManagerOpen(false);
@@ -722,7 +809,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
               <input
                 type="text"
-                placeholder="Filter by Name, SKU, or Scan Barcode..."
+                placeholder="Search Name, Model (e.g. Smart 9, Itel P65), Box Code (TG-01), or SKU..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-8 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
@@ -1338,18 +1425,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   />
                 </div>
 
-                {/* COMPATIBILITY */}
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-gray-400 mb-1">Compatibility (Universal Models)</label>
-                  <input
-                    type="text"
-                    value={prodCompatibility}
-                    onChange={(e) => setProdCompatibility(e.target.value)}
-                    placeholder="Realme 5i, Realme 5s, Realme C3"
-                    className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
-                  />
-                  <p className="text-[8px] text-gray-500 mt-1 italic">Separate multiple models with commas</p>
-                </div>
+                {/* Compatibility is now handled in the unified Universal Fitting & Rack Details section below */}
 
                 {/* VARIANTS MANAGEMENT */}
                 <div className="space-y-2">
@@ -1610,6 +1686,101 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   >
                     Integrate Category (addCategoryKey)
                   </button>
+                </div>
+              </div>
+            )}
+
+            {/* UNIVERSAL GLASS / FITTING & RACK FIELDS (Tempered Glass, Folder, Cover) */}
+            {isUniversalFittingCategory(isFolder ? 'folder' : prodCategory) && (
+              <div className="bg-[#0F1117] border border-cyan-500/25 rounded-xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2 border-b border-[#202533] pb-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-[#06B6D4] to-[#3B82F6] flex items-center justify-center shrink-0">
+                      <Shield size={12} className="text-white" />
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold text-white leading-tight">
+                        Universal Fitting & Rack Details
+                      </p>
+                      <p className="text-[9px] text-gray-400">
+                        Optional box code, glass quality & universal model list for instant counter search
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-cyan-300 mb-1">
+                      Box / Rack Code (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={prodBoxCode}
+                      onChange={(e) => setProdBoxCode(e.target.value.toUpperCase())}
+                      placeholder="e.g. TG-01, TG-02, RACK-A4"
+                      maxLength={40}
+                      className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-cyan-300 mb-1">
+                      Glass Type / Quality (Optional)
+                    </label>
+                    <select
+                      value={prodGlassType}
+                      onChange={(e) => setProdGlassType(e.target.value)}
+                      className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400"
+                    >
+                      <option value="">-- Select Quality / Optional --</option>
+                      {GLASS_TYPES.map((gType) => (
+                        <option key={gType} value={gType}>
+                          {gType}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-[10px] font-mono uppercase text-cyan-300">
+                      Compatible Models (Universal Fitting List)
+                    </label>
+                    {parseCompatibleModelsList(prodCompatibleModels).length > 0 && (
+                      <span className="text-[9px] font-mono font-bold text-cyan-300 bg-cyan-500/15 border border-cyan-500/30 px-1.5 py-0.5 rounded">
+                        {parseCompatibleModelsList(prodCompatibleModels).length} models detected
+                      </span>
+                    )}
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={prodCompatibleModels}
+                    onChange={(e) => {
+                      setProdCompatibleModels(e.target.value);
+                      setProdCompatibility(e.target.value);
+                    }}
+                    placeholder="Paste comma-separated models from box, e.g. Tecno Pop 9, Spark Go 1, Infinix Hot 50 5G, Smart 9, Note 50X, Moto G 5G, Itel P65"
+                    maxLength={2000}
+                    className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 leading-relaxed resize-y"
+                  />
+                  {parseCompatibleModelsList(prodCompatibleModels).length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-2 max-h-20 overflow-y-auto pr-1">
+                      {parseCompatibleModelsList(prodCompatibleModels).slice(0, 12).map((model, idx) => (
+                        <span
+                          key={idx}
+                          className="text-[9px] font-mono bg-[#171A24] text-cyan-200 border border-cyan-500/20 px-1.5 py-0.5 rounded"
+                        >
+                          {model}
+                        </span>
+                      ))}
+                      {parseCompatibleModelsList(prodCompatibleModels).length > 12 && (
+                        <span className="text-[9px] font-mono text-gray-400 px-1.5 py-0.5">
+                          +{parseCompatibleModelsList(prodCompatibleModels).length - 12} more
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1936,84 +2107,169 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           ) : (
             filteredProducts.map((p) => {
               const cat = categories.find((c) => c.key === p.categoryKey);
+              const modelsList = parseCompatibleModelsList(p.compatibleModels, p.compatibility);
+              const normQuery = searchQuery.trim().toLowerCase();
+              const matchedModel = normQuery
+                ? modelsList.find((m) => m.toLowerCase().includes(normQuery))
+                : undefined;
+              const isBoxMatch = !!(normQuery && p.boxCode && p.boxCode.toLowerCase().includes(normQuery));
+              const isExpanded = !!expandedCompatIds[p.id];
+              const previewLimit = 5;
+              const orderedModels = matchedModel
+                ? [matchedModel, ...modelsList.filter((m) => m !== matchedModel)]
+                : modelsList;
+              const visibleModels = isExpanded ? orderedModels : orderedModels.slice(0, previewLimit);
+              const hiddenCount = Math.max(0, orderedModels.length - previewLimit);
+
               return (
-                <div key={p.id} className="p-2.5 sm:p-3 flex items-center justify-between gap-2 hover:bg-[#1D212E]/40 transition-all group border-b border-[#202533] last:border-0">
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <div 
-                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center shadow-lg flex-shrink-0"
-                      style={{ background: `linear-gradient(135deg, ${cat?.gradientFrom || '#333'}, ${cat?.gradientTo || '#555'})` }}
-                    >
-                      <CategoryIcon name={cat?.icon || 'Layers'} className="text-white" size={13} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <h5 className="text-[11px] sm:text-xs font-bold text-white truncate max-w-[155px] sm:max-w-[280px] lg:max-w-[400px]">{p.name}</h5>
-                        {p.isFolder && p.brand && (
-                          <span className="text-[8px] font-mono font-bold bg-[#2DD4BF]/10 text-[#2DD4BF] px-1.5 py-0.5 rounded border border-[#2DD4BF]/25 uppercase shrink-0">
-                            {p.brand}
-                          </span>
-                        )}
-                        <span className="text-[7px] font-mono bg-[#0F1117] px-1 py-0.5 rounded text-gray-500 border border-[#202533] uppercase hidden sm:inline shrink-0">{p.sku}</span>
+                <div key={p.id} className="p-2.5 sm:p-3 hover:bg-[#1D212E]/40 transition-all group border-b border-[#202533] last:border-0">
+                  <div className="flex items-start sm:items-center justify-between gap-2">
+                    <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+                      <div 
+                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center shadow-lg flex-shrink-0 mt-0.5 sm:mt-0"
+                        style={{ background: `linear-gradient(135deg, ${cat?.gradientFrom || '#333'}, ${cat?.gradientTo || '#555'})` }}
+                      >
+                        <CategoryIcon name={cat?.icon || 'Layers'} className="text-white" size={13} />
                       </div>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[8.5px] font-mono text-[#5B8DEF] font-medium tracking-tight">{cat?.name || 'Unsorted'}</span>
-                        <span className="text-gray-700 text-[8px]">•</span>
-                        <div className="flex items-center gap-1">
-                          <span className={`text-[8.5px] font-mono font-bold ${p.quantity < 5 ? 'text-amber-500 animate-pulse' : 'text-gray-400'}`}>
-                            {p.quantity} IN STOCK
-                          </span>
-                          {p.defectiveQuantity && p.defectiveQuantity > 0 ? (
-                            <span className="text-[7px] text-rose-500 font-bold font-mono bg-rose-500/10 px-1 rounded border border-rose-500/10">
-                              {p.defectiveQuantity} BAD ⚠️
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {p.boxCode && (
+                            <span
+                              className={`text-[9px] font-mono font-extrabold px-1.5 py-0.5 rounded-md border inline-flex items-center gap-1 uppercase shrink-0 ${
+                                isBoxMatch
+                                  ? 'bg-cyan-400 text-[#0F1117] border-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.35)]'
+                                  : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                              }`}
+                              title="Box / Rack Code"
+                            >
+                              <Box size={9} />
+                              {p.boxCode}
                             </span>
-                          ) : null}
+                          )}
+                          <h5 className="text-[11px] sm:text-xs font-bold text-white truncate max-w-[165px] sm:max-w-[280px] lg:max-w-[400px]">{p.name}</h5>
+                          {p.isFolder && p.brand && (
+                            <span className="text-[8px] font-mono font-bold bg-[#2DD4BF]/10 text-[#2DD4BF] px-1.5 py-0.5 rounded border border-[#2DD4BF]/25 uppercase shrink-0">
+                              {p.brand}
+                            </span>
+                          )}
+                          {p.glassType && (
+                            <span className="text-[8px] font-mono font-semibold bg-indigo-500/15 text-indigo-300 px-1.5 py-0.5 rounded border border-indigo-500/30 shrink-0">
+                              {p.glassType}
+                            </span>
+                          )}
+                          {matchedModel && (
+                            <span className="text-[8.5px] font-mono font-bold bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-500/40 shrink-0">
+                              ✓ Fits: {matchedModel}
+                            </span>
+                          )}
+                          <span className="text-[7px] font-mono bg-[#0F1117] px-1 py-0.5 rounded text-gray-500 border border-[#202533] uppercase hidden sm:inline shrink-0">{p.sku}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          <span className="text-[8.5px] font-mono text-[#5B8DEF] font-medium tracking-tight">{cat?.name || 'Unsorted'}</span>
+                          <span className="text-gray-700 text-[8px]">•</span>
+                          <div className="flex items-center gap-1">
+                            <span className={`text-[8.5px] font-mono font-bold ${p.quantity < 5 ? 'text-amber-500 animate-pulse' : 'text-gray-400'}`}>
+                              {p.quantity} IN STOCK
+                            </span>
+                            {p.defectiveQuantity && p.defectiveQuantity > 0 ? (
+                              <span className="text-[7px] text-rose-500 font-bold font-mono bg-rose-500/10 px-1 rounded border border-rose-500/10">
+                                {p.defectiveQuantity} BAD ⚠️
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                    <div className="text-right flex flex-col items-end mr-0.5 sm:mr-1">
-                      <span className="text-[11px] font-mono font-bold text-[#2DD4BF]">₹{Math.round(p.recommendedSellPrice)}</span>
-                      {isAdmin && (
-                        <span className="text-[8px] font-mono text-gray-500 tracking-tighter">COST: ₹{Math.round(p.purchaseCost)}</span>
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                      <div className="text-right flex flex-col items-end mr-0.5 sm:mr-1">
+                        <span className="text-[11px] font-mono font-bold text-[#2DD4BF]">₹{Math.round(p.recommendedSellPrice)}</span>
+                        {isAdmin && (
+                          <span className="text-[8px] font-mono text-gray-500 tracking-tighter">COST: ₹{Math.round(p.purchaseCost)}</span>
+                        )}
+                      </div>
+
+                      {canManage && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRestock(p)}
+                            className="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-[8.5px] font-bold font-mono px-2 py-1.5 rounded-lg border border-emerald-500/25 active:scale-95 transition-all flex items-center gap-1 shrink-0 cursor-pointer"
+                            title="Restock this product (नया स्टॉक ख़रीदें)"
+                          >
+                            <PlusCircle size={11} />
+                            <span className="hidden sm:inline">RESTOCK</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleEditClick(p)}
+                            className="p-1.5 sm:px-2 sm:py-1.5 bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/25 text-[#8AB4FF] hover:text-white rounded-lg transition-all active:scale-90 border border-[#5B8DEF]/25 flex items-center gap-1 shrink-0 cursor-pointer"
+                            title="Edit Product (संपादित करें)"
+                          >
+                            <Edit3 size={13} />
+                            <span className="hidden md:inline text-[9px] font-mono font-bold uppercase">Edit</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteClick(p.id, p.name)}
+                            className="p-1.5 sm:px-2 sm:py-1.5 bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 hover:text-rose-300 rounded-lg transition-all active:scale-90 border border-rose-500/25 flex items-center gap-1 shrink-0 cursor-pointer"
+                            title="Delete Product (हटाएं)"
+                          >
+                            <Trash2 size={13} />
+                            <span className="hidden md:inline text-[9px] font-mono font-bold uppercase">Del</span>
+                          </button>
+                        </>
                       )}
                     </div>
-
-                    {canManage && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenRestock(p)}
-                          className="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-[8.5px] font-bold font-mono px-2 py-1.5 rounded-lg border border-emerald-500/25 active:scale-95 transition-all flex items-center gap-1 shrink-0 cursor-pointer"
-                          title="Restock this product (नया स्टॉक ख़रीदें)"
-                        >
-                          <PlusCircle size={11} />
-                          <span className="hidden sm:inline">RESTOCK</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleEditClick(p)}
-                          className="p-1.5 sm:px-2 sm:py-1.5 bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/25 text-[#8AB4FF] hover:text-white rounded-lg transition-all active:scale-90 border border-[#5B8DEF]/25 flex items-center gap-1 shrink-0 cursor-pointer"
-                          title="Edit Product (संपादित करें)"
-                        >
-                          <Edit3 size={13} />
-                          <span className="hidden md:inline text-[9px] font-mono font-bold uppercase">Edit</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteClick(p.id, p.name)}
-                          className="p-1.5 sm:px-2 sm:py-1.5 bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 hover:text-rose-300 rounded-lg transition-all active:scale-90 border border-rose-500/25 flex items-center gap-1 shrink-0 cursor-pointer"
-                          title="Delete Product (हटाएं)"
-                        >
-                          <Trash2 size={13} />
-                          <span className="hidden md:inline text-[9px] font-mono font-bold uppercase">Del</span>
-                        </button>
-                      </>
-                    )}
                   </div>
+
+                  {/* COMPATIBLE MODELS PREVIEW / EXPANDABLE LIST */}
+                  {orderedModels.length > 0 && (
+                    <div className="mt-2 pl-9 sm:pl-10 flex items-center flex-wrap gap-1">
+                      <span className="text-[8px] font-mono uppercase text-gray-500 mr-0.5">
+                        Fits ({orderedModels.length}):
+                      </span>
+                      {visibleModels.map((model, idx) => {
+                        const isHit = !!(normQuery && model.toLowerCase().includes(normQuery));
+                        return (
+                          <span
+                            key={idx}
+                            className={`text-[8.5px] font-mono px-1.5 py-0.5 rounded border ${
+                              isHit
+                                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 font-bold'
+                                : 'bg-[#0F1117] text-gray-300 border-[#242A3A]'
+                            }`}
+                          >
+                            {model}
+                          </span>
+                        );
+                      })}
+                      {hiddenCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCompatIds((prev) => ({
+                              ...prev,
+                              [p.id]: !prev[p.id]
+                            }))
+                          }
+                          className="text-[8.5px] font-mono font-bold text-cyan-400 hover:text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 cursor-pointer transition-colors"
+                        >
+                          {isExpanded ? (
+                            <>
+                              Show less <ChevronUp size={9} />
+                            </>
+                          ) : (
+                            <>
+                              +{hiddenCount} more <ChevronDown size={9} />
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })

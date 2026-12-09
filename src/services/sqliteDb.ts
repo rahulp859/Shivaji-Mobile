@@ -334,6 +334,16 @@ export const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS idx_repair_jobs_phone ON repair_jobs(customer_phone);
       CREATE INDEX IF NOT EXISTS idx_repair_jobs_token ON repair_jobs(job_token);
     `
+  },
+  {
+    version: 6,
+    name: '006_add_universal_glass_columns',
+    sql: `
+      ALTER TABLE products ADD COLUMN box_code TEXT DEFAULT '';
+      ALTER TABLE products ADD COLUMN glass_type TEXT DEFAULT '';
+      ALTER TABLE products ADD COLUMN compatible_models TEXT DEFAULT '';
+      CREATE INDEX IF NOT EXISTS idx_products_box_code ON products(box_code);
+    `
   }
 ];
 

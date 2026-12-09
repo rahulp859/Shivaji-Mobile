@@ -69,6 +69,12 @@ export function deduplicateProducts(items: Product[]): Product[] {
       if (p.recommendedSellPrice) existing.recommendedSellPrice = p.recommendedSellPrice;
       if (p.minSellPrice !== undefined && p.minSellPrice !== null) existing.minSellPrice = p.minSellPrice;
       if (p.warrantyMonths !== undefined) existing.warrantyMonths = p.warrantyMonths;
+      if (p.boxCode) existing.boxCode = p.boxCode;
+      if (p.glassType) existing.glassType = p.glassType;
+      if (p.compatibleModels) existing.compatibleModels = p.compatibleModels;
+      if (p.compatibility && p.compatibility.length > 0 && (!existing.compatibility || existing.compatibility.length === 0)) {
+        existing.compatibility = [...p.compatibility];
+      }
       if (p.variants && p.variants.length > 0) {
         if (!existing.variants || existing.variants.length === 0) {
           existing.variants = [...p.variants];
@@ -199,7 +205,13 @@ export function useStorage(
         const autoCfg = await DbRepository.getAutoBackupConfig();
 
         if (isMounted) {
-          setCategories(ensureDefaultCategories(dbCats));
+          const mergedCats = ensureDefaultCategories(dbCats);
+          mergedCats.forEach((c) => {
+            if (!dbCats.some((existing) => existing.key === c.key)) {
+              DbRepository.saveCategory(c).catch(console.error);
+            }
+          });
+          setCategories(mergedCats);
           setProducts(dbProds);
           setTransactions(dbTxs);
           setFrpRecords(dbFrp);
@@ -441,6 +453,89 @@ export function useStorage(
   // ACTIONS: PRODUCTS
   // =========================================================================
 
+  const sanitizeProductForCloud = (prod: Product, uid: string) => {
+    const safeNum = (val: unknown, fallback = 0) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const payload: Record<string, any> = {
+      id: String(prod.id).slice(0, 100),
+      name: (prod.name || 'Unnamed Product').trim().slice(0, 200) || 'Unnamed Product',
+      sku: (prod.sku || '').trim().slice(0, 80),
+      categoryKey: (prod.categoryKey || 'other').trim().slice(0, 80) || 'other',
+      quantity: Math.min(1000000, Math.max(-100000, Math.round(safeNum(prod.quantity, 0)))),
+      purchaseCost: Math.min(100000000, Math.max(0, safeNum(prod.purchaseCost, 0))),
+      minSellPrice: prod.minSellPrice !== undefined && prod.minSellPrice !== null && Number.isFinite(Number(prod.minSellPrice))
+        ? Math.max(0, Number(prod.minSellPrice))
+        : null,
+      recommendedSellPrice: Math.min(100000000, Math.max(0, safeNum(prod.recommendedSellPrice, 0))),
+      lastUpdated: (prod.lastUpdated || new Date().toISOString()).slice(0, 64),
+      warrantyMonths: Math.max(0, Math.round(safeNum(prod.warrantyMonths, 0))),
+      defectiveQuantity: Math.max(0, Math.round(safeNum(prod.defectiveQuantity, 0))),
+      isFolder: !!prod.isFolder,
+      userId: uid
+    };
+
+    if (prod.boxCode && prod.boxCode.trim()) {
+      payload.boxCode = prod.boxCode.trim().slice(0, 40);
+    }
+    if (prod.glassType && prod.glassType.trim()) {
+      payload.glassType = prod.glassType.trim().slice(0, 80);
+    }
+    if (prod.compatibleModels && prod.compatibleModels.trim()) {
+      payload.compatibleModels = prod.compatibleModels.trim().slice(0, 2000);
+    }
+    if (Array.isArray(prod.compatibility) && prod.compatibility.length > 0) {
+      payload.compatibility = prod.compatibility.map((c) => String(c).trim()).filter(Boolean).slice(0, 100);
+    }
+
+    if (prod.isFolder) {
+      if (prod.brand) payload.brand = prod.brand.trim().slice(0, 80);
+      if (prod.primaryModel) payload.primaryModel = prod.primaryModel.trim().slice(0, 120);
+      if (Array.isArray(prod.variants)) {
+        payload.variants = prod.variants.slice(0, 50).map((v) => ({
+          quality: v.quality || 'OG',
+          color: (v.color || 'Black').trim().slice(0, 40),
+          costPrice: Math.max(0, safeNum(v.costPrice, 0)),
+          sellingPrice: Math.max(0, safeNum(v.sellingPrice, 0)),
+          stock: Math.max(0, Math.round(safeNum(v.stock, 0)))
+        }));
+      }
+    }
+
+    return cleanFirestoreData(payload);
+  };
+
+  const writeProductToFirestore = (
+    docId: string,
+    prod: Product,
+    uid: string,
+    opType: OperationType,
+    merge: boolean = false
+  ) => {
+    if (!db) return;
+    const fullPayload = sanitizeProductForCloud(prod, uid);
+    const ref = doc(db, 'products', docId);
+    const writePromise = merge ? setDoc(ref, fullPayload, { merge: true }) : setDoc(ref, fullPayload);
+    writePromise.catch((err: any) => {
+      const code = String(err?.code || err?.message || '').toLowerCase();
+      const hasExtendedGlassFields =
+        'boxCode' in fullPayload || 'glassType' in fullPayload || 'compatibleModels' in fullPayload;
+      if (hasExtendedGlassFields && (code.includes('permission-denied') || code.includes('permission'))) {
+        const legacyPayload = { ...fullPayload };
+        delete legacyPayload.boxCode;
+        delete legacyPayload.glassType;
+        delete legacyPayload.compatibleModels;
+        const retryPromise = merge
+          ? setDoc(ref, legacyPayload, { merge: true })
+          : setDoc(ref, legacyPayload);
+        retryPromise.catch((retryErr) => handleFirestoreError(retryErr, opType, `products/${docId}`));
+      } else {
+        handleFirestoreError(err, opType, `products/${docId}`);
+      }
+    });
+  };
+
   const addProduct = (product: Omit<Product, 'id' | 'lastUpdated'>): Product => {
     const trimmedName = product.name.trim().toLowerCase();
     const trimmedSku = product.sku ? product.sku.trim().toLowerCase() : '';
@@ -474,6 +569,9 @@ export function useStorage(
         primaryModel: product.primaryModel || existing.primaryModel,
         compatibility: product.compatibility || existing.compatibility,
         variants: product.variants || existing.variants,
+        boxCode: product.boxCode !== undefined ? product.boxCode : existing.boxCode,
+        glassType: product.glassType !== undefined ? product.glassType : existing.glassType,
+        compatibleModels: product.compatibleModels !== undefined ? product.compatibleModels : existing.compatibleModels,
         lastUpdated: new Date().toISOString()
       };
 
@@ -504,8 +602,7 @@ export function useStorage(
 
       if (isCloudAuthenticated && user && db) {
         const docId = `${user.uid}_${existing.id}`;
-        setDoc(doc(db, 'products', docId), cleanFirestoreData({ ...mergedProduct, id: existing.id, userId: user.uid }), { merge: true })
-          .catch(err => handleFirestoreError(err, OperationType.UPDATE, `products/${docId}`));
+        writeProductToFirestore(docId, { ...mergedProduct, id: existing.id }, user.uid, OperationType.UPDATE, true);
       }
 
       refreshDbStats();
@@ -543,55 +640,11 @@ export function useStorage(
 
     if (isCloudAuthenticated && user && db) {
       const docId = `${user.uid}_${newProduct.id}`;
-      setDoc(doc(db, 'products', docId), cleanFirestoreData({ ...newProduct, id: newProduct.id, userId: user.uid }), { merge: true })
-        .catch(err => handleFirestoreError(err, OperationType.CREATE, `products/${docId}`));
+      writeProductToFirestore(docId, newProduct, user.uid, OperationType.CREATE, true);
     }
 
     refreshDbStats();
     return newProduct;
-  };
-
-  const sanitizeProductForCloud = (prod: Product, uid: string) => {
-    const safeNum = (val: unknown, fallback = 0) => {
-      const n = Number(val);
-      return Number.isFinite(n) ? n : fallback;
-    };
-    const payload: Record<string, any> = {
-      id: String(prod.id).slice(0, 100),
-      name: (prod.name || 'Unnamed Product').trim().slice(0, 200) || 'Unnamed Product',
-      sku: (prod.sku || '').trim().slice(0, 80),
-      categoryKey: (prod.categoryKey || 'other').trim().slice(0, 80) || 'other',
-      quantity: Math.min(1000000, Math.max(-100000, Math.round(safeNum(prod.quantity, 0)))),
-      purchaseCost: Math.min(100000000, Math.max(0, safeNum(prod.purchaseCost, 0))),
-      minSellPrice: prod.minSellPrice !== undefined && prod.minSellPrice !== null && Number.isFinite(Number(prod.minSellPrice))
-        ? Math.max(0, Number(prod.minSellPrice))
-        : null,
-      recommendedSellPrice: Math.min(100000000, Math.max(0, safeNum(prod.recommendedSellPrice, 0))),
-      lastUpdated: (prod.lastUpdated || new Date().toISOString()).slice(0, 64),
-      warrantyMonths: Math.max(0, Math.round(safeNum(prod.warrantyMonths, 0))),
-      defectiveQuantity: Math.max(0, Math.round(safeNum(prod.defectiveQuantity, 0))),
-      isFolder: !!prod.isFolder,
-      userId: uid
-    };
-
-    if (prod.isFolder) {
-      if (prod.brand) payload.brand = prod.brand.trim().slice(0, 80);
-      if (prod.primaryModel) payload.primaryModel = prod.primaryModel.trim().slice(0, 120);
-      if (Array.isArray(prod.compatibility)) {
-        payload.compatibility = prod.compatibility.map((c) => String(c).trim()).filter(Boolean).slice(0, 100);
-      }
-      if (Array.isArray(prod.variants)) {
-        payload.variants = prod.variants.slice(0, 50).map((v) => ({
-          quality: v.quality || 'OG',
-          color: (v.color || 'Black').trim().slice(0, 40),
-          costPrice: Math.max(0, safeNum(v.costPrice, 0)),
-          sellingPrice: Math.max(0, safeNum(v.sellingPrice, 0)),
-          stock: Math.max(0, Math.round(safeNum(v.stock, 0)))
-        }));
-      }
-    }
-
-    return cleanFirestoreData(payload);
   };
 
   const updateProduct = (id: string, updatedFields: Partial<Product>) => {
@@ -611,8 +664,10 @@ export function useStorage(
     if (updatedFields.isFolder === false) {
       finalProduct.brand = undefined;
       finalProduct.primaryModel = undefined;
-      finalProduct.compatibility = undefined;
       finalProduct.variants = undefined;
+      if (updatedFields.compatibility === undefined) {
+        finalProduct.compatibility = undefined;
+      }
     }
 
     setProducts((prev) => prev.map((p) => (p.id === id ? finalProduct : p)));
@@ -622,8 +677,7 @@ export function useStorage(
 
     if (isCloudAuthenticated && user && db) {
       const docId = id.startsWith(`${user.uid}_`) ? id : `${user.uid}_${id}`;
-      setDoc(doc(db, 'products', docId), sanitizeProductForCloud(finalProduct, user.uid))
-        .catch(err => handleFirestoreError(err, OperationType.UPDATE, `products/${docId}`));
+      writeProductToFirestore(docId, finalProduct, user.uid, OperationType.UPDATE, false);
     }
 
     if (updatedFields.quantity !== undefined && updatedFields.quantity > existing.quantity) {
@@ -1617,8 +1671,9 @@ export function useStorage(
   ): boolean => {
     try {
       if (newCategories && Array.isArray(newCategories)) {
-        setCategories(newCategories.length > 0 ? newCategories : DEFAULT_CATEGORIES);
-        newCategories.forEach(c => DbRepository.saveCategory(c));
+        const mergedCats = ensureDefaultCategories(newCategories);
+        setCategories(mergedCats);
+        mergedCats.forEach(c => DbRepository.saveCategory(c));
       }
       if (newProducts && Array.isArray(newProducts)) {
         setProducts(newProducts);

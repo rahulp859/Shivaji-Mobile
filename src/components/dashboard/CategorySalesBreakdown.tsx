@@ -5,12 +5,9 @@ import {
   BarChart3,
   Calendar,
   ChevronRight,
-  ArrowLeft,
-  Package,
-  IndianRupee,
-  TrendingUp,
-  Receipt,
-  Layers
+  ChevronDown,
+  ChevronUp,
+  ArrowLeft
 } from 'lucide-react';
 
 interface CategorySalesBreakdownProps {
@@ -68,6 +65,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
   const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>('all');
   const [showZeroCategories, setShowZeroCategories] = useState<boolean>(false);
   const [showBillsList, setShowBillsList] = useState<boolean>(false);
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
 
   // Detect if user has a custom Software / FRP category in their category list
   const softwareCategory = useMemo(() => {
@@ -122,9 +120,9 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
       y.setDate(y.getDate() - 1);
       return `Kal (${y.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })})`;
     }
-    if (datePreset === '7days') return 'Pichle 7 Din';
+    if (datePreset === '7days') return '7 Din';
     if (datePreset === 'month') {
-      return now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+      return now.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
     }
     if (datePreset === 'custom' && customDate) {
       const parsed = new Date(`${customDate}T00:00:00`);
@@ -179,7 +177,6 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
   const categorySummaries = useMemo<CategorySummary[]>(() => {
     const map = new Map<string, CategorySummary>();
 
-    // Seed all defined categories so they appear in selector chips & optional zero list
     categories.forEach((cat) => {
       const lowerName = (cat.name || '').toLowerCase();
       const lowerKey = (cat.key || '').toLowerCase();
@@ -235,7 +232,6 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
       const qty = Math.max(1, Number(tx.quantity) || 1);
       const rev = qty * (Number(tx.unitPrice) || 0);
 
-      // Compute purchase cost identically to DashboardView
       const prod = productById.get(tx.productId);
       let unitCost = prod ? prod.purchaseCost : 0;
       if (!prod) {
@@ -370,34 +366,53 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
     { id: 'today', label: 'Aaj' },
     { id: 'yesterday', label: 'Kal' },
     { id: '7days', label: '7 Din' },
-    { id: 'month', label: 'Is Mahine' },
-    { id: 'all', label: 'All Time' }
+    { id: 'month', label: 'Mahina' },
+    { id: 'all', label: 'All' }
   ];
+
+  const profitMarginPct = totals.revenue > 0 ? Math.round((totals.profit / totals.revenue) * 100) : 0;
 
   return (
     <section
       id="category-sales-breakdown-section"
-      className="bg-[#171A24] border border-[#202533] rounded-2xl p-3.5 sm:p-4 shadow-lg space-y-3.5 mt-3"
+      className="bg-[#171A24] border border-[#202533] rounded-xl p-2.5 sm:p-3 shadow-md space-y-2 mt-2"
     >
-      {/* HEADER + DATE RANGE FILTERS */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 border-b border-[#202533] pb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500/20 to-emerald-500/20 border border-orange-500/30 flex items-center justify-center shrink-0">
-            <BarChart3 className="text-orange-400" size={16} />
-          </div>
-          <div>
-            <h3 className="font-display font-bold text-white text-sm leading-tight">
-              Category-Wise Kamai &amp; Sales Report
-            </h3>
-            <p className="text-[10px] font-mono text-gray-400 mt-0.5">
-              {activePeriodLabel} • {activeCategory ? `${activeCategory.name} ka hisaab` : 'Har category se kitne item bike aur kitni kamai hui'}
-            </p>
-          </div>
+      {/* COMPACT HEADER + DATE PRESETS + COLLAPSE */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((prev) => !prev)}
+            className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+          >
+            <div className="w-6 h-6 rounded-lg bg-orange-500/15 border border-orange-500/30 flex items-center justify-center shrink-0">
+              <BarChart3 className="text-orange-400" size={13} />
+            </div>
+            <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+              <h3 className="font-display font-bold text-white text-xs sm:text-[13px] leading-none group-hover:text-orange-300 transition-colors">
+                Category-Wise Sales
+              </h3>
+              <span className="text-[9.5px] font-mono text-gray-400 bg-[#0F1117] border border-[#202533] px-1.5 py-0.5 rounded">
+                {activePeriodLabel}
+              </span>
+            </div>
+          </button>
+
+          {/* Mobile Collapse Button */}
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((prev) => !prev)}
+            className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0F1117] border border-[#202533] text-[10px] font-mono text-gray-300 cursor-pointer shrink-0"
+            title={isCollapsed ? 'Expand report' : 'Collapse report'}
+          >
+            <span>{isCollapsed ? 'Show' : 'Hide'}</span>
+            {isCollapsed ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
+          </button>
         </div>
 
-        {/* Date Preset Buttons + Custom Date */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center bg-[#0F1117] border border-[#202533] rounded-xl p-0.5 flex-wrap">
+        {/* Date Filter Controls + Desktop Collapse */}
+        <div className="flex items-center justify-between md:justify-end gap-1.5 flex-wrap">
+          <div className="inline-flex items-center bg-[#0F1117] border border-[#202533] rounded-lg p-0.5">
             {presets.map((p) => {
               const active = datePreset === p.id;
               return (
@@ -405,9 +420,9 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                   key={p.id}
                   type="button"
                   onClick={() => setDatePreset(p.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-semibold transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold transition-all cursor-pointer ${
                     active
-                      ? 'bg-orange-500 text-[#0F1117] shadow-sm'
+                      ? 'bg-orange-500 text-[#0F1117]'
                       : 'text-gray-400 hover:text-white'
                   }`}
                 >
@@ -418,14 +433,14 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
           </div>
 
           <label
-            className={`flex items-center gap-1 bg-[#0F1117] border rounded-xl px-2 py-1 text-[10px] font-mono transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 bg-[#0F1117] border rounded-lg px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer ${
               datePreset === 'custom'
                 ? 'border-orange-500 text-orange-400'
                 : 'border-[#202533] text-gray-400 hover:text-white'
             }`}
             title="Koi bhi tarikh chunein"
           >
-            <Calendar size={11} />
+            <Calendar size={10} />
             <input
               type="date"
               value={customDate}
@@ -434,354 +449,296 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                 setCustomDate(e.target.value);
                 setDatePreset('custom');
               }}
-              className="bg-transparent text-[10px] font-mono text-white focus:outline-none w-[104px] cursor-pointer [color-scheme:dark]"
+              className="bg-transparent text-[10px] font-mono text-white focus:outline-none w-[96px] cursor-pointer [color-scheme:dark]"
             />
           </label>
+
+          {/* Desktop Collapse Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((prev) => !prev)}
+            className="hidden md:inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-[10px] font-mono text-gray-300 transition-colors cursor-pointer"
+            title={isCollapsed ? 'Expand report' : 'Collapse report'}
+          >
+            <span>{isCollapsed ? 'Show' : 'Hide'}</span>
+            {isCollapsed ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
+          </button>
         </div>
       </div>
 
-      {/* CATEGORY QUICK SELECTOR BAR */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedCategoryKey('all');
-            setShowBillsList(false);
-          }}
-          className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[10px] font-mono font-semibold border transition-all flex items-center gap-1.5 cursor-pointer ${
-            selectedCategoryKey === 'all'
-              ? 'bg-[#5B8DEF]/15 border-[#5B8DEF] text-[#5B8DEF]'
-              : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white hover:border-[#343c52]'
-          }`}
-        >
-          <Layers size={11} />
-          All Categories
-          <span className="px-1.5 py-0.2 rounded-md bg-black/30 text-[9px]">
-            {periodSales.reduce((s, t) => s + Math.max(1, Number(t.quantity) || 1), 0)}
+      {/* SLIM 1-LINE INLINE SUMMARY + CATEGORY PICKER */}
+      <div className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono">
+        <div className="flex items-center flex-wrap gap-x-3 gap-y-1">
+          <span className="text-gray-400">
+            Sold: <strong className="text-white tabular-nums">{totals.qty}</strong>{' '}
+            <span className="text-[9.5px] text-gray-500">({totals.billCount}b)</span>
           </span>
-        </button>
-
-        {categorySummaries.map((cat) => {
-          const isSelected = selectedCategoryKey === cat.key;
-          return (
-            <button
-              key={cat.key}
-              type="button"
-              onClick={() => {
-                setSelectedCategoryKey(cat.key);
-                setShowBillsList(false);
-              }}
-              className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[10px] font-mono font-semibold border transition-all flex items-center gap-1.5 cursor-pointer ${
-                isSelected
-                  ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
-                  : cat.billCount > 0
-                    ? 'bg-[#0F1117] border-[#202533] text-gray-200 hover:border-[#3b445e]'
-                    : 'bg-[#0F1117]/60 border-[#202533]/60 text-gray-500 hover:text-gray-300'
-              }`}
-            >
-              <CategoryIcon name={cat.icon} size={11} />
-              <span>{cat.name}</span>
-              {cat.qty > 0 && (
-                <span
-                  className={`px-1.5 rounded-md text-[9px] font-bold ${
-                    isSelected ? 'bg-emerald-500/30 text-emerald-200' : 'bg-[#171A24] text-orange-400'
-                  }`}
-                >
-                  {cat.qty}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* LIVE KPI SUMMARY STRIP FOR SELECTED DATE + CATEGORY */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-        <div className="bg-[#0F1117] border border-[#202533] rounded-xl p-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[9px] font-mono uppercase text-gray-400">
-              {activeCategory?.isService ? 'Total Jobs Done' : 'Total Items / Jobs Sold'}
-            </span>
-            <Package size={12} className="text-[#5B8DEF]" />
-          </div>
-          <p className="text-base sm:text-lg font-display font-bold text-white mt-1 leading-none">
-            {totals.qty}{' '}
-            <span className="text-[10px] font-mono font-normal text-gray-400">
-              {activeCategory?.isService ? 'jobs' : 'pcs/jobs'}
-            </span>
-          </p>
-          <p className="text-[9px] font-mono text-gray-500 mt-1">
-            {totals.billCount} {totals.billCount === 1 ? 'bill entry' : 'bill entries'}
-          </p>
-        </div>
-
-        <div className="bg-[#0F1117] border border-[#202533] rounded-xl p-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[9px] font-mono uppercase text-gray-400">Total Kamai (Sale)</span>
-            <IndianRupee size={12} className="text-emerald-400" />
-          </div>
-          <p className="text-base sm:text-lg font-display font-bold text-emerald-400 mt-1 leading-none font-mono">
-            {formatCurrency(totals.revenue)}
-          </p>
-          <p className="text-[9px] font-mono text-gray-500 mt-1 truncate">
-            Cash {formatCurrency(totals.cashAmount)} • UPI {formatCurrency(totals.upiAmount)}
-          </p>
-        </div>
-
-        <div className="col-span-2 sm:col-span-1 bg-[#0F1117] border border-[#202533] rounded-xl p-2.5">
+          <span className="text-gray-400">
+            Sale: <strong className="text-emerald-400 tabular-nums">{formatCurrency(totals.revenue)}</strong>
+          </span>
           {isAdmin ? (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="text-[9px] font-mono uppercase text-gray-400">Estimated Profit</span>
-                <TrendingUp size={12} className="text-orange-400" />
-              </div>
-              <p className="text-base sm:text-lg font-display font-bold text-orange-400 mt-1 leading-none font-mono">
-                {formatCurrency(Math.round(totals.profit))}
-              </p>
-              <p className="text-[9px] font-mono text-gray-500 mt-1">
-                {totals.revenue > 0
-                  ? `${Math.round((totals.profit / totals.revenue) * 100)}% margin`
-                  : '0% margin'}
-              </p>
-            </>
+            <span className="text-gray-400">
+              Profit: <strong className="text-orange-400 tabular-nums">{formatCurrency(Math.round(totals.profit))}</strong>{' '}
+              <span className="text-[9.5px] text-gray-500">({profitMarginPct}%)</span>
+            </span>
           ) : (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="text-[9px] font-mono uppercase text-gray-400">Udhaar / Credit</span>
-                <Receipt size={12} className="text-amber-400" />
-              </div>
-              <p className="text-base sm:text-lg font-display font-bold text-amber-400 mt-1 leading-none font-mono">
-                {formatCurrency(totals.creditAmount)}
-              </p>
-              <p className="text-[9px] font-mono text-gray-500 mt-1">
-                Cash + UPI: {formatCurrency(totals.cashAmount + totals.upiAmount)}
-              </p>
-            </>
+            totals.creditAmount > 0 && (
+              <span className="text-gray-400">
+                Udhaar: <strong className="text-amber-400 tabular-nums">{formatCurrency(totals.creditAmount)}</strong>
+              </span>
+            )
+          )}
+          {(totals.cashAmount > 0 || totals.upiAmount > 0) && (
+            <span className="hidden sm:inline text-[9.5px] text-gray-500">
+              Cash {formatCurrency(totals.cashAmount)} · UPI {formatCurrency(totals.upiAmount)}
+            </span>
           )}
         </div>
+
+        {/* Compact Category Dropdown (Instant Jump to Any Category) */}
+        <select
+          aria-label="Select Category"
+          value={selectedCategoryKey}
+          onChange={(e) => {
+            setSelectedCategoryKey(e.target.value);
+            setShowBillsList(false);
+            if (isCollapsed) setIsCollapsed(false);
+          }}
+          className="bg-[#171A24] border border-[#2B344D] rounded-md px-2 py-0.5 text-[10px] font-mono text-gray-200 focus:outline-none focus:border-[#5B8DEF] cursor-pointer max-w-[165px]"
+        >
+          <option value="all">All Categories ({periodSales.length})</option>
+          {categorySummaries.map((cat) => (
+            <option key={cat.key} value={cat.key}>
+              {cat.name} ({cat.qty})
+            </option>
+          ))}
+        </select>
       </div>
 
-      {/* BODY: ALL CATEGORIES OVERVIEW OR DRILL-DOWN VIEW */}
-      {!activeCategory ? (
-        <div className="space-y-2.5">
-          {visibleCategories.length === 0 ? (
-            <div className="bg-[#0F1117] border border-dashed border-[#2B344D] rounded-xl p-6 text-center space-y-1.5">
-              <p className="text-xs font-semibold text-gray-300">
-                {activePeriodLabel} me abhi koi sale record nahi hai
-              </p>
-              <p className="text-[10px] font-mono text-gray-500">
-                Upar se "Kal", "7 Din", "Is Mahine" ya koi aur tarikh select karke purana hisaab dekh sakte hain.
-              </p>
+      {/* EXPANDABLE COMPACT BODY */}
+      {!isCollapsed && (
+        <>
+          {!activeCategory ? (
+            <div className="space-y-1.5">
+              {visibleCategories.length === 0 ? (
+                <div className="bg-[#0F1117] border border-dashed border-[#2B344D] rounded-lg px-3 py-3 text-center">
+                  <p className="text-[11px] font-mono text-gray-400">
+                    {activePeriodLabel} me koi sale nahi hai — upar se <span className="text-gray-200">Kal / 7 Din / Mahina</span> select karein.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                  {visibleCategories.map((cat) => {
+                    const sharePct =
+                      totalPeriodRevenue > 0 ? Math.round((cat.revenue / totalPeriodRevenue) * 100) : 0;
+                    return (
+                      <button
+                        key={cat.key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategoryKey(cat.key);
+                          setShowBillsList(false);
+                        }}
+                        className="w-full text-left bg-[#0F1117] hover:bg-[#141825] border border-[#202533] hover:border-[#3b445e] rounded-lg px-2.5 py-2 transition-all group cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        {/* Left: Icon + Name + Qty */}
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <div
+                            className="w-6 h-6 rounded-md flex items-center justify-center shrink-0"
+                            style={{
+                              background: `linear-gradient(135deg, ${cat.gradientFrom}, ${cat.gradientTo})`
+                            }}
+                          >
+                            <CategoryIcon name={cat.icon} className="text-white" size={12} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11.5px] font-bold text-white truncate group-hover:text-orange-300 transition-colors">
+                                {cat.name}
+                              </span>
+                              <span className="text-[9.5px] font-mono text-gray-400 shrink-0">
+                                {cat.qty} {cat.isService ? (cat.qty === 1 ? 'job' : 'jobs') : cat.qty === 1 ? 'pc' : 'pcs'}
+                              </span>
+                            </div>
+                            {/* Compact Share Bar */}
+                            <div className="flex items-center gap-1.5 mt-1">
+                              <div className="flex-1 max-w-[110px] h-1 bg-[#1B2030] rounded-full overflow-hidden">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${Math.max(cat.revenue > 0 ? 5 : 0, sharePct)}%`,
+                                    background: `linear-gradient(90deg, ${cat.gradientFrom}, ${cat.gradientTo})`
+                                  }}
+                                />
+                              </div>
+                              <span className="text-[9px] font-mono text-gray-500 tabular-nums">
+                                {sharePct}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Right: Revenue + Profit + Arrow */}
+                        <div className="flex items-center gap-1.5 shrink-0 text-right">
+                          <div>
+                            <p className="text-[11.5px] font-mono font-bold text-emerald-400 leading-tight tabular-nums">
+                              {formatCurrency(cat.revenue)}
+                            </p>
+                            {isAdmin && (
+                              <p className="text-[9px] font-mono text-orange-400/90 leading-tight tabular-nums">
+                                +{formatCurrency(Math.round(cat.profit))}
+                              </p>
+                            )}
+                          </div>
+                          <ChevronRight
+                            size={13}
+                            className="text-gray-500 group-hover:text-white group-hover:translate-x-0.5 transition-all"
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {categorySummaries.length > visibleCategories.length && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowZeroCategories((prev) => !prev)}
+                    className="text-[9.5px] font-mono text-gray-500 hover:text-gray-200 underline cursor-pointer"
+                  >
+                    {showZeroCategories
+                      ? 'Zero-sale chhupayein'
+                      : `+ ${categorySummaries.length - visibleCategories.length} zero-sale categories`}
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {visibleCategories.map((cat) => {
-                const sharePct =
-                  totalPeriodRevenue > 0 ? Math.round((cat.revenue / totalPeriodRevenue) * 100) : 0;
-                return (
+            /* COMPACT DRILL-DOWN VIEW */
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <button
-                    key={cat.key}
                     type="button"
                     onClick={() => {
-                      setSelectedCategoryKey(cat.key);
+                      setSelectedCategoryKey('all');
                       setShowBillsList(false);
                     }}
-                    className="text-left bg-[#0F1117] hover:bg-[#131722] border border-[#202533] hover:border-[#3b445e] rounded-xl p-3 transition-all group cursor-pointer space-y-2"
+                    className="px-1.5 py-0.5 rounded bg-[#171A24] border border-[#2B344D] text-[10px] font-mono text-gray-300 hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow-sm"
-                          style={{
-                            background: `linear-gradient(135deg, ${cat.gradientFrom}, ${cat.gradientTo})`
-                          }}
-                        >
-                          <CategoryIcon name={cat.icon} className="text-white" size={14} />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-white truncate group-hover:text-orange-300 transition-colors">
-                            {cat.name}
-                          </p>
-                          <p className="text-[10px] font-mono text-gray-400">
-                            <span className="text-white font-semibold">{cat.qty}</span>{' '}
-                            {cat.isService ? (cat.qty === 1 ? 'job' : 'jobs') : cat.qty === 1 ? 'item' : 'items'} sold
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0 flex items-center gap-1">
-                        <div>
-                          <p className="text-xs font-mono font-bold text-emerald-400">
-                            {formatCurrency(cat.revenue)}
-                          </p>
-                          {isAdmin && (
-                            <p className="text-[9px] font-mono text-orange-400/90">
-                              Profit {formatCurrency(Math.round(cat.profit))}
-                            </p>
-                          )}
-                        </div>
-                        <ChevronRight
-                          size={14}
-                          className="text-gray-500 group-hover:text-white group-hover:translate-x-0.5 transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Revenue share bar */}
-                    <div className="space-y-1">
-                      <div className="w-full h-1.5 bg-[#1B2030] rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{
-                            width: `${Math.max(cat.revenue > 0 ? 4 : 0, sharePct)}%`,
-                            background: `linear-gradient(90deg, ${cat.gradientFrom}, ${cat.gradientTo})`
-                          }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between text-[9px] font-mono text-gray-500">
-                        <span>{cat.billCount} {cat.billCount === 1 ? 'bill' : 'bills'}</span>
-                        <span>{sharePct}% share</span>
-                      </div>
-                    </div>
+                    <ArrowLeft size={10} /> All
                   </button>
-                );
-              })}
-            </div>
-          )}
-
-          {categorySummaries.length > visibleCategories.length && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowZeroCategories((prev) => !prev)}
-                className="text-[10px] font-mono text-gray-400 hover:text-white underline cursor-pointer"
-              >
-                {showZeroCategories
-                  ? 'Zero-sale categories chhupayein'
-                  : `+ ${categorySummaries.length - visibleCategories.length} categories with ₹0 sale dikhayein`}
-              </button>
-            </div>
-          )}
-        </div>
-      ) : (
-        /* SPECIFIC CATEGORY DRILL-DOWN */
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategoryKey('all');
-                  setShowBillsList(false);
-                }}
-                className="px-2 py-1 rounded-lg bg-[#171A24] border border-[#2B344D] text-[10px] font-mono text-gray-300 hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
-              >
-                <ArrowLeft size={11} /> All
-              </button>
-              <div
-                className="w-6 h-6 rounded-md flex items-center justify-center shrink-0"
-                style={{
-                  background: `linear-gradient(135deg, ${activeCategory.gradientFrom}, ${activeCategory.gradientTo})`
-                }}
-              >
-                <CategoryIcon name={activeCategory.icon} className="text-white" size={12} />
-              </div>
-              <span className="text-xs font-bold text-white truncate">{activeCategory.name}</span>
-              <span className="text-[10px] font-mono text-gray-400 hidden sm:inline">
-                ({activePeriodLabel})
-              </span>
-            </div>
-
-            {activeCategory.transactions.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowBillsList((prev) => !prev)}
-                className="text-[10px] font-mono text-[#5B8DEF] hover:text-[#2DD4BF] shrink-0 cursor-pointer"
-              >
-                {showBillsList ? 'Item Summary dikhayein' : `All ${activeCategory.billCount} Bills dekhein`}
-              </button>
-            )}
-          </div>
-
-          {activeCategory.transactions.length === 0 ? (
-            <div className="bg-[#0F1117] border border-dashed border-[#2B344D] rounded-xl p-5 text-center space-y-1">
-              <p className="text-xs font-semibold text-gray-300">
-                {activePeriodLabel} me "{activeCategory.name}" me koi sale nahi hui
-              </p>
-              <p className="text-[10px] font-mono text-gray-500">
-                Koi aur din (Kal / 7 Din / Is Mahine) select karke check kar sakte hain.
-              </p>
-            </div>
-          ) : !showBillsList ? (
-            /* Item-wise / Work-wise breakdown */
-            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-              {itemBreakdown.map((item, idx) => (
-                <div
-                  key={`${item.name}_${idx}`}
-                  className="bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2.5 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white truncate">{item.name}</p>
-                    <p className="text-[10px] font-mono text-gray-400 mt-0.5">
-                      Sold: <span className="text-white font-semibold">{item.qty}</span>{' '}
-                      {activeCategory.isService ? (item.qty === 1 ? 'job' : 'jobs') : item.qty === 1 ? 'pc' : 'pcs'}
-                      {' • '}Avg {formatCurrency(item.avgRate)}
-                    </p>
+                  <div
+                    className="w-5 h-5 rounded flex items-center justify-center shrink-0"
+                    style={{
+                      background: `linear-gradient(135deg, ${activeCategory.gradientFrom}, ${activeCategory.gradientTo})`
+                    }}
+                  >
+                    <CategoryIcon name={activeCategory.icon} className="text-white" size={11} />
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-xs font-mono font-bold text-emerald-400">
-                      {formatCurrency(item.revenue)}
-                    </p>
-                    {isAdmin && (
-                      <p className="text-[9px] font-mono text-orange-400">
-                        Profit {formatCurrency(Math.round(item.profit))}
-                      </p>
-                    )}
-                  </div>
+                  <span className="text-xs font-bold text-white truncate">{activeCategory.name}</span>
                 </div>
-              ))}
-            </div>
-          ) : (
-            /* Individual Bills / Entries timeline for this category */
-            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-              {activeCategory.transactions
-                .slice()
-                .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                .map((tx) => {
-                  const qty = Math.max(1, Number(tx.quantity) || 1);
-                  const total = qty * (Number(tx.unitPrice) || 0);
-                  return (
+
+                {activeCategory.transactions.length > 0 && (
+                  <div className="inline-flex items-center bg-[#171A24] border border-[#202533] rounded-md p-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowBillsList(false)}
+                      className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-semibold cursor-pointer ${
+                        !showBillsList ? 'bg-[#5B8DEF] text-[#0F1117]' : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      Items ({itemBreakdown.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowBillsList(true)}
+                      className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-semibold cursor-pointer ${
+                        showBillsList ? 'bg-[#5B8DEF] text-[#0F1117]' : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      Bills ({activeCategory.billCount})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {activeCategory.transactions.length === 0 ? (
+                <div className="bg-[#0F1117] border border-dashed border-[#2B344D] rounded-lg p-3 text-center">
+                  <p className="text-[11px] font-mono text-gray-400">
+                    {activePeriodLabel} me "{activeCategory.name}" me koi sale nahi hui.
+                  </p>
+                </div>
+              ) : !showBillsList ? (
+                <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+                  {itemBreakdown.map((item, idx) => (
                     <div
-                      key={tx.id}
-                      className="bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+                      key={`${item.name}_${idx}`}
+                      className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-white truncate">{tx.productName}</p>
-                        <p className="text-[10px] font-mono text-gray-400 mt-0.5 truncate">
-                          {new Date(tx.date).toLocaleString('en-IN', {
-                            day: 'numeric',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit'
-                          })}
-                          {tx.customerName ? ` • ${tx.customerName}` : ''}
-                          {tx.paymentMode ? ` • ${tx.paymentMode}` : ''}
+                        <p className="text-[11px] font-semibold text-white truncate">{item.name}</p>
+                        <p className="text-[9.5px] font-mono text-gray-400">
+                          {item.qty} {activeCategory.isService ? (item.qty === 1 ? 'job' : 'jobs') : item.qty === 1 ? 'pc' : 'pcs'} · Avg {formatCurrency(item.avgRate)}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="text-xs font-mono font-bold text-emerald-400">
-                          {formatCurrency(total)}
+                        <p className="text-[11px] font-mono font-bold text-emerald-400 tabular-nums">
+                          {formatCurrency(item.revenue)}
                         </p>
-                        <p className="text-[9px] font-mono text-gray-500">
-                          Qty {qty} × ₹{tx.unitPrice}
-                        </p>
+                        {isAdmin && (
+                          <p className="text-[9px] font-mono text-orange-400 tabular-nums">
+                            +{formatCurrency(Math.round(item.profit))}
+                          </p>
+                        )}
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+                  {activeCategory.transactions
+                    .slice()
+                    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                    .map((tx) => {
+                      const qty = Math.max(1, Number(tx.quantity) || 1);
+                      const total = qty * (Number(tx.unitPrice) || 0);
+                      return (
+                        <div
+                          key={tx.id}
+                          className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-white truncate">{tx.productName}</p>
+                            <p className="text-[9.5px] font-mono text-gray-400 truncate">
+                              {new Date(tx.date).toLocaleString('en-IN', {
+                                day: 'numeric',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                              {tx.customerName ? ` · ${tx.customerName}` : ''}
+                              {tx.paymentMode ? ` · ${tx.paymentMode}` : ''}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-[11px] font-mono font-bold text-emerald-400 tabular-nums">
+                              {formatCurrency(total)}
+                            </p>
+                            <p className="text-[9px] font-mono text-gray-500 tabular-nums">
+                              {qty} × ₹{tx.unitPrice}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
     </section>
   );

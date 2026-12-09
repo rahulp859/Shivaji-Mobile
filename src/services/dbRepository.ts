@@ -134,6 +134,9 @@ export class DbRepository {
       primaryModel: r.primary_model || undefined,
       compatibility: compatibility || undefined,
       variants: variants || undefined,
+      boxCode: r.box_code || undefined,
+      glassType: r.glass_type || undefined,
+      compatibleModels: r.compatible_models || undefined,
       lastUpdated: r.updated_at || r.created_at || new Date().toISOString()
     };
   }
@@ -149,8 +152,9 @@ export class DbRepository {
          id, name, sku, category_id, purchase_price, selling_price,
          stock_quantity, minimum_stock, min_sell_price, description, warranty_months,
          defective_quantity, is_folder, brand, primary_model,
-         compatibility, variants, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         compatibility, variants, box_code, glass_type, compatible_models,
+         created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          sku = excluded.sku,
@@ -168,6 +172,9 @@ export class DbRepository {
          primary_model = excluded.primary_model,
          compatibility = excluded.compatibility,
          variants = excluded.variants,
+         box_code = excluded.box_code,
+         glass_type = excluded.glass_type,
+         compatible_models = excluded.compatible_models,
          updated_at = excluded.updated_at;`,
       [
         prod.id,
@@ -187,6 +194,9 @@ export class DbRepository {
         prod.primaryModel || '',
         compatStr,
         variantsStr,
+        prod.boxCode || '',
+        prod.glassType || '',
+        prod.compatibleModels || '',
         now,
         now
       ]
@@ -212,19 +222,22 @@ export class DbRepository {
     const primary_model = updates.primaryModel !== undefined ? updates.primaryModel : existing.primary_model;
     const compatibility = updates.compatibility !== undefined ? JSON.stringify(updates.compatibility) : existing.compatibility;
     const variants = updates.variants !== undefined ? JSON.stringify(updates.variants) : existing.variants;
+    const box_code = updates.boxCode !== undefined ? updates.boxCode : (existing.box_code || '');
+    const glass_type = updates.glassType !== undefined ? updates.glassType : (existing.glass_type || '');
+    const compatible_models = updates.compatibleModels !== undefined ? updates.compatibleModels : (existing.compatible_models || '');
 
     await sqliteDb.run(
       `UPDATE products SET
          name = ?, sku = ?, category_id = ?, purchase_price = ?, selling_price = ?,
          stock_quantity = ?, min_sell_price = ?, warranty_months = ?, defective_quantity = ?,
          is_folder = ?, brand = ?, primary_model = ?, compatibility = ?,
-         variants = ?, updated_at = ?
+         variants = ?, box_code = ?, glass_type = ?, compatible_models = ?, updated_at = ?
        WHERE id = ?`,
       [
         name, sku, category_id, purchase_price, selling_price,
         stock_quantity, min_sell_price, warranty_months, defective_quantity,
         is_folder, brand, primary_model, compatibility,
-        variants, now, id
+        variants, box_code, glass_type, compatible_models, now, id
       ]
     );
   }

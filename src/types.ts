@@ -35,6 +35,11 @@ export interface Product {
   primaryModel?: string;
   variants?: FolderVariant[];
   compatibility?: string[]; // Array of compatible models
+
+  // Universal Fitting / Tempered Glass & Rack Fields
+  boxCode?: string; // e.g. "TG-01", "TG-02"
+  glassType?: string; // e.g. "OG / SuperX ESD (Anti-Static)"
+  compatibleModels?: string; // Comma-separated model list from glass box
 }
 
 export const MOBILE_BRANDS = [
@@ -42,6 +47,16 @@ export const MOBILE_BRANDS = [
 ];
 
 export const FOLDER_QUALITIES = ['OG', 'Incell', 'TFT', 'AMOLED', 'Copy'] as const;
+
+export const GLASS_TYPES = [
+  'OG / SuperX ESD (Anti-Static)',
+  'Normal D+ / 2.5D Clear',
+  'Matte / Gaming ESD',
+  'Privacy Anti-Spy',
+  'UV Curved / Membrane',
+  'Camera Lens Protector',
+  'Other'
+] as const;
 
 export type UserRole = 'ADMIN' | 'OWNER' | 'MANAGER' | 'SALES_STAFF' | 'VIEWER';
 
@@ -177,6 +192,13 @@ export const DEFAULT_CATEGORIES: Category[] = [
     icon: 'Headphones',
     gradientFrom: '#A855F7',
     gradientTo: '#EC4899',
+  },
+  {
+    key: 'tempered_glass',
+    name: 'Tempered Glass',
+    icon: 'Shield',
+    gradientFrom: '#06B6D4',
+    gradientTo: '#3B82F6',
   },
   {
     key: 'cover',

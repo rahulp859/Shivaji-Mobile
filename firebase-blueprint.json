@@ -65,6 +65,9 @@
         "primaryModel": { "type": "string" },
         "compatibility": { "type": "array" },
         "variants": { "type": "array" },
+        "boxCode": { "type": "string", "maxLength": 40, "description": "Rack or box locator code (e.g. TG-01)" },
+        "glassType": { "type": "string", "maxLength": 80, "description": "Tempered glass quality or finish type" },
+        "compatibleModels": { "type": "string", "maxLength": 2000, "description": "Comma-separated universal compatible mobile models" },
         "lastUpdated": { "type": "string" },
         "userId": { "type": "string" }
       },

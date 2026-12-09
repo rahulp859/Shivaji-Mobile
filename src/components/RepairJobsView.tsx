@@ -31,6 +31,12 @@ import {
 } from 'lucide-react';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { printThermalJobSlip, printThermalReceipt, ThermalPaperWidth } from '../utils/thermalPrint';
+import {
+  SaleReceiptTextPayload,
+  ReceiptLanguage,
+  buildRepairStatusWhatsAppMessage
+} from '../utils/whatsappReceipt';
+import { DigitalReceiptModal, extractTenDigitPhone } from './DigitalReceiptModal';
 
 interface RepairJobsViewProps {
   isAdmin: boolean;
@@ -155,13 +161,23 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
   const [deliverPartialPaid, setDeliverPartialPaid] = useState('');
   const [deliverPartialMode, setDeliverPartialMode] = useState<'Cash' | 'UPI' | 'Card' | 'Bank Transfer'>('Cash');
   const [deliverNotes, setDeliverNotes] = useState('');
-  const [printAfterDeliver, setPrintAfterDeliver] = useState(true);
+  const [deliverSendWhatsApp, setDeliverSendWhatsApp] = useState<boolean>(false);
+  const [deliverPhone, setDeliverPhone] = useState<string>('');
+  const [printAfterDeliver, setPrintAfterDeliver] = useState(false);
   const [deliverPaperWidth, setDeliverPaperWidth] = useState<ThermalPaperWidth>('58mm');
+  const [deliverReceipt, setDeliverReceipt] = useState<SaleReceiptTextPayload | null>(null);
 
   // WhatsApp Ready Alert Modal State
   const [waJob, setWaJob] = useState<RepairJob | null>(null);
   const [waMessage, setWaMessage] = useState('');
   const [waCopied, setWaCopied] = useState(false);
+  const [waLang, setWaLang] = useState<ReceiptLanguage>(() => {
+    try {
+      return localStorage.getItem('shivaji_receipt_lang') === 'hi' ? 'hi' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
 
   // Print Slip Modal State
   const [printSlipJob, setPrintSlipJob] = useState<RepairJob | null>(null);
@@ -384,7 +400,10 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     setDeliverPartialPaid('');
     setDeliverPartialMode('Cash');
     setDeliverNotes(job.technicianNotes || '');
-    setPrintAfterDeliver(true);
+    const savedPhone = extractTenDigitPhone(job.customerPhone);
+    setDeliverPhone(savedPhone);
+    setDeliverSendWhatsApp(Boolean(savedPhone));
+    setPrintAfterDeliver(!savedPhone);
     setDeliverPaperWidth('58mm');
   };
 
@@ -392,10 +411,23 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     e.preventDefault();
     if (!deliverJob) return;
 
+    const cleanPhone = deliverPhone.replace(/\D/g, '').slice(0, 12);
+    if (deliverSendWhatsApp && cleanPhone.length < 10) {
+      showBanner('error', 'WhatsApp receipt ke liye 10-digit customer mobile number dalein.');
+      return;
+    }
+
+    const finalPhone = cleanPhone || deliverJob.customerPhone || '';
     const finalAmount = Math.max(0, Number(deliverFinalCost) || 0);
     const advPaid = Math.max(0, Number(deliverJob.advancePaid) || 0);
     const netDueAtDelivery = Math.max(0, finalAmount - advPaid);
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const formattedDate = now.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
 
     const isPartialMode = deliverPaymentMode === 'Partial + Udhaar';
     const isFullCreditMode = deliverPaymentMode === 'Store Credit';
@@ -415,6 +447,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         : isPartialMode
         ? deliverPartialMode
         : deliverPaymentMode;
+
+    const displayPaymentLabel =
+      udhaarBaaki > 0 && totalPaidOverall > 0
+        ? `Partial (${isPartialMode ? deliverPartialMode : deliverJob.advanceMode || 'Cash'} + Udhaar)`
+        : effectiveTxMode;
 
     const noteParts = [
       `Job ${deliverJob.jobToken}`,
@@ -438,7 +475,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
       date: nowIso,
       paymentMode: effectiveTxMode,
       customerName: deliverJob.customerName,
-      customerPhone: deliverJob.customerPhone,
+      customerPhone: finalPhone,
       notes: noteParts.join(' | ').slice(0, 480),
       skipProductQuantityUpdate: true
     });
@@ -446,7 +483,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     if (udhaarBaaki > 0 && netDueAtDelivery > 0) {
       onRecordCreditSaleToKhata({
         customerName: deliverJob.customerName,
-        customerPhone: deliverJob.customerPhone,
+        customerPhone: finalPhone,
         amount: netDueAtDelivery,
         paidNow: paidNowAtDelivery,
         paidNowMode: deliverPartialMode,
@@ -459,10 +496,18 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     onUpdateRepairJob(deliverJob.id, {
       status: 'Delivered',
       finalCost: finalAmount,
+      customerPhone: finalPhone,
       technicianNotes: deliverNotes.trim(),
       deliveredAt: nowIso,
       billedTransactionId: tx.id
     });
+
+    const serviceTitle = `${deliverJob.deviceBrand} ${deliverJob.deviceModel} — ${deliverJob.problemDescription}`;
+    const receiptNoteParts = [
+      advPaid > 0 ? `Advance Paid: ₹${advPaid.toLocaleString('en-IN')} (${deliverJob.advanceMode || 'Cash'})` : '',
+      deliverNotes.trim()
+    ].filter(Boolean);
+    const receiptNote = receiptNoteParts.join(' • ') || undefined;
 
     if (printAfterDeliver) {
       printThermalReceipt(
@@ -470,22 +515,16 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
           invoiceId: deliverJob.jobToken,
           date: nowIso,
           customerName: deliverJob.customerName,
-          customerPhone: deliverJob.customerPhone,
-          paymentMode:
-            udhaarBaaki > 0 && paidNowAtDelivery > 0
-              ? `Partial (${deliverPartialMode} + Udhaar)`
-              : effectiveTxMode,
-          notes:
-            advPaid > 0
-              ? `Advance Paid: ₹${advPaid.toLocaleString('en-IN')}`
-              : deliverNotes.trim() || undefined,
+          customerPhone: finalPhone,
+          paymentMode: displayPaymentLabel,
+          notes: receiptNote,
           totalAmount: finalAmount,
           paidAmount: totalPaidOverall,
           paidMode: isPartialMode ? deliverPartialMode : effectiveTxMode,
           balanceDue: udhaarBaaki,
           items: [
             {
-              name: `${deliverJob.deviceBrand} ${deliverJob.deviceModel} — ${deliverJob.problemDescription}`,
+              name: serviceTitle,
               quantity: 1,
               unitPrice: finalAmount
             }
@@ -498,41 +537,69 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     }
 
     const doneToken = deliverJob.jobToken;
+    const receiptPayload: SaleReceiptTextPayload = {
+      id: deliverJob.jobToken,
+      productName: serviceTitle,
+      quantity: 1,
+      unitPrice: finalAmount,
+      totalPrice: finalAmount,
+      paymentMode: displayPaymentLabel,
+      paidAmount: totalPaidOverall,
+      paidMode: isPartialMode ? deliverPartialMode : effectiveTxMode,
+      balanceDue: udhaarBaaki,
+      customerName: deliverJob.customerName || 'Valued Customer',
+      customerPhone: finalPhone,
+      date: formattedDate,
+      notes: receiptNote,
+      items: [
+        {
+          productName: serviceTitle,
+          quantity: 1,
+          unitPrice: finalAmount,
+          totalPrice: finalAmount
+        }
+      ]
+    };
+
     setDeliverJob(null);
-    showBanner(
-      'success',
-      udhaarBaaki > 0 && paidNowAtDelivery > 0
-        ? `${doneToken} delivered! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${deliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
-        : udhaarBaaki > 0
-        ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
-        : `${doneToken} marked Delivered & billed ₹${finalAmount.toLocaleString('en-IN')} to POS Ledger.`
-    );
+
+    if (deliverSendWhatsApp) {
+      setDeliverReceipt(receiptPayload);
+    } else {
+      showBanner(
+        'success',
+        udhaarBaaki > 0 && paidNowAtDelivery > 0
+          ? `${doneToken} delivered! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${deliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
+          : udhaarBaaki > 0
+          ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
+          : `${doneToken} marked Delivered & billed ₹${finalAmount.toLocaleString('en-IN')} to POS Ledger.`
+      );
+    }
   };
 
   const openWhatsAppModal = (job: RepairJob) => {
-    const bill = Math.round(Number(job.finalCost > 0 ? job.finalCost : job.estimatedCost) || 0);
-    const adv = Math.round(Number(job.advancePaid) || 0);
-    const bal = Math.max(0, bill - adv);
-    const isReady = job.status === 'Ready';
-
-    const lines = [
-      `Namaste ${job.customerName} ji,`,
-      isReady
-        ? `Aapka mobile *${job.deviceBrand} ${job.deviceModel}* (Token: *${job.jobToken}*) repair hokar *READY* hai. Kripya shop se collect kar lein.`
-        : `Aapke mobile *${job.deviceBrand} ${job.deviceModel}* (Token: *${job.jobToken}*) ka status abhi *${job.status}* hai.`,
-      `Fault: ${job.problemDescription}`,
-      `Total Bill: ₹${bill.toLocaleString('en-IN')}${adv > 0 ? ` | Advance: ₹${adv.toLocaleString('en-IN')}` : ''}`,
-      bal > 0 ? `*Balance Payable: ₹${bal.toLocaleString('en-IN')}*` : `*Payment Settled*`
-    ];
-
-    if (shopUpiId && bal > 0) {
-      lines.push(`UPI ID: ${shopUpiId}`);
+    let activeLang: ReceiptLanguage = waLang;
+    try {
+      activeLang = localStorage.getItem('shivaji_receipt_lang') === 'hi' ? 'hi' : 'en';
+      setWaLang(activeLang);
+    } catch {
+      // ignore
     }
-    lines.push(`— ${(shopProfile?.shopName || 'SHIVAJI MOBILE').trim()}`);
-
     setWaJob(job);
-    setWaMessage(lines.join('\n'));
+    setWaMessage(buildRepairStatusWhatsAppMessage(job, shopProfile, shopUpiId, activeLang));
     setWaCopied(false);
+  };
+
+  const handleWaLangSwitch = (lang: ReceiptLanguage) => {
+    setWaLang(lang);
+    try {
+      localStorage.setItem('shivaji_receipt_lang', lang);
+    } catch {
+      // ignore
+    }
+    if (waJob) {
+      setWaMessage(buildRepairStatusWhatsAppMessage(waJob, shopProfile, shopUpiId, lang));
+    }
   };
 
   const handleCopyWaMessage = async () => {
@@ -1227,10 +1294,10 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         >
           <form
             onSubmit={handleConfirmDelivery}
-            className="w-full max-w-md bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
+            className="w-full max-w-md max-h-[92vh] flex flex-col bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533] shrink-0">
               <div>
                 <h3 className="text-sm font-display font-bold text-white">
                   Deliver &amp; Bill — {deliverJob.jobToken}
@@ -1248,7 +1315,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-gray-300 mb-1">
@@ -1389,6 +1456,66 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                 />
               </div>
 
+              {/* WHATSAPP RECEIPT TOGGLE (Same as POS Quick Sales Terminal) */}
+              <div className="space-y-2">
+                <label className="block text-[10px] font-mono uppercase text-gray-400">
+                  💬 WhatsApp Receipt?
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeliverSendWhatsApp(true)}
+                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                      deliverSendWhatsApp
+                        ? 'bg-emerald-500/15 border-emerald-500 text-emerald-400 font-bold'
+                        : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:bg-gray-800'
+                    }`}
+                  >
+                    ✅ Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeliverSendWhatsApp(false)}
+                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                      !deliverSendWhatsApp
+                        ? 'bg-gray-800 border-gray-600 text-gray-300'
+                        : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:bg-gray-800'
+                    }`}
+                  >
+                    ❌ No
+                  </button>
+                </div>
+
+                {(deliverSendWhatsApp ||
+                  deliverPaymentMode === 'Partial + Udhaar' ||
+                  deliverPaymentMode === 'Store Credit') && (
+                  <div className="bg-[#10B981]/5 border border-dashed border-[#10B981]/30 p-3 rounded-xl space-y-1.5">
+                    <label className="block text-[10px] font-mono uppercase text-[#2DD4BF] font-semibold">
+                      📱 Customer Mobile Number {deliverSendWhatsApp ? '(WhatsApp *)' : '(Khata Match)'}
+                    </label>
+                    <div className="flex">
+                      <span className="bg-[#0F1117] border border-[#202533] border-r-0 rounded-l-xl px-3 py-2 text-xs text-gray-500 font-mono flex items-center">
+                        +91
+                      </span>
+                      <input
+                        type="tel"
+                        pattern="[0-9]{10}"
+                        placeholder="Enter 10-digit mobile number"
+                        value={deliverPhone}
+                        onChange={(e) => setDeliverPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        required={deliverSendWhatsApp}
+                        className="w-full bg-[#0F1117] border border-[#202533] rounded-r-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                      />
+                    </div>
+                    <p className="text-[9px] text-gray-400">
+                      {deliverJob.customerPhone
+                        ? 'Job Card se mobile number auto-fill ho gaya hai. Same POS Digital Bill receipt khulega.'
+                        : '10-digit number dalne par same POS Digital Bill WhatsApp receipt khulega.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2">
                 <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
                   <input
@@ -1397,7 +1524,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     onChange={(e) => setPrintAfterDeliver(e.target.checked)}
                     className="accent-[#2DD4BF]"
                   />
-                  <span>Print Thermal Bill</span>
+                  <span>Auto-Print Thermal Bill</span>
                 </label>
                 {printAfterDeliver && (
                   <div className="flex items-center gap-1">
@@ -1432,7 +1559,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                 type="submit"
                 className="px-4 py-2 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] text-xs font-bold cursor-pointer"
               >
-                Confirm Delivery &amp; Post Bill
+                {deliverSendWhatsApp ? 'Confirm & Open Bill Receipt' : 'Confirm Delivery & Post Bill'}
               </button>
             </div>
           </form>
@@ -1557,16 +1684,42 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
             </div>
 
             <div className="p-4 space-y-3">
-              <div className="text-[11px] text-gray-400">
-                To: <span className="text-white font-semibold">{waJob.customerName}</span>{' '}
-                {waJob.customerPhone ? `(${waJob.customerPhone})` : '(No mobile number saved)'}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-[11px] text-gray-400">
+                  To: <span className="text-white font-semibold">{waJob.customerName}</span>{' '}
+                  {waJob.customerPhone ? `(${waJob.customerPhone})` : '(No mobile number saved)'}
+                </div>
+                <div className="inline-flex items-center bg-[#0F1117] border border-[#202533] rounded-lg p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleWaLangSwitch('en')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-colors cursor-pointer ${
+                      waLang === 'en'
+                        ? 'bg-[#5B8DEF] text-[#0F1117]'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleWaLangSwitch('hi')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                      waLang === 'hi'
+                        ? 'bg-orange-500 text-[#0F1117]'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    हिंदी
+                  </button>
+                </div>
               </div>
 
               <textarea
-                rows={7}
+                rows={11}
                 value={waMessage}
                 onChange={(e) => setWaMessage(e.target.value)}
-                className="w-full bg-[#0F1117] border border-[#202533] focus:border-emerald-500 rounded-xl p-3 text-xs text-gray-100 outline-none resize-none leading-relaxed"
+                className="w-full bg-[#0F1117] border border-[#202533] focus:border-emerald-500 rounded-xl p-3 text-xs text-gray-100 outline-none resize-y leading-relaxed font-mono"
               />
 
               <div className="flex items-center justify-end gap-2">
@@ -1607,6 +1760,16 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         onScanSuccess={(code) => setImeiOrSerial(code)}
         title="Scan Device IMEI / Serial Barcode"
         helperText="Scan the IMEI barcode from phone box or back sticker."
+      />
+
+      {/* Unified POS Digital Receipt Pop-up for Delivered Repair Bills */}
+      <DigitalReceiptModal
+        receipt={deliverReceipt}
+        shopProfile={shopProfile}
+        shopUpiId={shopUpiId}
+        captureId="repair-tab-receipt-capture-area"
+        onClose={() => setDeliverReceipt(null)}
+        onSentSuccess={(msg) => showBanner('success', msg)}
       />
     </div>
   );

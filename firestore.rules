@@ -70,7 +70,7 @@ service cloud.firestore {
         'id', 'name', 'sku', 'categoryKey', 'quantity', 'purchaseCost',
         'minSellPrice', 'recommendedSellPrice', 'lastUpdated', 'warrantyMonths',
         'defectiveQuantity', 'userId', 'isFolder', 'brand', 'primaryModel',
-        'variants', 'compatibility'
+        'variants', 'compatibility', 'boxCode', 'glassType', 'compatibleModels'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.name, 200) &&
@@ -88,7 +88,10 @@ service cloud.firestore {
         isOptionalString(data, 'brand', 80) &&
         isOptionalString(data, 'primaryModel', 120) &&
         (!('variants' in data) || (data.variants is list && data.variants.size() <= 50)) &&
-        (!('compatibility' in data) || (data.compatibility is list && data.compatibility.size() <= 100));
+        (!('compatibility' in data) || (data.compatibility is list && data.compatibility.size() <= 100)) &&
+        isOptionalString(data, 'boxCode', 40) &&
+        isOptionalString(data, 'glassType', 80) &&
+        isOptionalString(data, 'compatibleModels', 2000);
     }
 
     function isValidTransaction(data) {

@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { Product, Transaction, Category, RepairJob, FrpRecord, KhataParty, KhataEntry, ShopProfile, DEFAULT_SHOP_PROFILE, MOBILE_BRANDS } from '../types';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Product, Transaction, Category, RepairJob, RepairJobStatus, FrpRecord, KhataParty, KhataEntry, ShopProfile, DEFAULT_SHOP_PROFILE, MOBILE_BRANDS } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { User } from 'firebase/auth';
 import { LocalSnapshot } from '../lib/localDb';
@@ -10,6 +10,8 @@ import { buildSaleWhatsAppReceipt, ReceiptLanguage } from '../utils/whatsappRece
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { PosFrpSoftwareForm } from './PosFrpSoftwareForm';
 import { CategorySalesBreakdown } from './dashboard/CategorySalesBreakdown';
+import { ActiveRepairJobsStrip } from './dashboard/ActiveRepairJobsStrip';
+import { extractTenDigitPhone } from './DigitalReceiptModal';
 import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 import { 
   TrendingUp, 
@@ -203,11 +205,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   });
   const [showReceiptPreviewBox, setShowReceiptPreviewBox] = useState<boolean>(false);
 
-  // Ready Repair Jobs for Home Quick Billing
-  const readyRepairJobs = useMemo(
-    () => repairJobs.filter((j) => j.status === 'Ready'),
-    [repairJobs]
-  );
+  // Active Repair Jobs Summary for Home (Pending, In Progress, Waiting Parts, Ready)
+  const [isRepairStripExpanded, setIsRepairStripExpanded] = useState<boolean>(false);
+  const repairStripRef = useRef<HTMLDivElement | null>(null);
+
+  const activeRepairSummary = useMemo(() => {
+    const active = repairJobs.filter((j) => j.status !== 'Delivered' && j.status !== 'Cancelled');
+    let pending = 0;
+    let inProgress = 0;
+    let waitingParts = 0;
+    let ready = 0;
+    for (const j of active) {
+      if (j.status === 'Pending') pending++;
+      else if (j.status === 'In Progress') inProgress++;
+      else if (j.status === 'Waiting Parts') waitingParts++;
+      else if (j.status === 'Ready') ready++;
+    }
+    return { total: active.length, pending, inProgress, waitingParts, ready };
+  }, [repairJobs]);
+
+  const handleQuickRepairStatusChange = (id: string, nextStatus: RepairJobStatus) => {
+    if (!updateRepairJob) return;
+    updateRepairJob(id, { status: nextStatus });
+    notify(`Repair job status updated to ${nextStatus}.`, 'success');
+  };
+
+  const handleJumpToRepairStrip = () => {
+    setIsRepairStripExpanded(true);
+    setTimeout(() => {
+      repairStripRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
   const [homeDeliverJob, setHomeDeliverJob] = useState<RepairJob | null>(null);
   const [homeDeliverFinalCost, setHomeDeliverFinalCost] = useState('');
   const [homeDeliverMode, setHomeDeliverMode] = useState<
@@ -216,7 +244,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [homeDeliverPartialPaid, setHomeDeliverPartialPaid] = useState('');
   const [homeDeliverPartialMode, setHomeDeliverPartialMode] = useState<'Cash' | 'UPI' | 'Card' | 'Bank Transfer'>('Cash');
   const [homeDeliverNotes, setHomeDeliverNotes] = useState('');
-  const [homeDeliverPrint, setHomeDeliverPrint] = useState(true);
+  const [homeDeliverSendWhatsApp, setHomeDeliverSendWhatsApp] = useState<boolean>(false);
+  const [homeDeliverPhone, setHomeDeliverPhone] = useState<string>('');
+  const [homeDeliverPrint, setHomeDeliverPrint] = useState(false);
   const [homeDeliverPaperWidth, setHomeDeliverPaperWidth] = useState<ThermalPaperWidth>('58mm');
 
   const openHomeDeliverModal = (job: RepairJob) => {
@@ -227,7 +257,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setHomeDeliverPartialPaid('');
     setHomeDeliverPartialMode('Cash');
     setHomeDeliverNotes(job.technicianNotes || '');
-    setHomeDeliverPrint(true);
+    const savedPhone = extractTenDigitPhone(job.customerPhone);
+    setHomeDeliverPhone(savedPhone);
+    setHomeDeliverSendWhatsApp(Boolean(savedPhone));
+    setHomeDeliverPrint(!savedPhone);
     setHomeDeliverPaperWidth('58mm');
   };
 
@@ -235,10 +268,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     e.preventDefault();
     if (!homeDeliverJob) return;
 
+    const cleanPhone = homeDeliverPhone.replace(/\D/g, '').slice(0, 12);
+    if (homeDeliverSendWhatsApp && cleanPhone.length < 10) {
+      notify('WhatsApp receipt ke liye 10-digit customer mobile number dalein.', 'warning');
+      return;
+    }
+
+    const finalPhone = cleanPhone || homeDeliverJob.customerPhone || '';
     const finalAmount = Math.max(0, Number(homeDeliverFinalCost) || 0);
     const advPaid = Math.max(0, Number(homeDeliverJob.advancePaid) || 0);
     const netDueAtDelivery = Math.max(0, finalAmount - advPaid);
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const formattedDate = now.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
 
     const isPartialMode = homeDeliverMode === 'Partial + Udhaar';
     const isFullCreditMode = homeDeliverMode === 'Store Credit';
@@ -256,6 +302,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         : isPartialMode
         ? homeDeliverPartialMode
         : homeDeliverMode;
+
+    const displayPaymentLabel =
+      udhaarBaaki > 0 && totalPaidOverall > 0
+        ? `Partial (${isPartialMode ? homeDeliverPartialMode : homeDeliverJob.advanceMode || 'Cash'} + Udhaar)`
+        : effectiveTxMode;
 
     const noteParts = [
       `Job ${homeDeliverJob.jobToken}`,
@@ -279,7 +330,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       date: nowIso,
       paymentMode: effectiveTxMode,
       customerName: homeDeliverJob.customerName,
-      customerPhone: homeDeliverJob.customerPhone,
+      customerPhone: finalPhone,
       notes: noteParts.join(' | ').slice(0, 480),
       skipProductQuantityUpdate: true
     });
@@ -287,7 +338,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (udhaarBaaki > 0 && netDueAtDelivery > 0 && recordCreditSaleToKhata) {
       recordCreditSaleToKhata({
         customerName: homeDeliverJob.customerName,
-        customerPhone: homeDeliverJob.customerPhone,
+        customerPhone: finalPhone,
         amount: netDueAtDelivery,
         paidNow: paidNowAtDelivery,
         paidNowMode: homeDeliverPartialMode,
@@ -301,11 +352,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       updateRepairJob(homeDeliverJob.id, {
         status: 'Delivered',
         finalCost: finalAmount,
+        customerPhone: finalPhone,
         technicianNotes: homeDeliverNotes.trim(),
         deliveredAt: nowIso,
         billedTransactionId: createdTx ? createdTx.id : ''
       });
     }
+
+    const serviceTitle = `${homeDeliverJob.deviceBrand} ${homeDeliverJob.deviceModel} — ${homeDeliverJob.problemDescription}`;
+    const receiptNoteParts = [
+      advPaid > 0 ? `Advance Paid: ₹${advPaid.toLocaleString('en-IN')} (${homeDeliverJob.advanceMode || 'Cash'})` : '',
+      homeDeliverNotes.trim()
+    ].filter(Boolean);
+    const receiptNote = receiptNoteParts.join(' • ') || undefined;
 
     if (homeDeliverPrint) {
       printThermalReceipt(
@@ -313,22 +372,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           invoiceId: homeDeliverJob.jobToken,
           date: nowIso,
           customerName: homeDeliverJob.customerName,
-          customerPhone: homeDeliverJob.customerPhone,
-          paymentMode:
-            udhaarBaaki > 0 && paidNowAtDelivery > 0
-              ? `Partial (${homeDeliverPartialMode} + Udhaar)`
-              : effectiveTxMode,
-          notes:
-            advPaid > 0
-              ? `Advance Paid: ₹${advPaid.toLocaleString('en-IN')}`
-              : homeDeliverNotes.trim() || undefined,
+          customerPhone: finalPhone,
+          paymentMode: displayPaymentLabel,
+          notes: receiptNote,
           totalAmount: finalAmount,
           paidAmount: totalPaidOverall,
           paidMode: isPartialMode ? homeDeliverPartialMode : effectiveTxMode,
           balanceDue: udhaarBaaki,
           items: [
             {
-              name: `${homeDeliverJob.deviceBrand} ${homeDeliverJob.deviceModel} — ${homeDeliverJob.problemDescription}`,
+              name: serviceTitle,
               quantity: 1,
               unitPrice: finalAmount
             }
@@ -341,15 +394,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
 
     const doneToken = homeDeliverJob.jobToken;
+    const repairReceipt = {
+      id: homeDeliverJob.jobToken,
+      productName: serviceTitle,
+      quantity: 1,
+      unitPrice: finalAmount,
+      totalPrice: finalAmount,
+      paymentMode: displayPaymentLabel,
+      paidAmount: totalPaidOverall,
+      paidMode: isPartialMode ? homeDeliverPartialMode : effectiveTxMode,
+      balanceDue: udhaarBaaki,
+      customerName: homeDeliverJob.customerName || 'Valued Customer',
+      customerPhone: finalPhone,
+      date: formattedDate,
+      notes: receiptNote,
+      items: [
+        {
+          productName: serviceTitle,
+          quantity: 1,
+          unitPrice: finalAmount,
+          totalPrice: finalAmount
+        }
+      ]
+    };
+
     setHomeDeliverJob(null);
-    setSaleSuccessMessage(
-      udhaarBaaki > 0 && paidNowAtDelivery > 0
-        ? `${doneToken} billed! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${homeDeliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata me add ho gaya.`
-        : udhaarBaaki > 0
-        ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add ho gaya.`
-        : `${doneToken} delivered & ₹${finalAmount.toLocaleString('en-IN')} bill POS Ledger me post ho gaya!`
-    );
-    window.setTimeout(() => setSaleSuccessMessage(''), 4500);
+
+    if (homeDeliverSendWhatsApp) {
+      setReceiptDetails(repairReceipt);
+      setCustomReceiptText(buildSaleWhatsAppReceipt(repairReceipt, resolvedShop, receiptLang));
+      setShowReceiptPreviewBox(false);
+      setShowReceiptModal(true);
+    } else {
+      setSaleSuccessMessage(
+        udhaarBaaki > 0 && paidNowAtDelivery > 0
+          ? `${doneToken} billed! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${homeDeliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata me add ho gaya.`
+          : udhaarBaaki > 0
+          ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add ho gaya.`
+          : `${doneToken} delivered & ₹${finalAmount.toLocaleString('en-IN')} bill POS Ledger me post ho gaya!`
+      );
+      window.setTimeout(() => setSaleSuccessMessage(''), 4500);
+    }
   };
 
   // --- STATE FOR QUICK SALES TERMINAL ---
@@ -1275,12 +1360,19 @@ _Visit again soon!_`;
     if (globalSearchQuery.trim()) {
       const query = globalSearchQuery.toLowerCase().trim();
       return products.map(p => {
-        const isPrimaryMatch = p.name.toLowerCase().includes(query) || 
-                              p.primaryModel?.toLowerCase().includes(query) ||
-                              p.sku.toLowerCase().includes(query);
-        
-        const compatibilityMatch = p.compatibility?.find(c => c.toLowerCase().includes(query));
-        
+        const isPrimaryMatch =
+          p.name.toLowerCase().includes(query) ||
+          (p.primaryModel || '').toLowerCase().includes(query) ||
+          (p.sku || '').toLowerCase().includes(query) ||
+          (p.boxCode || '').toLowerCase().includes(query) ||
+          (p.glassType || '').toLowerCase().includes(query);
+
+        const compatTokens = [
+          ...(p.compatibility || []),
+          ...(p.compatibleModels ? p.compatibleModels.split(/[,\n;]+/).map(s => s.trim()).filter(Boolean) : [])
+        ];
+        const compatibilityMatch = compatTokens.find(c => c.toLowerCase().includes(query));
+
         return {
           ...p,
           isPrimaryMatch,
@@ -1291,26 +1383,33 @@ _Visit again soon!_`;
     }
 
     let filtered = products.filter(p => p.categoryKey === activeCategoryKey);
-    
+
     if (activeCategoryKey === 'folder' && selectedBrand) {
       filtered = filtered.filter(p => p.brand === selectedBrand);
     }
 
-    return filtered.map(p => ({ ...p, isPrimaryMatch: true, isCompatibilityMatch: false }));
+    return filtered.map(p => ({ ...p, isPrimaryMatch: true, isCompatibilityMatch: false, matchedModel: undefined as string | undefined }));
   }, [products, activeCategoryKey, globalSearchQuery, selectedBrand]);
 
   // Find currently selected product in terminal
   const selectedProduct = useMemo(() => {
     const p = products.find(p => p.id === selectedProductId);
     if (!p) return null;
-    
+
     // Enrich with search context if needed
     const query = globalSearchQuery.toLowerCase().trim();
     if (query) {
-      const isPrimaryMatch = p.name.toLowerCase().includes(query) || 
-                            p.primaryModel?.toLowerCase().includes(query) ||
-                            p.sku.toLowerCase().includes(query);
-      const compatibilityMatch = p.compatibility?.find(c => c.toLowerCase().includes(query));
+      const isPrimaryMatch =
+        p.name.toLowerCase().includes(query) ||
+        (p.primaryModel || '').toLowerCase().includes(query) ||
+        (p.sku || '').toLowerCase().includes(query) ||
+        (p.boxCode || '').toLowerCase().includes(query) ||
+        (p.glassType || '').toLowerCase().includes(query);
+      const compatTokens = [
+        ...(p.compatibility || []),
+        ...(p.compatibleModels ? p.compatibleModels.split(/[,\n;]+/).map(s => s.trim()).filter(Boolean) : [])
+      ];
+      const compatibilityMatch = compatTokens.find(c => c.toLowerCase().includes(query));
       return {
         ...p,
         isPrimaryMatch,
@@ -1318,7 +1417,7 @@ _Visit again soon!_`;
         matchedModel: compatibilityMatch
       };
     }
-    return { ...p, isPrimaryMatch: true, isCompatibilityMatch: false };
+    return { ...p, isPrimaryMatch: true, isCompatibilityMatch: false, matchedModel: undefined as string | undefined };
   }, [products, selectedProductId, globalSearchQuery]);
 
   // Autofill recommended price when product changes
@@ -1725,6 +1824,28 @@ _Visit again soon!_`;
               <span className="text-amber-400/80">({marketUdhaarSummary.activeParties}) →</span>
             </button>
           )}
+          {activeRepairSummary.total > 0 && (
+            <button
+              type="button"
+              onClick={handleJumpToRepairStrip}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono transition-colors cursor-pointer ${
+                activeRepairSummary.ready > 0
+                  ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                  : 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/30 text-sky-300'
+              }`}
+              title="View active repair job cards on Home"
+            >
+              <Wrench size={10} className="shrink-0" />
+              <span>
+                Repairs: <strong>{activeRepairSummary.total}</strong>
+                {activeRepairSummary.pending > 0
+                  ? ` (${activeRepairSummary.pending} Pending)`
+                  : activeRepairSummary.ready > 0
+                  ? ` (${activeRepairSummary.ready} Ready)`
+                  : ''}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Period Switcher: Aaj / Mahina / All */}
@@ -1850,99 +1971,18 @@ _Visit again soon!_`;
         </button>
       </div>
 
-      {/* READY REPAIR JOBS — QUICK PICKUP & BILLING STRIP ON HOME */}
-      {readyRepairJobs.length > 0 && (
-        <div className="bg-[#171A24] border border-emerald-500/35 rounded-2xl p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-                <Wrench size={14} />
-              </div>
-              <div className="min-w-0">
-                <h4 className="font-display font-bold text-white text-xs sm:text-sm truncate">
-                  Ready Repair Jobs ({readyRepairJobs.length}) — Pickup &amp; Quick Bill
-                </h4>
-                <p className="text-[10px] text-gray-400 truncate">
-                  Customer aaye to yahin Home se 1-click me Deliver &amp; Bill karein
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('frp')}
-              className="text-[11px] font-semibold text-[#8AB4FF] hover:text-white shrink-0 cursor-pointer"
-            >
-              All Repairs →
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-            {readyRepairJobs.map((job) => {
-              const bill = Math.round(Number(job.finalCost > 0 ? job.finalCost : job.estimatedCost) || 0);
-              const adv = Math.round(Number(job.advancePaid) || 0);
-              const bal = Math.max(0, bill - adv);
-              const cleanPhone = (job.customerPhone || '').replace(/\D/g, '');
-              const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-              const activeUpi = resolvedShop.upiId || shopUpiId || '';
-              const waMsg = `Namaste ${job.customerName} ji, aapka *${job.deviceBrand} ${job.deviceModel}* (${job.jobToken}) repair hokar *READY* hai. Balance: ₹${bal.toLocaleString('en-IN')}${activeUpi && bal > 0 ? ` | UPI: ${activeUpi}` : ''} — ${resolvedShop.shopName}`;
-
-              return (
-                <div
-                  key={job.id}
-                  className="bg-[#0F1117] border border-[#202533] hover:border-emerald-500/40 rounded-xl p-3 flex flex-col justify-between gap-2.5 transition-colors"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-mono text-[11px] font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
-                          {job.jobToken}
-                        </span>
-                        <span className="text-xs font-bold text-white truncate">{job.customerName}</span>
-                      </div>
-                      <span className="font-mono text-xs font-bold text-[#2DD4BF] tabular-nums shrink-0">
-                        ₹{bal.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="text-[#8AB4FF] font-semibold truncate">
-                        {job.deviceBrand} {job.deviceModel}
-                      </span>
-                      {adv > 0 && (
-                        <span className="text-[10px] font-mono text-gray-400 tabular-nums shrink-0">
-                          Adv ₹{adv.toLocaleString('en-IN')}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[10px] text-gray-400 truncate">{job.problemDescription}</p>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 pt-1 border-t border-[#202533]">
-                    <button
-                      type="button"
-                      onClick={() => openHomeDeliverModal(job)}
-                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] font-bold text-[11px] transition-colors cursor-pointer"
-                    >
-                      Deliver &amp; Bill
-                    </button>
-                    {waPhone && (
-                      <a
-                        href={`https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Send WhatsApp Ready Alert"
-                        className="p-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 transition-colors"
-                      >
-                        <MessageCircle size={14} />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {/* COMPACT ACTIVE REPAIR JOBS STRIP ON HOME (Pending, In Progress, Waiting Parts & Ready) */}
+      <ActiveRepairJobsStrip
+        repairJobs={repairJobs}
+        shopProfile={resolvedShop}
+        shopUpiId={shopUpiId}
+        onUpdateJobStatus={handleQuickRepairStatusChange}
+        onDeliverJob={openHomeDeliverModal}
+        onOpenAllRepairs={() => setActiveTab('frp')}
+        isExpanded={isRepairStripExpanded}
+        onToggleExpand={() => setIsRepairStripExpanded((prev) => !prev)}
+        containerRef={repairStripRef}
+      />
 
       {/* MAIN TWO-COLUMN RESPONSIVE LAYOUT (Mobile: POS Terminal First | Desktop: Telemetry Left, POS Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start mt-3">
@@ -2619,18 +2659,36 @@ _Visit again soon!_`;
                           }`}
                         >
                           <div className="min-w-0 pr-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {p.boxCode && (
+                                <span className="bg-cyan-500/20 text-cyan-300 text-[8.5px] font-mono font-extrabold px-1.5 py-0.5 rounded border border-cyan-500/40 uppercase shrink-0">
+                                  {p.boxCode}
+                                </span>
+                              )}
                               <p className="font-semibold truncate text-white">
                                 {p.isFolder ? `${p.primaryModel} Folder` : p.name}
                               </p>
+                              {p.glassType && (
+                                <span className="bg-indigo-500/15 text-indigo-300 text-[8px] font-mono px-1.5 py-0.5 rounded border border-indigo-500/30 shrink-0">
+                                  {p.glassType}
+                                </span>
+                              )}
                               {p.isCompatibilityMatch && (
-                                <span className="bg-[#5B8DEF]/20 text-[#5B8DEF] text-[8px] font-bold px-1.5 py-0.5 rounded border border-[#5B8DEF]/30 uppercase tracking-tighter">COMPATIBLE</span>
+                                <span className="bg-emerald-500/20 text-emerald-300 text-[8px] font-bold px-1.5 py-0.5 rounded border border-emerald-500/35 uppercase tracking-tighter shrink-0">
+                                  {p.matchedModel ? `✓ Fits: ${p.matchedModel}` : 'COMPATIBLE'}
+                                </span>
                               )}
                             </div>
                             
                             {p.isFolder && p.compatibility && p.compatibility.length > 0 && (
                               <p className="text-[9px] text-[#2DD4BF] font-medium truncate mt-0.5">
                                 Fits: {p.primaryModel}, {p.compatibility.join(', ')}
+                              </p>
+                            )}
+
+                            {!p.isFolder && (p.compatibleModels || (p.compatibility && p.compatibility.length > 0)) && (
+                              <p className="text-[9px] text-cyan-300/90 font-medium truncate mt-0.5">
+                                Fits: {p.compatibleModels || p.compatibility?.join(', ')}
                               </p>
                             )}
 
@@ -2656,7 +2714,15 @@ _Visit again soon!_`;
                           <div className="mx-2 bg-amber-500/10 border border-amber-500/20 p-2.5 rounded-lg flex items-start gap-2 animate-in fade-in slide-in-from-top-1">
                             <Info size={12} className="text-amber-400 mt-0.5 shrink-0" />
                             <p className="text-[10px] text-amber-200 leading-normal">
-                              ⚠️ <strong className="text-white">Case B Reverse Match:</strong> Dedicated <strong className="text-white">"{p.matchedModel}"</strong> folder is not in stock. However, the <strong className="text-white">"{p.primaryModel}"</strong> folder is 100% Compatible.
+                              {p.isFolder ? (
+                                <>
+                                  ⚠️ <strong className="text-white">Case B Reverse Match:</strong> Dedicated <strong className="text-white">"{p.matchedModel}"</strong> folder is not in stock. However, the <strong className="text-white">"{p.primaryModel}"</strong> folder is 100% Compatible.
+                                </>
+                              ) : (
+                                <>
+                                  ✓ <strong className="text-white">Universal Fit Match:</strong> <strong className="text-white">{p.boxCode ? `Box ${p.boxCode} — ` : ''}{p.name}</strong> fits <strong className="text-white">"{p.matchedModel}"</strong>.
+                                </>
+                              )}
                             </p>
                           </div>
                         )}
@@ -3848,10 +3914,10 @@ _Visit again soon!_`;
           >
             <form
               onSubmit={handleConfirmHomeRepairBill}
-              className="w-full max-w-md bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
+              className="w-full max-w-md max-h-[92vh] flex flex-col bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533]">
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533] shrink-0">
                 <div>
                   <h3 className="text-sm font-display font-bold text-white">
                     Deliver &amp; Bill — {homeDeliverJob.jobToken}
@@ -3869,7 +3935,7 @@ _Visit again soon!_`;
                 </button>
               </div>
 
-              <div className="p-5 space-y-4">
+              <div className="p-5 space-y-4 overflow-y-auto flex-1">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-gray-300 mb-1">
@@ -3999,6 +4065,66 @@ _Visit again soon!_`;
                   />
                 </div>
 
+                {/* WHATSAPP RECEIPT TOGGLE (Same as Quick Sales Terminal POS) */}
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-mono uppercase text-gray-400">
+                    💬 WhatsApp Receipt?
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHomeDeliverSendWhatsApp(true)}
+                      className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                        homeDeliverSendWhatsApp
+                          ? 'bg-emerald-500/15 border-emerald-500 text-emerald-400 font-bold'
+                          : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:bg-gray-800'
+                      }`}
+                    >
+                      ✅ Yes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHomeDeliverSendWhatsApp(false)}
+                      className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                        !homeDeliverSendWhatsApp
+                          ? 'bg-gray-800 border-gray-600 text-gray-300'
+                          : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:bg-gray-800'
+                      }`}
+                    >
+                      ❌ No
+                    </button>
+                  </div>
+
+                  {(homeDeliverSendWhatsApp ||
+                    homeDeliverMode === 'Partial + Udhaar' ||
+                    homeDeliverMode === 'Store Credit') && (
+                    <div className="bg-[#10B981]/5 border border-dashed border-[#10B981]/30 p-3 rounded-xl space-y-1.5">
+                      <label className="block text-[10px] font-mono uppercase text-[#2DD4BF] font-semibold">
+                        📱 Customer Mobile Number {homeDeliverSendWhatsApp ? '(WhatsApp *)' : '(Khata Match)'}
+                      </label>
+                      <div className="flex">
+                        <span className="bg-[#0F1117] border border-[#202533] border-r-0 rounded-l-xl px-3 py-2 text-xs text-gray-500 font-mono flex items-center">
+                          +91
+                        </span>
+                        <input
+                          type="tel"
+                          pattern="[0-9]{10}"
+                          placeholder="Enter 10-digit mobile number"
+                          value={homeDeliverPhone}
+                          onChange={(e) => setHomeDeliverPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                          required={homeDeliverSendWhatsApp}
+                          className="w-full bg-[#0F1117] border border-[#202533] rounded-r-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                        />
+                      </div>
+                      <p className="text-[9px] text-gray-400">
+                        {homeDeliverJob.customerPhone
+                          ? 'Job Card se mobile number auto-fill ho gaya hai. Same POS Digital Bill receipt khulega.'
+                          : '10-digit number dalne par same POS Digital Bill WhatsApp receipt khulega.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2">
                   <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
                     <input
@@ -4007,7 +4133,7 @@ _Visit again soon!_`;
                       onChange={(e) => setHomeDeliverPrint(e.target.checked)}
                       className="accent-[#2DD4BF]"
                     />
-                    <span>Print Thermal Bill</span>
+                    <span>Auto-Print Thermal Bill</span>
                   </label>
                   {homeDeliverPrint && (
                     <div className="flex items-center gap-1">
@@ -4030,7 +4156,7 @@ _Visit again soon!_`;
                 </div>
               </div>
 
-              <div className="px-5 py-3.5 border-t border-[#202533] flex items-center justify-end gap-2 bg-[#131620]">
+              <div className="px-5 py-3.5 border-t border-[#202533] flex items-center justify-end gap-2 bg-[#131620] shrink-0">
                 <button
                   type="button"
                   onClick={() => setHomeDeliverJob(null)}
@@ -4042,7 +4168,7 @@ _Visit again soon!_`;
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] text-xs font-bold cursor-pointer"
                 >
-                  Confirm &amp; Post Bill
+                  {homeDeliverSendWhatsApp ? 'Confirm & Open Bill Receipt' : 'Confirm & Post Bill'}
                 </button>
               </div>
             </form>
