@@ -34,8 +34,18 @@ interface InventoryViewProps {
   addProduct: (product: Omit<Product, 'id' | 'lastUpdated'>) => Product;
   updateProduct: (id: string, updatedFields: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
-  addNewCategory: (name: string, icon: string, gradientFrom: string, gradientTo: string) => Category | null;
-  updateCategory?: (key: string, updatedFields: Partial<Category>) => void;
+  addNewCategory: (
+    name: string,
+    icon: string,
+    gradientFrom: string,
+    gradientTo: string,
+    onCloudError?: (errorMessage: string) => void
+  ) => Promise<{ category: Category; cloudSynced: boolean; queuedOffline: boolean; cloudError?: string } | null>;
+  updateCategory?: (
+    key: string,
+    updatedFields: Partial<Category>,
+    onCloudError?: (errorMessage: string) => void
+  ) => Promise<{ cloudSynced: boolean; queuedOffline: boolean; cloudError?: string }>;
   deleteCategory?: (key: string) => void;
   addTransaction: (tx: Omit<Transaction, 'id'> & { date?: string; skipProductQuantityUpdate?: boolean }) => Transaction;
   selectedProductForEdit?: Product | null;
@@ -397,6 +407,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [selectedGradientIdx, setSelectedGradientIdx] = useState<number>(4);
   const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState<boolean>(false);
   const [editingCategoryKey, setEditingCategoryKey] = useState<string | null>(null);
+  const [isSavingCategory, setIsSavingCategory] = useState<boolean>(false);
 
   // Synchronize when App commands an edit (e.g. from Dashboard view restock alert)
   useEffect(() => {
@@ -670,37 +681,78 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setTimeout(() => setStatusMessage(''), 4000);
   };
 
-  const handleSaveCategory = (e: React.FormEvent) => {
+  const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catName.trim()) return;
+    if (!catName.trim() || isSavingCategory) return;
 
     const gradient = PRESET_GRADIENTS[selectedGradientIdx];
+    setIsSavingCategory(true);
 
-    if (editingCategoryKey) {
-      if (updateCategory) {
-        updateCategory(editingCategoryKey, {
-          name: catName,
-          icon: catIcon,
-          gradientFrom: gradient.from,
-          gradientTo: gradient.to
-        });
-        notify(`Category "${catName.trim()}" updated and synced.`, 'success');
-        setStatusMessage(`Category "${catName}" successfully updated!`);
-        setTimeout(() => setStatusMessage(''), 3000);
-      }
-      setEditingCategoryKey(null);
-      setCatName('');
-    } else {
-      const newCat = addNewCategory(catName, catIcon, gradient.from, gradient.to);
+    try {
+      let alreadyNotifiedError = false;
+      const handleAsyncCloudError = (errMsg: string) => {
+        if (!alreadyNotifiedError) {
+          alreadyNotifiedError = true;
+          notify(`Category saved locally, but Firestore sync failed: ${errMsg}`, 'error');
+        }
+      };
 
-      if (newCat) {
+      if (editingCategoryKey) {
+        if (updateCategory) {
+          const result = await updateCategory(
+            editingCategoryKey,
+            {
+              name: catName.trim(),
+              icon: catIcon,
+              gradientFrom: gradient.from,
+              gradientTo: gradient.to
+            },
+            handleAsyncCloudError
+          );
+          if (result?.cloudError) {
+            handleAsyncCloudError(result.cloudError);
+          } else if (result?.queuedOffline) {
+            notify(`Category "${catName.trim()}" updated locally — will auto-sync to Firebase when online.`, 'warning');
+          } else if (result && !result.cloudSynced) {
+            notify(`Category "${catName.trim()}" updated locally. Sign in with Google to sync to cloud.`, 'warning');
+          } else {
+            notify(`Category "${catName.trim()}" updated and synced to Firebase.`, 'success');
+          }
+          setStatusMessage(`Category "${catName.trim()}" successfully updated!`);
+          setTimeout(() => setStatusMessage(''), 3000);
+        }
+        setEditingCategoryKey(null);
         setCatName('');
-        setProdCategory(newCat.key);
-        setIsCatFormOpen(false);
-        notify(`Category "${newCat.name}" saved to inventory & cloud.`, 'success');
-        setStatusMessage(`Category "${newCat.name}" successfully integrated!`);
-        setTimeout(() => setStatusMessage(''), 3000);
+      } else {
+        const result = await addNewCategory(
+          catName,
+          catIcon,
+          gradient.from,
+          gradient.to,
+          handleAsyncCloudError
+        );
+
+        if (result?.category) {
+          setCatName('');
+          setProdCategory(result.category.key);
+          setIsCatFormOpen(false);
+          if (result.cloudError) {
+            handleAsyncCloudError(result.cloudError);
+          } else if (result.queuedOffline) {
+            notify(`Category "${result.category.name}" saved locally — will auto-sync to Firebase when online.`, 'warning');
+          } else if (!result.cloudSynced) {
+            notify(`Category "${result.category.name}" saved locally. Sign in with Google to sync to cloud.`, 'warning');
+          } else {
+            notify(`Category "${result.category.name}" saved & synced to Firebase.`, 'success');
+          }
+          setStatusMessage(`Category "${result.category.name}" successfully integrated!`);
+          setTimeout(() => setStatusMessage(''), 3000);
+        }
       }
+    } catch (err: any) {
+      notify(`Failed to save category: ${err?.message || 'Unknown Firestore error'}`, 'error');
+    } finally {
+      setIsSavingCategory(false);
     }
   };
 
@@ -1080,10 +1132,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <div className="flex gap-2 pt-1">
                 <button
                   type="submit"
-                  disabled={!catName.trim()}
+                  disabled={!catName.trim() || isSavingCategory}
                   className="bg-[#2DD4BF] hover:bg-[#2DD4BF]/80 disabled:opacity-40 disabled:cursor-not-allowed text-[#0F1117] font-semibold text-xs py-2 px-3 rounded-lg flex-1 transition-all"
                 >
-                  {editingCategoryKey ? 'Update Category' : 'Integrate Category'}
+                  {isSavingCategory
+                    ? 'Saving to Cloud...'
+                    : editingCategoryKey
+                      ? 'Update Category'
+                      : 'Integrate Category'}
                 </button>
               </div>
             </div>
@@ -1587,7 +1643,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <label className="text-[10px] font-mono uppercase text-gray-400">Category</label>
                   <button
                     type="button"
-                    onClick={() => setIsCatFormOpen(!isCatFormOpen)}
+                    onClick={() => {
+                      setEditingCategoryKey(null);
+                      setIsCatFormOpen(!isCatFormOpen);
+                    }}
                     className="text-[10px] text-[#5B8DEF] font-semibold hover:underline flex items-center gap-0.5"
                   >
                     + Custom
@@ -1683,10 +1742,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <button
                     type="button"
                     onClick={handleSaveCategory}
-                    disabled={!catName.trim()}
+                    disabled={!catName.trim() || isSavingCategory}
                     className="w-full bg-gradient-to-r from-[#2DD4BF] to-[#5B8DEF] text-[#0F1117] font-bold text-[10px] py-1.5 rounded-lg transition-transform active:scale-95 disabled:opacity-50"
                   >
-                    Integrate Category (addCategoryKey)
+                    {isSavingCategory ? 'Saving Category...' : 'Integrate Category (addCategoryKey)'}
                   </button>
                 </div>
               </div>

@@ -58,20 +58,29 @@ if (isFirebaseConfigured) {
     app = initializeApp(firebaseConfig);
     auth = getAuth(app);
     
-    // Connect to the custom Firestore database ID with persistent IndexedDB offline cache
-    const databaseId = (configSource as any).firestoreDatabaseId || undefined;
+    // Connect to Firestore with IndexedDB persistentLocalCache (100% offline-first + multi-tab sync)
+    const rawDatabaseId = ((configSource as any).firestoreDatabaseId || '').trim();
+    const customDatabaseId = rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
     try {
-      db = initializeFirestore(
-        app,
-        {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager()
-          })
-        },
-        databaseId
-      );
+      const multiTabSettings = {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      };
+      db = customDatabaseId
+        ? initializeFirestore(app, multiTabSettings, customDatabaseId)
+        : initializeFirestore(app, multiTabSettings);
     } catch {
-      db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+      try {
+        const singleTabSettings = {
+          localCache: persistentLocalCache()
+        };
+        db = customDatabaseId
+          ? initializeFirestore(app, singleTabSettings, customDatabaseId)
+          : initializeFirestore(app, singleTabSettings);
+      } catch {
+        db = customDatabaseId ? getFirestore(app, customDatabaseId) : getFirestore(app);
+      }
     }
   } catch (error) {
     console.error("Firebase initialization failed:", error);

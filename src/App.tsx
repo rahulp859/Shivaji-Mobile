@@ -98,6 +98,7 @@ export default function App() {
     setSyncCode,
     syncId,
     fbCategories,
+    fbCategoriesLoaded,
     fbProducts,
     fbTransactions,
     fbFrpRecords,
@@ -108,6 +109,9 @@ export default function App() {
     fbRepairJobs,
     fbShopProfile,
     dbLoaded,
+    isOnline,
+    fbFromCache,
+    fbHasPendingWrites,
     login: fbLogin,
     logout: fbLogout,
     pushLocalToCloud,
@@ -214,7 +218,8 @@ export default function App() {
     fbShopExpenses,
     fbGallaClosings,
     fbRepairJobs,
-    fbShopProfile
+    fbShopProfile,
+    fbCategoriesLoaded
   );
 
   // --- AUTO-PULL ON LOGIN (Runs ONCE per authenticated login when local SQLite is genuinely empty) ---
@@ -237,6 +242,7 @@ export default function App() {
       frpRecords.length <= 2 &&
       repairJobs.length === 0;
     const hasCloudData =
+      fbCategories.length > 0 ||
       fbProducts.length > 0 ||
       (fbFrpRecords && fbFrpRecords.length > 0) ||
       (fbKhataParties && fbKhataParties.length > 0) ||
@@ -701,44 +707,93 @@ export default function App() {
 
           {/* Right Actions (Auth, Owner/Lock, and Desktop Sync/Theme Tools) */}
           <div className="flex items-center gap-1.5 2xl:gap-2 shrink-0">
-            {/* Desktop/Tablet Cloud Sync Status (Truthful Google Account Multi-Device Sync) */}
-            <button
-              type="button"
-              onClick={handleManualCloudSync}
-              disabled={cloudSyncState === 'syncing'}
-              className="hidden sm:flex items-center gap-1.5 bg-[#171A24] hover:bg-[#202533] px-2 2xl:px-2.5 py-1 border border-[#202533] rounded-lg text-gray-300 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-              title={isGoogleAuth ? "Cloud Sync Active via Google Account (Click to sync now)" : "Local SQLite Mode — Sign in with Google on both devices for live cloud sync"}
-            >
-              <span className="relative flex h-1.5 w-1.5 shrink-0">
-                {isGoogleAuth && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2DD4BF] opacity-75"></span>
-                )}
-                <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
-                  cloudSyncState === 'error'
-                    ? 'bg-rose-400'
-                    : isGoogleAuth
-                    ? 'bg-[#2DD4BF]'
-                    : 'bg-amber-400'
-                }`}></span>
-              </span>
-              <span className={`text-[9px] font-mono font-bold tracking-wider uppercase ${
+            {/* Live Offline-First / Cloud Sync Status Badge (uses navigator.onLine + Firestore fromCache & hasPendingWrites) */}
+            {(() => {
+              const isPendingUpload = isOnline && isGoogleAuth && (fbHasPendingWrites || cloudSyncState === 'syncing');
+              const isOnlineSynced = isOnline && isGoogleAuth && !fbFromCache && !fbHasPendingWrites && cloudSyncState !== 'error';
+
+              const dotColor =
+                cloudSyncState === 'error'
+                  ? 'bg-rose-400'
+                  : isOnlineSynced
+                  ? 'bg-emerald-400'
+                  : isPendingUpload
+                  ? 'bg-sky-400'
+                  : 'bg-amber-400';
+
+              const textColor =
                 cloudSyncState === 'error'
                   ? 'text-rose-400'
-                  : isGoogleAuth
-                  ? 'text-[#2DD4BF]'
-                  : 'text-amber-300'
-              }`}>
-                {cloudSyncState === 'syncing'
-                  ? 'SYNC...'
-                  : cloudSyncState === 'synced'
-                  ? 'SYNCED ✓'
-                  : cloudSyncState === 'error'
-                  ? 'ERR'
-                  : isGoogleAuth
-                  ? 'CLOUD'
-                  : 'LOCAL'}
-              </span>
-            </button>
+                  : isOnlineSynced
+                  ? 'text-emerald-300'
+                  : isPendingUpload
+                  ? 'text-sky-300'
+                  : 'text-amber-300';
+
+              const borderClass =
+                cloudSyncState === 'error'
+                  ? 'border-rose-500/35'
+                  : isOnlineSynced
+                  ? 'border-emerald-500/30'
+                  : isPendingUpload
+                  ? 'border-sky-500/35'
+                  : 'border-amber-500/35';
+
+              const desktopLabel =
+                cloudSyncState === 'error'
+                  ? 'Sync Error'
+                  : !isOnline
+                  ? 'Offline Mode (Saved Locally)'
+                  : !isGoogleAuth
+                  ? 'Offline Mode (Saved Locally)'
+                  : isPendingUpload
+                  ? 'Syncing to Cloud...'
+                  : fbFromCache
+                  ? 'Offline Cache (Saved Locally)'
+                  : 'Online & Synced';
+
+              const mobileLabel =
+                cloudSyncState === 'error'
+                  ? 'Error'
+                  : !isOnline || !isGoogleAuth
+                  ? 'Offline'
+                  : isPendingUpload
+                  ? 'Syncing'
+                  : fbFromCache
+                  ? 'Cached'
+                  : 'Synced';
+
+              const tooltipText = !isOnline
+                ? 'Offline Mode — Changes are saved locally in IndexedDB and will auto-sync when internet returns'
+                : !isGoogleAuth
+                ? 'Saved Locally — Sign in with Google to sync automatically to Firebase'
+                : isPendingUpload
+                ? 'Syncing queued local changes to Cloud Firestore...'
+                : fbFromCache
+                ? 'Showing offline cache — waiting for Cloud Firestore confirmation (Click to sync now)'
+                : 'Online & Synced with Cloud Firestore (Click to force full sync)';
+
+              return (
+                <button
+                  type="button"
+                  onClick={handleManualCloudSync}
+                  disabled={cloudSyncState === 'syncing'}
+                  className={`flex items-center gap-1.5 bg-[#171A24] hover:bg-[#202533] px-2 2xl:px-2.5 py-1 border ${borderClass} rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap`}
+                  title={tooltipText}
+                >
+                  <span className="relative flex h-1.5 w-1.5 shrink-0">
+                    {(isOnlineSynced || isPendingUpload) && (
+                      <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${dotColor} opacity-75`}></span>
+                    )}
+                    <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${dotColor}`}></span>
+                  </span>
+                  <span className={`text-[9px] font-mono font-bold tracking-wider uppercase ${textColor}`}>
+                    <span className="hidden lg:inline">{desktopLabel}</span>
+                    <span className="lg:hidden">{mobileLabel}</span>
+                  </span>
+                </button>
+              );
+            })()}
 
             {/* PWA Install Button (Auto-hides when installed) */}
             <div className="hidden sm:flex shrink-0">

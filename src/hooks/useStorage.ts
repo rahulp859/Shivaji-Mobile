@@ -106,7 +106,8 @@ export function useStorage(
   fbShopExpenses?: ShopExpense[],
   fbGallaClosings?: GallaClosing[],
   fbRepairJobs?: RepairJob[],
-  fbShopProfile?: ShopProfile | null
+  fbShopProfile?: ShopProfile | null,
+  fbCategoriesLoaded?: boolean
 ) {
   const user = typeof userParam === 'string' ? null : userParam;
   const getActiveCloudUser = () => {
@@ -115,11 +116,12 @@ export function useStorage(
     return null;
   };
   const isCloudAuthenticated = !!(auth?.currentUser && user && !user.isAnonymous);
+  const categoriesCloudLoaded = fbCategoriesLoaded !== undefined ? fbCategoriesLoaded : !!dbLoaded;
   const syncedCategoryKeysRef = useRef<Set<string>>(new Set());
 
   const sanitizeCategoryForCloud = (cat: Category, uid: string) => ({
-    key: String(cat.key || '').trim().slice(0, 80) || 'other',
     name: String(cat.name || 'Category').trim().slice(0, 100) || 'Category',
+    key: String(cat.key || '').trim().toLowerCase().slice(0, 80) || 'other',
     icon: String(cat.icon || 'Layers').trim().slice(0, 60) || 'Layers',
     gradientFrom: String(cat.gradientFrom || '#5B8DEF').trim().slice(0, 32) || '#5B8DEF',
     gradientTo: String(cat.gradientTo || '#2DD4BF').trim().slice(0, 32) || '#2DD4BF',
@@ -136,8 +138,24 @@ export function useStorage(
     return merged;
   };
 
-  // 1. Core States
-  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  // 1. Core States (lazily seed categories from localStorage + defaults so custom categories appear immediately on reload)
+  const [categories, setCategories] = useState<Category[]>(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const rawCached = window.localStorage.getItem('accessories_categories');
+        const rawDeleted = window.localStorage.getItem('ap_deleted_category_keys');
+        const deletedKeys = new Set<string>(rawDeleted ? JSON.parse(rawDeleted) : []);
+        if (rawCached) {
+          const parsed = JSON.parse(rawCached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const valid = parsed.filter((c: any) => c?.key && c?.name && !deletedKeys.has(c.key));
+            return ensureDefaultCategories(valid);
+          }
+        }
+      }
+    } catch {}
+    return DEFAULT_CATEGORIES;
+  });
   const [products, setProducts] = useState<Product[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [frpRecords, setFrpRecords] = useState<FrpRecord[]>([]);
@@ -237,20 +255,31 @@ export function useStorage(
             }
           } catch {}
 
-          // Start from SQLite categories, recover any unsaved localStorage custom categories, then ensure defaults
+          // Start from SQLite categories, recover any unsaved localStorage custom categories, then merge with current React state (e.g. Firestore snapshot) + defaults
           const combined = [...dbCats];
           cachedCats.forEach((c) => {
             if (c?.key && c?.name && !deletedKeys.has(c.key) && !combined.some((x) => x.key === c.key)) {
               combined.push(c);
             }
           });
-          const mergedCats = ensureDefaultCategories(combined);
-          mergedCats.forEach((c) => {
-            if (!dbCats.some((existing) => existing.key === c.key)) {
-              DbRepository.saveCategory(c).catch(console.error);
-            }
+          setCategories((prev) => {
+            const merged = [...combined];
+            prev.forEach((pCat) => {
+              if (pCat?.key && pCat?.name && !deletedKeys.has(pCat.key) && !merged.some((x) => x.key === pCat.key)) {
+                merged.push(pCat);
+              }
+            });
+            const finalCats = ensureDefaultCategories(merged);
+            try {
+              window.localStorage.setItem('accessories_categories', JSON.stringify(finalCats));
+            } catch {}
+            finalCats.forEach((c) => {
+              if (!dbCats.some((existing) => existing.key === c.key)) {
+                DbRepository.saveCategory(c).catch(console.error);
+              }
+            });
+            return finalCats;
           });
-          setCategories(mergedCats);
           setProducts(dbProds);
           setTransactions(dbTxs);
           setFrpRecords(dbFrp);
@@ -269,6 +298,9 @@ export function useStorage(
         }
       } catch (err) {
         console.error('SQLite initialization failed:', err);
+        if (isMounted) {
+          setIsDbInitialized(true);
+        }
       }
     }
 
@@ -419,10 +451,10 @@ export function useStorage(
     gallaClosings
   ]);
 
-  // Auto-hydrate & keep Categories/Khata/Expenses/Galla synced with Firestore on page load / refresh
+  // Dedicated real-time Categories merge & sync with Firestore (runs immediately when categories snapshot arrives)
   useEffect(() => {
     const cloudUser = getActiveCloudUser();
-    if (!cloudUser || !db || !dbLoaded || !isDbInitialized) return;
+    if (!cloudUser || !db || !categoriesCloudLoaded) return;
 
     let deletedKeys = new Set<string>();
     try {
@@ -435,66 +467,92 @@ export function useStorage(
 
     const cloudCats = Array.isArray(fbCategories) ? fbCategories : [];
 
-    // 1. Pull new or updated categories from Firestore into local state + SQLite + localStorage
+    // 1. Merge all saved Firestore categories with local & default categories so custom categories never vanish on reload
     if (cloudCats.length > 0) {
       const catsToSaveLocally: Category[] = [];
-      let changed = false;
+      setCategories((prev) => {
+        let changed = false;
+        const nextCategories = [...prev];
 
-      const nextCategories = [...categories];
-      cloudCats.forEach((fc) => {
-        if (!fc?.key || !fc?.name || deletedKeys.has(fc.key)) return;
-        const cleanCloudCat: Category = {
-          key: fc.key,
-          name: fc.name,
-          icon: fc.icon || 'Layers',
-          gradientFrom: fc.gradientFrom || '#5B8DEF',
-          gradientTo: fc.gradientTo || '#2DD4BF'
-        };
-        const existingIdx = nextCategories.findIndex((lc) => lc.key === fc.key);
-        if (existingIdx === -1) {
-          nextCategories.push(cleanCloudCat);
-          catsToSaveLocally.push(cleanCloudCat);
-          changed = true;
-        } else {
-          const existing = nextCategories[existingIdx];
-          if (
-            existing.name !== cleanCloudCat.name ||
-            existing.icon !== cleanCloudCat.icon ||
-            existing.gradientFrom !== cleanCloudCat.gradientFrom ||
-            existing.gradientTo !== cleanCloudCat.gradientTo
-          ) {
-            nextCategories[existingIdx] = cleanCloudCat;
+        cloudCats.forEach((fc) => {
+          if (!fc?.key || !fc?.name || deletedKeys.has(fc.key)) return;
+          const cleanCloudCat: Category = {
+            key: fc.key,
+            name: fc.name,
+            icon: fc.icon || 'Layers',
+            gradientFrom: fc.gradientFrom || '#5B8DEF',
+            gradientTo: fc.gradientTo || '#2DD4BF',
+            userId: fc.userId || cloudUser.uid
+          };
+          const existingIdx = nextCategories.findIndex((lc) => lc.key === fc.key);
+          if (existingIdx === -1) {
+            nextCategories.push(cleanCloudCat);
             catsToSaveLocally.push(cleanCloudCat);
             changed = true;
+          } else {
+            const existing = nextCategories[existingIdx];
+            if (
+              existing.name !== cleanCloudCat.name ||
+              existing.icon !== cleanCloudCat.icon ||
+              existing.gradientFrom !== cleanCloudCat.gradientFrom ||
+              existing.gradientTo !== cleanCloudCat.gradientTo
+            ) {
+              nextCategories[existingIdx] = cleanCloudCat;
+              catsToSaveLocally.push(cleanCloudCat);
+              changed = true;
+            }
           }
-        }
-      });
+        });
 
-      if (changed) {
+        if (!changed) return prev;
         const finalCats = ensureDefaultCategories(nextCategories);
-        setCategories(finalCats);
         try {
           window.localStorage.setItem('accessories_categories', JSON.stringify(finalCats));
         } catch {}
-        catsToSaveLocally.forEach((c) => DbRepository.saveCategory(c).catch(console.error));
-      }
+        return finalCats;
+      });
+
+      catsToSaveLocally.forEach((c) => DbRepository.saveCategory(c).catch(console.error));
     }
 
-    // 2. Ensure all local categories (defaults like Tempered Glass & offline custom ones) exist in Firestore
-    const cloudKeySet = new Set(cloudCats.map((c) => c.key));
-    categories.forEach((localCat) => {
-      if (!localCat?.key || !localCat?.name || deletedKeys.has(localCat.key)) return;
-      const syncTag = `${cloudUser.uid}:${localCat.key}`;
-      if (!cloudKeySet.has(localCat.key) && !syncedCategoryKeysRef.current.has(syncTag)) {
-        syncedCategoryKeysRef.current.add(syncTag);
-        const docId = `${cloudUser.uid}_${localCat.key}`;
-        setDoc(doc(db, 'categories', docId), sanitizeCategoryForCloud(localCat, cloudUser.uid), { merge: true })
-          .catch((err) => {
-            syncedCategoryKeysRef.current.delete(syncTag);
-            handleFirestoreError(err, OperationType.CREATE, `categories/${docId}`);
-          });
-      }
-    });
+    // 2. Backfill any local categories (defaults like Tempered Glass & offline custom ones) missing from Firestore
+    if (isDbInitialized) {
+      const cloudKeySet = new Set(cloudCats.map((c) => c.key));
+      categories.forEach((localCat) => {
+        if (!localCat?.key || !localCat?.name || deletedKeys.has(localCat.key)) return;
+        const syncTag = `${cloudUser.uid}:${localCat.key}`;
+        if (!cloudKeySet.has(localCat.key) && !syncedCategoryKeysRef.current.has(syncTag)) {
+          syncedCategoryKeysRef.current.add(syncTag);
+          const docId = `${cloudUser.uid}_${localCat.key}`;
+          (async () => {
+            try {
+              await setDoc(
+                doc(db, 'categories', docId),
+                sanitizeCategoryForCloud(localCat, cloudUser.uid),
+                { merge: true }
+              );
+            } catch (err) {
+              syncedCategoryKeysRef.current.delete(syncTag);
+              handleFirestoreError(err, OperationType.CREATE, `categories/${docId}`);
+            }
+          })();
+        }
+      });
+    }
+  }, [
+    isCloudAuthenticated,
+    user?.uid,
+    categoriesCloudLoaded,
+    isDbInitialized,
+    categories,
+    fbCategories
+  ]);
+
+  // Auto-hydrate Khata/Expenses/Galla/RepairJobs/ShopProfile from Firestore if local SQLite is empty
+  useEffect(() => {
+    const cloudUser = getActiveCloudUser();
+    if (!cloudUser || !db || !dbLoaded || !isDbInitialized) return;
+
     if (khataParties.length === 0 && fbKhataParties && fbKhataParties.length > 0) {
       setKhataParties(fbKhataParties);
       fbKhataParties.forEach((p) => DbRepository.saveKhataParty(p).catch(console.error));
@@ -549,8 +607,6 @@ export function useStorage(
     user?.uid,
     dbLoaded,
     isDbInitialized,
-    categories,
-    fbCategories,
     khataParties.length,
     khataEntries.length,
     fbShopProfile,
@@ -858,20 +914,35 @@ export function useStorage(
   // ACTIONS: CATEGORIES
   // =========================================================================
 
-  const addNewCategory = (name: string, icon: string, gradientFrom: string, gradientTo: string) => {
+  const addNewCategory = async (
+    name: string,
+    icon: string,
+    gradientFrom: string,
+    gradientTo: string,
+    onCloudError?: (errorMessage: string) => void
+  ): Promise<{ category: Category; cloudSynced: boolean; queuedOffline: boolean; cloudError?: string } | null> => {
     const trimmed = name.trim().slice(0, 100);
     if (!trimmed) return null;
 
-    const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
-    const randHash = Math.random().toString(36).substring(2, 6);
-    const key = `custom_${slug || 'cat'}_${randHash}`;
+    const baseSlug = trimmed
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40);
+    let key = baseSlug || `cat_${Math.random().toString(36).substring(2, 6)}`;
+    if (categories.some((c) => c.key === key)) {
+      const randHash = Math.random().toString(36).substring(2, 6);
+      key = `${key.slice(0, 35)}_${randHash}`;
+    }
 
+    const cloudUser = getActiveCloudUser();
     const newCat: Category = {
       key,
       name: trimmed,
       icon: (icon || 'Layers').slice(0, 60),
       gradientFrom: (gradientFrom || '#5B8DEF').slice(0, 32),
-      gradientTo: (gradientTo || '#2DD4BF').slice(0, 32)
+      gradientTo: (gradientTo || '#2DD4BF').slice(0, 32),
+      ...(cloudUser ? { userId: cloudUser.uid } : {})
     };
 
     try {
@@ -891,44 +962,142 @@ export function useStorage(
       } catch {}
       return next;
     });
-    DbRepository.saveCategory(newCat).catch(console.error);
 
-    const cloudUser = getActiveCloudUser();
+    try {
+      await DbRepository.saveCategory(newCat);
+    } catch (localErr) {
+      console.error('Failed to persist category locally in SQLite:', localErr);
+    }
+
+    const isCurrentlyOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    let cloudSynced = false;
+    let queuedOffline = false;
+    let cloudError: string | undefined;
+
     if (cloudUser && db) {
       const docId = `${cloudUser.uid}_${newCat.key}`;
+      const payload = sanitizeCategoryForCloud(newCat, cloudUser.uid);
       syncedCategoryKeysRef.current.add(`${cloudUser.uid}:${newCat.key}`);
-      setDoc(doc(db, 'categories', docId), sanitizeCategoryForCloud(newCat, cloudUser.uid), { merge: true })
-        .catch((err) => {
+
+      // Non-blocking setDoc: Firestore's persistentLocalCache writes to IndexedDB immediately
+      // even when offline and automatically syncs to Cloud Firestore when internet reconnects.
+      try {
+        const writePromise = setDoc(doc(db, 'categories', docId), payload);
+        writePromise.catch((err: any) => {
           syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${newCat.key}`);
           handleFirestoreError(err, OperationType.CREATE, `categories/${docId}`);
+          const errMsg = err?.message || err?.code || 'Unable to save category to Firestore.';
+          onCloudError?.(errMsg);
         });
+
+        if (isCurrentlyOffline) {
+          queuedOffline = true;
+          cloudSynced = true;
+        } else {
+          // Wait briefly for quick server ACK or immediate permission-denied rejection without ever blocking offline/slow networks
+          const outcome = await Promise.race([
+            writePromise.then(() => ({ status: 'synced' as const })).catch((err: any) => ({
+              status: 'error' as const,
+              message: err?.message || err?.code || 'Unable to save category to Firestore.'
+            })),
+            new Promise<{ status: 'queued' }>((resolve) => setTimeout(() => resolve({ status: 'queued' }), 1200))
+          ]);
+          if (outcome.status === 'synced') {
+            cloudSynced = true;
+          } else if (outcome.status === 'queued') {
+            cloudSynced = true;
+            queuedOffline = true;
+          } else {
+            cloudError = outcome.message;
+          }
+        }
+      } catch (syncErr: any) {
+        syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${newCat.key}`);
+        handleFirestoreError(syncErr, OperationType.CREATE, `categories/${docId}`);
+        cloudError = syncErr?.message || syncErr?.code || 'Unable to save category to Firestore.';
+      }
     }
 
     refreshDbStats();
-    return newCat;
+    return { category: newCat, cloudSynced, queuedOffline, cloudError };
   };
 
-  const updateCategory = (key: string, updatedFields: Partial<Category>) => {
+  const updateCategory = async (
+    key: string,
+    updatedFields: Partial<Category>,
+    onCloudError?: (errorMessage: string) => void
+  ): Promise<{ cloudSynced: boolean; queuedOffline: boolean; cloudError?: string }> => {
     const cloudUser = getActiveCloudUser();
-    setCategories((prev) => {
-      const next = prev.map((c) => {
-        if (c.key === key) {
-          const finalCat = { ...c, ...updatedFields };
-          DbRepository.updateCategory(key, updatedFields).catch(console.error);
-          if (cloudUser && db) {
-            const docId = `${cloudUser.uid}_${key}`;
-            setDoc(doc(db, 'categories', docId), sanitizeCategoryForCloud(finalCat, cloudUser.uid), { merge: true })
-              .catch(err => handleFirestoreError(err, OperationType.UPDATE, `categories/${docId}`));
-          }
-          return finalCat;
+    const existing = categories.find((c) => c.key === key);
+    const finalCat: Category | null = existing
+      ? {
+          ...existing,
+          ...updatedFields,
+          key,
+          name: (updatedFields.name !== undefined ? updatedFields.name : existing.name).trim().slice(0, 100),
+          icon: (updatedFields.icon !== undefined ? updatedFields.icon : existing.icon).slice(0, 60),
+          gradientFrom: (updatedFields.gradientFrom !== undefined ? updatedFields.gradientFrom : existing.gradientFrom).slice(0, 32),
+          gradientTo: (updatedFields.gradientTo !== undefined ? updatedFields.gradientTo : existing.gradientTo).slice(0, 32)
         }
-        return c;
-      });
+      : null;
+
+    setCategories((prev) => {
+      const next = prev.map((c) => (c.key === key && finalCat ? finalCat : c));
       try {
         window.localStorage.setItem('accessories_categories', JSON.stringify(next));
       } catch {}
       return next;
     });
+
+    try {
+      await DbRepository.updateCategory(key, updatedFields);
+    } catch (localErr) {
+      console.error('Failed to update category locally in SQLite:', localErr);
+    }
+
+    const isCurrentlyOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    let cloudSynced = false;
+    let queuedOffline = false;
+    let cloudError: string | undefined;
+
+    if (cloudUser && db && finalCat) {
+      const docId = `${cloudUser.uid}_${key}`;
+      const payload = sanitizeCategoryForCloud(finalCat, cloudUser.uid);
+      try {
+        const writePromise = setDoc(doc(db, 'categories', docId), payload, { merge: true });
+        writePromise.catch((err: any) => {
+          handleFirestoreError(err, OperationType.UPDATE, `categories/${docId}`);
+          const errMsg = err?.message || err?.code || 'Unable to update category in Firestore.';
+          onCloudError?.(errMsg);
+        });
+
+        if (isCurrentlyOffline) {
+          queuedOffline = true;
+          cloudSynced = true;
+        } else {
+          const outcome = await Promise.race([
+            writePromise.then(() => ({ status: 'synced' as const })).catch((err: any) => ({
+              status: 'error' as const,
+              message: err?.message || err?.code || 'Unable to update category in Firestore.'
+            })),
+            new Promise<{ status: 'queued' }>((resolve) => setTimeout(() => resolve({ status: 'queued' }), 1200))
+          ]);
+          if (outcome.status === 'synced') {
+            cloudSynced = true;
+          } else if (outcome.status === 'queued') {
+            cloudSynced = true;
+            queuedOffline = true;
+          } else {
+            cloudError = outcome.message;
+          }
+        }
+      } catch (syncErr: any) {
+        handleFirestoreError(syncErr, OperationType.UPDATE, `categories/${docId}`);
+        cloudError = syncErr?.message || syncErr?.code || 'Unable to update category in Firestore.';
+      }
+    }
+
+    return { cloudSynced, queuedOffline, cloudError };
   };
 
   const deleteCategory = (key: string) => {
@@ -956,9 +1125,13 @@ export function useStorage(
     const cloudUser = getActiveCloudUser();
     if (cloudUser && db) {
       syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${key}`);
-      deleteDoc(doc(db, 'categories', `${cloudUser.uid}_${key}`)).catch(err =>
-        handleFirestoreError(err, OperationType.DELETE, `categories/${cloudUser.uid}_${key}`)
-      );
+      (async () => {
+        try {
+          await deleteDoc(doc(db, 'categories', `${cloudUser.uid}_${key}`));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `categories/${cloudUser.uid}_${key}`);
+        }
+      })();
     }
   };
 
@@ -1829,13 +2002,21 @@ export function useStorage(
     newShopProfile?: ShopProfile
   ): boolean => {
     try {
-      if (newCategories && Array.isArray(newCategories)) {
-        const mergedCats = ensureDefaultCategories(newCategories);
-        setCategories(mergedCats);
-        try {
-          window.localStorage.setItem('accessories_categories', JSON.stringify(mergedCats));
-        } catch {}
-        mergedCats.forEach(c => DbRepository.saveCategory(c));
+      if (newCategories && Array.isArray(newCategories) && newCategories.length > 0) {
+        setCategories((prev) => {
+          const merged = [...newCategories];
+          prev.forEach((existing) => {
+            if (existing?.key && !merged.some((c) => c.key === existing.key)) {
+              merged.push(existing);
+            }
+          });
+          const finalCats = ensureDefaultCategories(merged);
+          try {
+            window.localStorage.setItem('accessories_categories', JSON.stringify(finalCats));
+          } catch {}
+          finalCats.forEach(c => DbRepository.saveCategory(c).catch(console.error));
+          return finalCats;
+        });
       }
       if (newProducts && Array.isArray(newProducts)) {
         setProducts(newProducts);

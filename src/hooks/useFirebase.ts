@@ -6,6 +6,7 @@ import {
   limit,
   onSnapshot, 
   writeBatch,
+  setDoc,
   doc
 } from 'firebase/firestore';
 import { 
@@ -17,7 +18,7 @@ import {
   signOut
 } from 'firebase/auth';
 import { db, auth, googleProvider, isConfigured, handleFirestoreError, OperationType, cleanFirestoreData } from '../lib/firebase';
-import { Category, Product, Transaction, FrpRecord, KhataParty, KhataEntry, ShopExpense, GallaClosing, RepairJob, ShopProfile } from '../types';
+import { Category, DEFAULT_CATEGORIES, Product, Transaction, FrpRecord, KhataParty, KhataEntry, ShopExpense, GallaClosing, RepairJob, ShopProfile } from '../types';
 
 export function useFirebase() {
   const [user, setUser] = useState<User | null>(null);
@@ -25,6 +26,25 @@ export function useFirebase() {
   const [loading, setLoading] = useState(true);
   const activeUnsubsRef = useRef<(() => void)[]>([]);
   const isSigningOutRef = useRef<boolean>(false);
+  const syncedDefaultCatsRef = useRef<Set<string>>(new Set());
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [fbFromCache, setFbFromCache] = useState<boolean>(false);
+  const [fbHasPendingWrites, setFbHasPendingWrites] = useState<boolean>(false);
+
+  // Track live browser online/offline state
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // Local/shared Sync Code
   const [syncCode, setSyncCodeState] = useState<string>(() => {
@@ -203,7 +223,10 @@ export function useFirebase() {
       !auth?.currentUser ||
       auth.currentUser.uid !== user.uid
     ) {
+      setFbCategories([]);
       setFbShopProfile(null);
+      setFbFromCache(false);
+      setFbHasPendingWrites(false);
       setLoading(false);
       setLoadedQueries({
         categories: true,
@@ -249,70 +272,163 @@ export function useFirebase() {
     const gallaClosingsQuery = query(collection(db, 'galla_closings'), where('userId', '==', activeUserId), limit(750));
     const repairJobsQuery = query(collection(db, 'repair_jobs'), where('userId', '==', activeUserId), limit(1500));
 
-    // 1. Sync Categories
-    const unsubCategories = onSnapshot(categoriesQuery, (snapshot) => {
-      const items: Category[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as Category;
-        const rawKey = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({
-          key: data.key || rawKey,
-          name: data.name || rawKey,
-          icon: data.icon || 'Layers',
-          gradientFrom: data.gradientFrom || '#5B8DEF',
-          gradientTo: data.gradientTo || '#2DD4BF',
-          userId: data.userId || activeUserId
+    // Track per-listener metadata so the header badge accurately reflects live cache & pending offline writes
+    const syncMeta = {
+      categories: { fromCache: false, hasPendingWrites: false },
+      products: { fromCache: false, hasPendingWrites: false },
+      transactions: { fromCache: false, hasPendingWrites: false }
+    };
+    const updateAggregatedSyncMeta = () => {
+      setFbFromCache(
+        syncMeta.categories.fromCache ||
+        syncMeta.products.fromCache ||
+        syncMeta.transactions.fromCache
+      );
+      setFbHasPendingWrites(
+        syncMeta.categories.hasPendingWrites ||
+        syncMeta.products.hasPendingWrites ||
+        syncMeta.transactions.hasPendingWrites
+      );
+    };
+
+    // 1. Sync Categories (includeMetadataChanges for offline cache & pending-write awareness + default category auto-sync)
+    const unsubCategories = onSnapshot(
+      categoriesQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.categories.fromCache = snapshot.metadata.fromCache;
+        syncMeta.categories.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: Category[] = [];
+        const existingKeys = new Set<string>();
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Category;
+          const rawKey = docSnap.id.startsWith(`${activeUserId}_`)
+            ? docSnap.id.substring(`${activeUserId}_`.length)
+            : docSnap.id;
+          const resolvedKey = (data.key || rawKey).trim();
+          existingKeys.add(resolvedKey);
+          items.push({
+            key: resolvedKey,
+            name: data.name || resolvedKey,
+            icon: data.icon || 'Layers',
+            gradientFrom: data.gradientFrom || '#5B8DEF',
+            gradientTo: data.gradientTo || '#2DD4BF',
+            userId: data.userId || activeUserId
+          });
         });
-      });
-      setFbCategories(items);
-      setLoadedQueries(prev => ({ ...prev, categories: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'categories');
+
+        setFbCategories(items);
+        setLoadedQueries(prev => ({ ...prev, categories: true }));
+
+        // Auto-sync any missing default categories (including tempered_glass) non-blockingly into Firestore
+        // When online, wait for server-confirmed snapshot (!fromCache) to avoid redundant writes; when offline, queue immediately
+        const canSeedDefaults = !snapshot.metadata.fromCache || (typeof navigator !== 'undefined' && !navigator.onLine);
+        if (canSeedDefaults && isSessionStillActive() && db) {
+          let deletedKeys = new Set<string>();
+          try {
+            const rawDel = localStorage.getItem('ap_deleted_category_keys');
+            if (rawDel) {
+              const parsed = JSON.parse(rawDel);
+              if (Array.isArray(parsed)) deletedKeys = new Set(parsed);
+            }
+          } catch {}
+
+          DEFAULT_CATEGORIES.forEach((defaultCat) => {
+            if (deletedKeys.has(defaultCat.key)) return;
+            const syncTag = `${activeUserId}:${defaultCat.key}`;
+            if (!existingKeys.has(defaultCat.key) && !syncedDefaultCatsRef.current.has(syncTag)) {
+              syncedDefaultCatsRef.current.add(syncTag);
+              const docId = `${activeUserId}_${defaultCat.key}`;
+              // Non-blocking setDoc so Firestore's persistentLocalCache queues immediately even offline
+              setDoc(
+                doc(db, 'categories', docId),
+                {
+                  name: defaultCat.name,
+                  key: defaultCat.key,
+                  icon: defaultCat.icon,
+                  gradientFrom: defaultCat.gradientFrom,
+                  gradientTo: defaultCat.gradientTo,
+                  userId: activeUserId
+                },
+                { merge: true }
+              ).catch((err) => {
+                syncedDefaultCatsRef.current.delete(syncTag);
+                if (isSessionStillActive()) {
+                  handleFirestoreError(err, OperationType.CREATE, `categories/${docId}`);
+                }
+              });
+            }
+          });
+        }
+      },
+      (error) => {
+        if (isSessionStillActive()) {
+          handleFirestoreError(error, OperationType.LIST, 'categories');
+        }
+        setLoadedQueries(prev => ({ ...prev, categories: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, categories: true }));
-    });
+    );
 
     // 2. Sync Products
-    const unsubProducts = onSnapshot(productsQuery, (snapshot) => {
-      const items: Product[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as Product;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({
-          ...data,
-          id: data.id || rawId
+    const unsubProducts = onSnapshot(
+      productsQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.products.fromCache = snapshot.metadata.fromCache;
+        syncMeta.products.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: Product[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Product;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({
+            ...data,
+            id: data.id || rawId
+          });
         });
-      });
-      setFbProducts(items);
-      setLoadedQueries(prev => ({ ...prev, products: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'products');
+        setFbProducts(items);
+        setLoadedQueries(prev => ({ ...prev, products: true }));
+      },
+      (error) => {
+        if (isSessionStillActive()) {
+          handleFirestoreError(error, OperationType.LIST, 'products');
+        }
+        setLoadedQueries(prev => ({ ...prev, products: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, products: true }));
-    });
+    );
 
     // 3. Sync Transactions
-    const unsubTransactions = onSnapshot(transactionsQuery, (snapshot) => {
-      const items: Transaction[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as Transaction;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({
-          ...data,
-          id: data.id || rawId
+    const unsubTransactions = onSnapshot(
+      transactionsQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.transactions.fromCache = snapshot.metadata.fromCache;
+        syncMeta.transactions.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: Transaction[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Transaction;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({
+            ...data,
+            id: data.id || rawId
+          });
         });
-      });
-      items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      setFbTransactions(items);
-      setLoadedQueries(prev => ({ ...prev, transactions: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'transactions');
+        items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setFbTransactions(items);
+        setLoadedQueries(prev => ({ ...prev, transactions: true }));
+      },
+      (error) => {
+        if (isSessionStillActive()) {
+          handleFirestoreError(error, OperationType.LIST, 'transactions');
+        }
+        setLoadedQueries(prev => ({ ...prev, transactions: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, transactions: true }));
-    });
+    );
 
     // 4. Sync FRP Records
     const unsubFrp = onSnapshot(frpQuery, (snapshot) => {
@@ -710,6 +826,7 @@ export function useFirebase() {
     setSyncCode,
     syncId,
     fbCategories,
+    fbCategoriesLoaded: loadedQueries.categories,
     fbProducts,
     fbTransactions,
     fbFrpRecords,
@@ -720,6 +837,9 @@ export function useFirebase() {
     fbRepairJobs,
     fbShopProfile,
     dbLoaded,
+    isOnline,
+    fbFromCache,
+    fbHasPendingWrites,
     login,
     logout,
     pushLocalToCloud,
