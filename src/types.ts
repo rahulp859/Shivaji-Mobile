@@ -5,6 +5,8 @@ export interface Category {
   gradientFrom: string;
   gradientTo: string;
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 export interface FolderVariant {
@@ -28,6 +30,8 @@ export interface Product {
   warrantyMonths?: number;
   defectiveQuantity?: number;
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
   
   // Folder Specific Fields
   isFolder?: boolean;
@@ -75,6 +79,17 @@ export interface UserProfile {
   createdAt: string;
 }
 
+export type ZeroTrustRole = 'owner' | 'staff';
+
+export interface AllowedStaffMember {
+  name: string;
+  email: string;
+  role: 'staff';
+  active: boolean;
+  addedAt: string;
+  addedBy?: string;
+}
+
 export interface Transaction {
   id: string;
   type: 'procurement' | 'sale' | 'warranty_claim'; // 'procurement' = Inbound, 'sale' = Outbound, 'warranty_claim' = Defective swap
@@ -92,6 +107,8 @@ export interface Transaction {
   frpRecordId?: string;      // Linked FRP / Software register entry ID
   frpTokenNo?: string;       // Linked FRP Token number (e.g. FRP-1001)
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 export type CustomerType = 'direct_customer' | 'other_shop';
@@ -162,6 +179,8 @@ export interface FrpRecord {
   verifiedBy?: string;
   
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 // Default system categories as specified in standard category compliance
@@ -253,6 +272,8 @@ export interface KhataParty {
   createdAt: string;
   updatedAt: string;
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 export interface KhataEntry {
@@ -267,6 +288,8 @@ export interface KhataEntry {
   date: string;
   recordedBy?: string;
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 export const EXPENSE_CATEGORIES = [
@@ -294,6 +317,8 @@ export interface ShopExpense {
   notes?: string;
   recordedBy?: string;
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 export interface GallaClosing {
@@ -314,6 +339,8 @@ export interface GallaClosing {
   closedBy?: string;
   closedAt: string;
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 // =========================================================================
@@ -373,6 +400,8 @@ export interface RepairJob {
   createdAt: string;
   updatedAt: string;
   userId?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 export interface ShopProfile {
@@ -385,6 +414,8 @@ export interface ShopProfile {
   receiptFooter: string;
   instagramHandle?: string;
   instagramUrl?: string;
+  shopId?: string;
+  createdBy?: string;
 }
 
 export const DEFAULT_SHOP_PROFILE: ShopProfile = {

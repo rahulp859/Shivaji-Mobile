@@ -1,24 +1,64 @@
-import { useState, useEffect, useRef } from 'react';
-import { 
-  collection, 
-  query, 
-  where, 
+import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  collection,
+  query,
+  where,
   limit,
-  onSnapshot, 
+  onSnapshot,
   writeBatch,
   setDoc,
+  getDoc,
+  deleteDoc,
   doc
 } from 'firebase/firestore';
-import { 
-  onAuthStateChanged, 
-  User, 
-  signInWithPopup, 
-  signInWithRedirect, 
-  getRedirectResult, 
+import {
+  onAuthStateChanged,
+  User,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut
 } from 'firebase/auth';
 import { db, auth, googleProvider, isConfigured, handleFirestoreError, OperationType, cleanFirestoreData } from '../lib/firebase';
-import { Category, DEFAULT_CATEGORIES, Product, Transaction, FrpRecord, KhataParty, KhataEntry, ShopExpense, GallaClosing, RepairJob, ShopProfile } from '../types';
+import {
+  AllowedStaffMember,
+  Category,
+  DEFAULT_CATEGORIES,
+  Product,
+  Transaction,
+  FrpRecord,
+  KhataParty,
+  KhataEntry,
+  ShopExpense,
+  GallaClosing,
+  RepairJob,
+  ShopProfile,
+  ZeroTrustRole
+} from '../types';
+
+export const SHARED_SHOP_ID = 'shivaji_mobile_main';
+export const OWNER_EMAILS = ['shivajitechsolutions@gmail.com', 'nrahul.pawar@gmail.com'] as const;
+export const OWNER_UIDS = ['V55Zh0P1LyWE9UZ8Majo1RtACze2'] as const;
+export const ACCESS_DENIED_MESSAGE = 'Access Denied: Your Gmail is not registered by the Shivaji Mobile Owner.';
+
+const OWNER_EMAIL_SET = new Set<string>(OWNER_EMAILS);
+const OWNER_UID_SET = new Set<string>(OWNER_UIDS);
+const EMAIL_VALIDATION_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+
+export function resolveGoogleEmail(u: User | null | undefined): string {
+  if (!u) return '';
+  const direct = (u.email || '').trim().toLowerCase();
+  if (direct) return direct;
+  const fromProvider = (u.providerData?.find((p) => p?.email)?.email || '').trim().toLowerCase();
+  return fromProvider;
+}
+
+export function resolveActorEmail(u: User | null | undefined): string {
+  const resolved = resolveGoogleEmail(u);
+  if (resolved) return resolved;
+  if (u?.uid === 'V55Zh0P1LyWE9UZ8Majo1RtACze2') return 'shivajitechsolutions@gmail.com';
+  return u?.uid || 'unknown';
+}
 
 export interface PushSyncResult {
   pushedCount: number;
@@ -54,7 +94,13 @@ function isFirestorePermissionError(err: any): boolean {
   return code.includes('permission-denied') || msg.includes('missing or insufficient permissions') || msg.includes('permission_denied');
 }
 
-function sanitizeCategoryPayload(cat: Category, userId: string): Record<string, any> | null {
+function stripDocPrefix(docId: string, activeUserId: string): string {
+  if (docId.startsWith(`${SHARED_SHOP_ID}_`)) return docId.substring(`${SHARED_SHOP_ID}_`.length);
+  if (docId.startsWith(`${activeUserId}_`)) return docId.substring(`${activeUserId}_`.length);
+  return docId;
+}
+
+function sanitizeCategoryPayload(cat: Category, userId: string, actorEmail: string): Record<string, any> | null {
   const key = cleanStr(cat.key, 80);
   if (!key) return null;
   return {
@@ -63,11 +109,13 @@ function sanitizeCategoryPayload(cat: Category, userId: string): Record<string, 
     icon: cleanStr(cat.icon, 60, 'Layers'),
     gradientFrom: cleanStr(cat.gradientFrom, 32, '#5B8DEF'),
     gradientTo: cleanStr(cat.gradientTo, 32, '#2DD4BF'),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(cat.createdBy, 254, actorEmail)
   };
 }
 
-function sanitizeProductPayload(prod: Product, userId: string): Record<string, any> | null {
+function sanitizeProductPayload(prod: Product, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(prod.id, 100);
   if (!id) return null;
   const payload: Record<string, any> = {
@@ -79,7 +127,9 @@ function sanitizeProductPayload(prod: Product, userId: string): Record<string, a
     purchaseCost: clampNumber(prod.purchaseCost, 0, 100000000, 0),
     recommendedSellPrice: clampNumber(prod.recommendedSellPrice, 0, 100000000, 0),
     lastUpdated: cleanStr(prod.lastUpdated, 64, new Date().toISOString()),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(prod.createdBy, 254, actorEmail)
   };
   if (prod.minSellPrice !== undefined && prod.minSellPrice !== null && Number.isFinite(Number(prod.minSellPrice))) {
     payload.minSellPrice = clampNumber(prod.minSellPrice, 0, 100000000, 0);
@@ -105,7 +155,7 @@ function sanitizeProductPayload(prod: Product, userId: string): Record<string, a
   return cleanFirestoreData(payload);
 }
 
-function sanitizeTransactionPayload(tx: Transaction, userId: string): Record<string, any> | null {
+function sanitizeTransactionPayload(tx: Transaction, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(tx.id, 100);
   if (!id) return null;
   const txType = VALID_TX_TYPES.has(tx.type) ? tx.type : 'sale';
@@ -118,7 +168,9 @@ function sanitizeTransactionPayload(tx: Transaction, userId: string): Record<str
     quantity: clampNumber(tx.quantity, 1, 100000, 1),
     unitPrice: clampNumber(tx.unitPrice, 0, 100000000, 0),
     date: cleanStr(tx.date, 64, new Date().toISOString()),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(tx.createdBy, 254, actorEmail)
   };
   if (tx.notes !== undefined) payload.notes = cleanStr(tx.notes, 1000);
   if (tx.paymentMode !== undefined) payload.paymentMode = cleanStr(tx.paymentMode, 64, 'Cash');
@@ -130,7 +182,7 @@ function sanitizeTransactionPayload(tx: Transaction, userId: string): Record<str
   return cleanFirestoreData(payload);
 }
 
-function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string): Record<string, any> | null {
+function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(frp.id, 100);
   if (!id) return null;
   const customerType = frp.customerType === 'other_shop' ? 'other_shop' : 'direct_customer';
@@ -175,7 +227,9 @@ function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string): Record<string
     technicianNotes: cleanStr(frp.technicianNotes, 1000),
     declarationAccepted: !!frp.declarationAccepted,
     verifiedBy: cleanStr(frp.verifiedBy, 120, 'Counter'),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(frp.createdBy, 254, actorEmail)
   };
   if (
     typeof frp.customerPhotoUrl === 'string' &&
@@ -188,7 +242,7 @@ function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string): Record<string
   return cleanFirestoreData(payload);
 }
 
-function sanitizeKhataPartyPayload(party: KhataParty, userId: string): Record<string, any> | null {
+function sanitizeKhataPartyPayload(party: KhataParty, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(party.id, 100);
   if (!id) return null;
   const now = new Date().toISOString();
@@ -203,11 +257,13 @@ function sanitizeKhataPartyPayload(party: KhataParty, userId: string): Record<st
     dueDate: cleanStr(party.dueDate, 32),
     createdAt: cleanStr(party.createdAt, 64, now),
     updatedAt: cleanStr(party.updatedAt, 64, now),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(party.createdBy, 254, actorEmail)
   });
 }
 
-function sanitizeKhataEntryPayload(entry: KhataEntry, userId: string): Record<string, any> | null {
+function sanitizeKhataEntryPayload(entry: KhataEntry, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(entry.id, 100);
   const partyId = cleanStr(entry.partyId, 100);
   const amount = clampNumber(entry.amount, 0, 100000000, 0);
@@ -221,7 +277,9 @@ function sanitizeKhataEntryPayload(entry: KhataEntry, userId: string): Record<st
     description: cleanStr(entry.description, 400),
     date: cleanStr(entry.date, 64, new Date().toISOString()),
     recordedBy: cleanStr(entry.recordedBy, 120),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(entry.createdBy, 254, actorEmail)
   };
   if (entry.paymentMode && VALID_KHATA_PAYMENT_MODES.has(entry.paymentMode)) {
     payload.paymentMode = entry.paymentMode;
@@ -232,7 +290,7 @@ function sanitizeKhataEntryPayload(entry: KhataEntry, userId: string): Record<st
   return cleanFirestoreData(payload);
 }
 
-function sanitizeShopExpensePayload(exp: ShopExpense, userId: string): Record<string, any> | null {
+function sanitizeShopExpensePayload(exp: ShopExpense, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(exp.id, 100);
   const amount = clampNumber(exp.amount, 0, 100000000, 0);
   if (!id || amount <= 0) return null;
@@ -245,11 +303,13 @@ function sanitizeShopExpensePayload(exp: ShopExpense, userId: string): Record<st
     date: cleanStr(exp.date, 64, new Date().toISOString()),
     notes: cleanStr(exp.notes, 500),
     recordedBy: cleanStr(exp.recordedBy, 120),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(exp.createdBy, 254, actorEmail)
   });
 }
 
-function sanitizeGallaClosingPayload(gc: GallaClosing, userId: string): Record<string, any> | null {
+function sanitizeGallaClosingPayload(gc: GallaClosing, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(gc.id, 100);
   const dateKey = cleanStr(gc.dateKey, 32);
   if (!id || !dateKey) return null;
@@ -270,11 +330,13 @@ function sanitizeGallaClosingPayload(gc: GallaClosing, userId: string): Record<s
     notes: cleanStr(gc.notes, 500),
     closedBy: cleanStr(gc.closedBy, 120),
     closedAt: cleanStr(gc.closedAt, 64, new Date().toISOString()),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(gc.createdBy, 254, actorEmail)
   });
 }
 
-function sanitizeRepairJobPayload(rj: RepairJob, userId: string): Record<string, any> | null {
+function sanitizeRepairJobPayload(rj: RepairJob, userId: string, actorEmail: string): Record<string, any> | null {
   const id = cleanStr(rj.id, 100);
   if (!id) return null;
   const now = new Date().toISOString();
@@ -302,7 +364,9 @@ function sanitizeRepairJobPayload(rj: RepairJob, userId: string): Record<string,
     billedTransactionId: cleanStr(rj.billedTransactionId, 100),
     createdAt: cleanStr(rj.createdAt, 64, now),
     updatedAt: cleanStr(rj.updatedAt, 64, now),
-    userId
+    shopId: SHARED_SHOP_ID,
+    userId,
+    createdBy: cleanStr(rj.createdBy, 254, actorEmail)
   };
   if (rj.advanceMode && VALID_REPAIR_ADVANCE_MODES.has(rj.advanceMode)) {
     payload.advanceMode = rj.advanceMode;
@@ -310,14 +374,50 @@ function sanitizeRepairJobPayload(rj: RepairJob, userId: string): Record<string,
   return cleanFirestoreData(payload);
 }
 
+const ALL_LOADED = {
+  categories: true,
+  products: true,
+  transactions: true,
+  frpRecords: true,
+  khataParties: true,
+  khataEntries: true,
+  shopExpenses: true,
+  gallaClosings: true,
+  repairJobs: true,
+  shopProfile: true
+};
+
+const NONE_LOADED = {
+  categories: false,
+  products: false,
+  transactions: false,
+  frpRecords: false,
+  khataParties: false,
+  khataEntries: false,
+  shopExpenses: false,
+  gallaClosings: false,
+  repairJobs: false,
+  shopProfile: false
+};
+
 export function useFirebase() {
   const [user, setUser] = useState<User | null>(null);
+  const [authRole, setAuthRole] = useState<ZeroTrustRole | null>(null);
+  const [staffProfile, setStaffProfile] = useState<AllowedStaffMember | null>(null);
+  const [authorizedEmail, setAuthorizedEmail] = useState<string | null>(null);
+  const [allowedStaff, setAllowedStaff] = useState<AllowedStaffMember[]>([]);
+  const [authReady, setAuthReady] = useState<boolean>(() => !auth);
   const [authError, setAuthError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
   const activeUnsubsRef = useRef<(() => void)[]>([]);
   const isSigningOutRef = useRef<boolean>(false);
   const syncedDefaultCatsRef = useRef<Set<string>>(new Set());
+  const authCheckSeqRef = useRef<number>(0);
+  const verifiedUidRef = useRef<string | null>(null);
+  const authRoleRef = useRef<ZeroTrustRole | null>(null);
+
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -337,7 +437,7 @@ export function useFirebase() {
     };
   }, []);
 
-  // Local/shared Sync Code
+  // Legacy Sync Code state kept for backward compatibility
   const [syncCode, setSyncCodeState] = useState<string>(() => {
     const saved = localStorage.getItem('accessories_sync_code');
     if (saved) return saved;
@@ -352,24 +452,9 @@ export function useFirebase() {
     if (cleanCode) {
       localStorage.setItem('accessories_sync_code', cleanCode);
       setSyncCodeState(cleanCode);
-      setLoadedQueries({
-        categories: false,
-        products: false,
-        transactions: false,
-        frpRecords: false,
-        khataParties: false,
-        khataEntries: false,
-        shopExpenses: false,
-        gallaClosings: false,
-        repairJobs: false,
-        shopProfile: false
-      });
+      setLoadedQueries({ ...NONE_LOADED });
     }
   };
-
-  // Determine active sync ID
-  const isGoogleAuth = !!user && !user.isAnonymous;
-  const syncId = user ? user.uid : syncCode;
 
   // Cloud Sync Lists
   const [fbCategories, setFbCategories] = useState<Category[]>([]);
@@ -382,18 +467,7 @@ export function useFirebase() {
   const [fbGallaClosings, setFbGallaClosings] = useState<GallaClosing[]>([]);
   const [fbRepairJobs, setFbRepairJobs] = useState<RepairJob[]>([]);
   const [fbShopProfile, setFbShopProfile] = useState<ShopProfile | null>(null);
-  const [loadedQueries, setLoadedQueries] = useState({
-    categories: false,
-    products: false,
-    transactions: false,
-    frpRecords: false,
-    khataParties: false,
-    khataEntries: false,
-    shopExpenses: false,
-    gallaClosings: false,
-    repairJobs: false,
-    shopProfile: false
-  });
+  const [loadedQueries, setLoadedQueries] = useState({ ...NONE_LOADED });
 
   const dbLoaded =
     loadedQueries.categories &&
@@ -407,94 +481,12 @@ export function useFirebase() {
     loadedQueries.repairJobs &&
     loadedQueries.shopProfile;
 
-  // --- Auth State Monitor with Mobile Redirect Support ---
-  useEffect(() => {
-    if (!auth) {
-      setLoading(false);
-      setLoadedQueries({
-        categories: true,
-        products: true,
-        transactions: true,
-        frpRecords: true,
-        khataParties: true,
-        khataEntries: true,
-        shopExpenses: true,
-        gallaClosings: true,
-        repairJobs: true,
-        shopProfile: true
-      });
-      return;
-    }
-
-    // Capture mobile redirect login results if applicable
-    getRedirectResult(auth)
-      .then((result) => {
-        if (result && result.user) {
-          setLoadedQueries({
-            categories: false,
-            products: false,
-            transactions: false,
-            frpRecords: false,
-            khataParties: false,
-            khataEntries: false,
-            shopExpenses: false,
-            gallaClosings: false,
-            repairJobs: false,
-            shopProfile: false
-          });
-          setUser(result.user);
-          setAuthError(null);
-          setSyncError(null);
-        }
-      })
-      .catch((err: any) => {
-        console.error("Firebase redirect result error:", err);
-        if (err?.code === 'auth/unauthorized-domain') {
-          setAuthError(`Domain unauthorized: ${window.location.hostname}. Please add it to Firebase Console > Authentication > Settings > Authorized domains.`);
-        }
-      });
-
-    const unsubscribe = onAuthStateChanged(auth, (u) => {
-      if (u && !u.isAnonymous) {
-        setSyncError(null);
-        setLoadedQueries({
-          categories: false,
-          products: false,
-          transactions: false,
-          frpRecords: false,
-          khataParties: false,
-          khataEntries: false,
-          shopExpenses: false,
-          gallaClosings: false,
-          repairJobs: false,
-          shopProfile: false
-        });
-        setUser(u);
-      } else {
-        // Operate locally with SQLite when signed out
-        setUser(null);
-        setSyncError(null);
-        setLoading(false);
-        setLoadedQueries({
-          categories: true,
-          products: true,
-          transactions: true,
-          frpRecords: true,
-          khataParties: true,
-          khataEntries: true,
-          shopExpenses: true,
-          gallaClosings: true,
-          repairJobs: true,
-          shopProfile: true
-        });
-      }
-    });
-
-    return unsubscribe;
-  }, []);
+  // Determine active verified Google session
+  const isGoogleAuth = !!user && !user.isAnonymous && !!authRole;
+  const syncId = isGoogleAuth ? SHARED_SHOP_ID : syncCode;
 
   // Helper to cleanly detach all active Firestore listeners
-  const detachAllListeners = () => {
+  const detachAllListeners = useCallback(() => {
     const unsubs = activeUnsubsRef.current;
     activeUnsubsRef.current = [];
     unsubs.forEach((unsub) => {
@@ -502,9 +494,215 @@ export function useFirebase() {
         unsub();
       } catch {}
     });
-  };
+  }, []);
 
-  // --- Real-Time Sync (Guarded to Verified Google Authenticated Sessions) ---
+  // Wipe all cached cloud/session state immediately on sign-out or denied access
+  const clearAllAuthAndCloudState = useCallback(() => {
+    detachAllListeners();
+    verifiedUidRef.current = null;
+    authRoleRef.current = null;
+    setUser(null);
+    setAuthRole(null);
+    setStaffProfile(null);
+    setAuthorizedEmail(null);
+    setAllowedStaff([]);
+    setFbCategories([]);
+    setFbProducts([]);
+    setFbTransactions([]);
+    setFbFrpRecords([]);
+    setFbKhataParties([]);
+    setFbKhataEntries([]);
+    setFbShopExpenses([]);
+    setFbGallaClosings([]);
+    setFbRepairJobs([]);
+    setFbShopProfile(null);
+    setFbFromCache(false);
+    setFbHasPendingWrites(false);
+    setSyncError(null);
+    setLoading(false);
+    setLoadedQueries({ ...ALL_LOADED });
+
+    try {
+      window.localStorage?.removeItem('app_active_user_session_v2');
+      window.sessionStorage?.removeItem('app_active_user_session_v2');
+    } catch {}
+  }, [detachAllListeners]);
+
+  const forceDenyAndSignOut = useCallback(
+    async (errorMessage: string = ACCESS_DENIED_MESSAGE) => {
+      isSigningOutRef.current = true;
+      clearAllAuthAndCloudState();
+      setAuthError(errorMessage);
+      try {
+        if (auth) {
+          await signOut(auth);
+        }
+      } catch (err) {
+        console.error('Forced sign-out error:', err);
+      } finally {
+        isSigningOutRef.current = false;
+        setAuthReady(true);
+      }
+    },
+    [clearAllAuthAndCloudState]
+  );
+
+  // Strict Zero-Trust Authorization Check:
+  // 1) Owner allowlist (email or verified Owner UID) -> grant 'owner'
+  // 2) Firestore allowed_staff/{emailLower} with active === true -> grant 'staff'
+  // 3) Anything else (or lookup failure) -> signOut(auth), clear cached state, show red Access Denied banner
+  const verifyZeroTrustUser = useCallback(
+    async (candidate: User): Promise<{ authorized: boolean; role: ZeroTrustRole | null; error?: string }> => {
+      const seq = ++authCheckSeqRef.current;
+
+      if (!candidate || candidate.isAnonymous) {
+        await forceDenyAndSignOut(ACCESS_DENIED_MESSAGE);
+        return { authorized: false, role: null, error: ACCESS_DENIED_MESSAGE };
+      }
+
+      const emailLower = resolveGoogleEmail(candidate);
+      const actorEmail = resolveActorEmail(candidate);
+
+      // 1. Strict Owner Allowlist check
+      if ((emailLower && OWNER_EMAIL_SET.has(emailLower)) || OWNER_UID_SET.has(candidate.uid)) {
+        if (seq !== authCheckSeqRef.current) return { authorized: false, role: null };
+        verifiedUidRef.current = candidate.uid;
+        authRoleRef.current = 'owner';
+        setLoadedQueries({ ...NONE_LOADED });
+        setAuthError(null);
+        setSyncError(null);
+        setStaffProfile(null);
+        setAuthorizedEmail(actorEmail);
+        setAuthRole('owner');
+        setUser(candidate);
+        setAuthReady(true);
+        return { authorized: true, role: 'owner' };
+      }
+
+      // 2. Strict Firestore allowed_staff/{emailLower} check
+      if (!db || !emailLower) {
+        if (seq !== authCheckSeqRef.current) return { authorized: false, role: null };
+        await forceDenyAndSignOut(ACCESS_DENIED_MESSAGE);
+        return { authorized: false, role: null, error: ACCESS_DENIED_MESSAGE };
+      }
+
+      try {
+        const staffRef = doc(db, 'allowed_staff', emailLower);
+        const snap = await getDoc(staffRef);
+        if (seq !== authCheckSeqRef.current) return { authorized: false, role: null };
+
+        if (snap.exists()) {
+          const data = snap.data() as Partial<AllowedStaffMember>;
+          if (data?.active === true) {
+            const profile: AllowedStaffMember = {
+              name: cleanStr(data.name, 100, candidate.displayName || emailLower.split('@')[0]),
+              email: emailLower,
+              role: 'staff',
+              active: true,
+              addedAt: cleanStr(data.addedAt, 64, new Date().toISOString()),
+              addedBy: data.addedBy ? cleanStr(data.addedBy, 254) : undefined
+            };
+            verifiedUidRef.current = candidate.uid;
+            authRoleRef.current = 'staff';
+            setLoadedQueries({ ...NONE_LOADED });
+            setAuthError(null);
+            setSyncError(null);
+            setStaffProfile(profile);
+            setAuthorizedEmail(emailLower);
+            setAuthRole('staff');
+            setUser(candidate);
+            setAuthReady(true);
+            return { authorized: true, role: 'staff' };
+          }
+        }
+      } catch (err) {
+        console.error('Zero-Trust staff allowlist verification failed:', err);
+        if (seq !== authCheckSeqRef.current) return { authorized: false, role: null };
+        await forceDenyAndSignOut(ACCESS_DENIED_MESSAGE);
+        return { authorized: false, role: null, error: ACCESS_DENIED_MESSAGE };
+      }
+
+      // 3. Fail-closed: Reject unauthorized Gmail immediately
+      if (seq !== authCheckSeqRef.current) return { authorized: false, role: null };
+      await forceDenyAndSignOut(ACCESS_DENIED_MESSAGE);
+      return { authorized: false, role: null, error: ACCESS_DENIED_MESSAGE };
+    },
+    [forceDenyAndSignOut]
+  );
+
+  // --- Auth State Monitor with Mobile Redirect Support & Zero-Trust Verification ---
+  useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      setLoading(false);
+      setLoadedQueries({ ...ALL_LOADED });
+      return;
+    }
+
+    let isMounted = true;
+    let authStateResolved = false;
+    let redirectSettled = false;
+
+    const markReadyIfSettled = () => {
+      if (isMounted && authStateResolved && redirectSettled) {
+        setAuthReady(true);
+      }
+    };
+
+    const readyFallbackTimer = setTimeout(() => {
+      if (isMounted) setAuthReady(true);
+    }, 5000);
+
+    // Capture mobile redirect login results if applicable
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!isMounted) return;
+        if (result && result.user) {
+          await verifyZeroTrustUser(result.user);
+        }
+      })
+      .catch((err: any) => {
+        console.error('Firebase redirect result error:', err);
+        if (!isMounted) return;
+        if (err?.code === 'auth/unauthorized-domain') {
+          setAuthError(`Domain unauthorized: ${window.location.hostname}. Please add it to Firebase Console > Authentication > Settings > Authorized domains.`);
+        }
+      })
+      .finally(() => {
+        redirectSettled = true;
+        markReadyIfSettled();
+      });
+
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+      if (!isMounted) return;
+
+      if (u && !u.isAnonymous) {
+        // Avoid redundant verification if login() already verified this exact UID
+        if (verifiedUidRef.current === u.uid && authRoleRef.current !== null) {
+          authStateResolved = true;
+          markReadyIfSettled();
+          return;
+        }
+        await verifyZeroTrustUser(u);
+      } else {
+        // Keep any Access Denied error banner visible when signOut was triggered by Zero-Trust rejection
+        if (!isSigningOutRef.current) {
+          clearAllAuthAndCloudState();
+        }
+      }
+
+      authStateResolved = true;
+      markReadyIfSettled();
+    });
+
+    return () => {
+      isMounted = false;
+      clearTimeout(readyFallbackTimer);
+      unsubscribe();
+    };
+  }, [verifyZeroTrustUser, clearAllAuthAndCloudState]);
+
+  // --- Real-Time Sync (Strictly Guarded to Zero-Trust Verified Owner / Staff Sessions) ---
   useEffect(() => {
     detachAllListeners();
 
@@ -512,6 +710,7 @@ export function useFirebase() {
       !db ||
       !user ||
       user.isAnonymous ||
+      !authRole ||
       isSigningOutRef.current ||
       !auth?.currentUser ||
       auth.currentUser.uid !== user.uid
@@ -526,52 +725,34 @@ export function useFirebase() {
       setFbGallaClosings([]);
       setFbRepairJobs([]);
       setFbShopProfile(null);
+      setAllowedStaff([]);
       setFbFromCache(false);
       setFbHasPendingWrites(false);
       setLoading(false);
-      setLoadedQueries({
-        categories: true,
-        products: true,
-        transactions: true,
-        frpRecords: true,
-        khataParties: true,
-        khataEntries: true,
-        shopExpenses: true,
-        gallaClosings: true,
-        repairJobs: true,
-        shopProfile: true
-      });
+      setLoadedQueries({ ...ALL_LOADED });
       return;
     }
 
     setLoading(true);
     setSyncError(null);
-    setLoadedQueries({
-      categories: false,
-      products: false,
-      transactions: false,
-      frpRecords: false,
-      khataParties: false,
-      khataEntries: false,
-      shopExpenses: false,
-      gallaClosings: false,
-      repairJobs: false,
-      shopProfile: false
-    });
+    setLoadedQueries({ ...NONE_LOADED });
 
     const activeUserId = user.uid;
+    const actorEmail = authorizedEmail || resolveActorEmail(user);
+    const currentRole = authRole;
     const isSessionStillActive = () =>
       !isSigningOutRef.current && !!auth?.currentUser && auth.currentUser.uid === activeUserId;
 
-    const categoriesQuery = query(collection(db, 'categories'), where('userId', '==', activeUserId), limit(200));
-    const productsQuery = query(collection(db, 'products'), where('userId', '==', activeUserId), limit(1500));
-    const transactionsQuery = query(collection(db, 'transactions'), where('userId', '==', activeUserId), limit(2000));
-    const frpQuery = query(collection(db, 'frp_records'), where('userId', '==', activeUserId), limit(1500));
-    const khataPartiesQuery = query(collection(db, 'khata_parties'), where('userId', '==', activeUserId), limit(1000));
-    const khataEntriesQuery = query(collection(db, 'khata_entries'), where('userId', '==', activeUserId), limit(2500));
-    const shopExpensesQuery = query(collection(db, 'shop_expenses'), where('userId', '==', activeUserId), limit(2000));
-    const gallaClosingsQuery = query(collection(db, 'galla_closings'), where('userId', '==', activeUserId), limit(750));
-    const repairJobsQuery = query(collection(db, 'repair_jobs'), where('userId', '==', activeUserId), limit(1500));
+    // Shared Shop Workspace queries under shopId: 'shivaji_mobile_main'
+    const categoriesQuery = query(collection(db, 'categories'), where('shopId', '==', SHARED_SHOP_ID), limit(200));
+    const productsQuery = query(collection(db, 'products'), where('shopId', '==', SHARED_SHOP_ID), limit(1500));
+    const transactionsQuery = query(collection(db, 'transactions'), where('shopId', '==', SHARED_SHOP_ID), limit(2000));
+    const frpQuery = query(collection(db, 'frp_records'), where('shopId', '==', SHARED_SHOP_ID), limit(1500));
+    const khataPartiesQuery = query(collection(db, 'khata_parties'), where('shopId', '==', SHARED_SHOP_ID), limit(1000));
+    const khataEntriesQuery = query(collection(db, 'khata_entries'), where('shopId', '==', SHARED_SHOP_ID), limit(2500));
+    const shopExpensesQuery = query(collection(db, 'shop_expenses'), where('shopId', '==', SHARED_SHOP_ID), limit(2000));
+    const gallaClosingsQuery = query(collection(db, 'galla_closings'), where('shopId', '==', SHARED_SHOP_ID), limit(750));
+    const repairJobsQuery = query(collection(db, 'repair_jobs'), where('shopId', '==', SHARED_SHOP_ID), limit(1500));
 
     // Track per-listener metadata across ALL 10 collections
     const syncMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }> = {
@@ -599,11 +780,8 @@ export function useFirebase() {
       handleFirestoreError(error, op, collectionLabel);
       if (isFirestorePermissionError(error)) {
         deniedCollections.add(collectionLabel);
-        const missingEmailClaim = !auth?.currentUser?.email || !auth?.currentUser?.emailVerified;
         setSyncError(
-          missingEmailClaim
-            ? `Firebase Rules blocked (${Array.from(deniedCollections).join(', ')}): Google session me email null/unverified hai. Firebase Console (shivaji-20469) > Firestore Rules me request.auth.uid based rule publish karein.`
-            : `Firebase Firestore Rules blocked (${Array.from(deniedCollections).join(', ')}). Firebase Console (shivaji-20469) > Firestore Database > Rules publish karein.`
+          `Firebase Firestore Rules blocked (${Array.from(deniedCollections).join(', ')}). Firebase Console (shivaji-20469) > Firestore Database > Rules publish karein.`
         );
       } else {
         setSyncError(`Firebase sync error (${collectionLabel}): ${error?.message || 'Connection failed'}`);
@@ -623,9 +801,7 @@ export function useFirebase() {
         const existingKeys = new Set<string>();
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Category;
-          const rawKey = docSnap.id.startsWith(`${activeUserId}_`)
-            ? docSnap.id.substring(`${activeUserId}_`.length)
-            : docSnap.id;
+          const rawKey = stripDocPrefix(docSnap.id, activeUserId);
           const resolvedKey = (data.key || rawKey).trim();
           existingKeys.add(resolvedKey);
           items.push({
@@ -634,14 +810,18 @@ export function useFirebase() {
             icon: data.icon || 'Layers',
             gradientFrom: data.gradientFrom || '#5B8DEF',
             gradientTo: data.gradientTo || '#2DD4BF',
-            userId: data.userId || activeUserId
+            userId: data.userId || activeUserId,
+            shopId: SHARED_SHOP_ID,
+            createdBy: data.createdBy
           });
         });
 
         setFbCategories(items);
-        setLoadedQueries(prev => ({ ...prev, categories: true }));
+        setLoadedQueries((prev) => ({ ...prev, categories: true }));
 
-        const canSeedDefaults = !snapshot.metadata.fromCache || (typeof navigator !== 'undefined' && !navigator.onLine);
+        // Only Owner seeds default categories into the shared workspace
+        const canSeedDefaults =
+          currentRole === 'owner' && (!snapshot.metadata.fromCache || (typeof navigator !== 'undefined' && !navigator.onLine));
         if (canSeedDefaults && isSessionStillActive() && db) {
           let deletedKeys = new Set<string>();
           try {
@@ -654,10 +834,10 @@ export function useFirebase() {
 
           DEFAULT_CATEGORIES.forEach((defaultCat) => {
             if (deletedKeys.has(defaultCat.key)) return;
-            const syncTag = `${activeUserId}:${defaultCat.key}`;
+            const syncTag = `${SHARED_SHOP_ID}:${defaultCat.key}`;
             if (!existingKeys.has(defaultCat.key) && !syncedDefaultCatsRef.current.has(syncTag)) {
               syncedDefaultCatsRef.current.add(syncTag);
-              const docId = `${activeUserId}_${defaultCat.key}`;
+              const docId = `${SHARED_SHOP_ID}_${defaultCat.key}`;
               setDoc(
                 doc(db, 'categories', docId),
                 {
@@ -666,7 +846,9 @@ export function useFirebase() {
                   icon: defaultCat.icon,
                   gradientFrom: defaultCat.gradientFrom,
                   gradientTo: defaultCat.gradientTo,
-                  userId: activeUserId
+                  shopId: SHARED_SHOP_ID,
+                  userId: activeUserId,
+                  createdBy: actorEmail
                 },
                 { merge: true }
               ).catch((err) => {
@@ -679,7 +861,7 @@ export function useFirebase() {
       },
       (error) => {
         reportListenerError('categories', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, categories: true }));
+        setLoadedQueries((prev) => ({ ...prev, categories: true }));
       }
     );
 
@@ -695,15 +877,15 @@ export function useFirebase() {
         const items: Product[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Product;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         setFbProducts(items);
-        setLoadedQueries(prev => ({ ...prev, products: true }));
+        setLoadedQueries((prev) => ({ ...prev, products: true }));
       },
       (error) => {
         reportListenerError('products', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, products: true }));
+        setLoadedQueries((prev) => ({ ...prev, products: true }));
       }
     );
 
@@ -719,16 +901,16 @@ export function useFirebase() {
         const items: Transaction[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Transaction;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbTransactions(items);
-        setLoadedQueries(prev => ({ ...prev, transactions: true }));
+        setLoadedQueries((prev) => ({ ...prev, transactions: true }));
       },
       (error) => {
         reportListenerError('transactions', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, transactions: true }));
+        setLoadedQueries((prev) => ({ ...prev, transactions: true }));
       }
     );
 
@@ -744,16 +926,16 @@ export function useFirebase() {
         const items: FrpRecord[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as FrpRecord;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbFrpRecords(items);
-        setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
+        setLoadedQueries((prev) => ({ ...prev, frpRecords: true }));
       },
       (error) => {
         reportListenerError('frp_records', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
+        setLoadedQueries((prev) => ({ ...prev, frpRecords: true }));
       }
     );
 
@@ -769,16 +951,16 @@ export function useFirebase() {
         const items: KhataParty[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as KhataParty;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         items.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
         setFbKhataParties(items);
-        setLoadedQueries(prev => ({ ...prev, khataParties: true }));
+        setLoadedQueries((prev) => ({ ...prev, khataParties: true }));
       },
       (error) => {
         reportListenerError('khata_parties', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, khataParties: true }));
+        setLoadedQueries((prev) => ({ ...prev, khataParties: true }));
       }
     );
 
@@ -794,16 +976,16 @@ export function useFirebase() {
         const items: KhataEntry[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as KhataEntry;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbKhataEntries(items);
-        setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
+        setLoadedQueries((prev) => ({ ...prev, khataEntries: true }));
       },
       (error) => {
         reportListenerError('khata_entries', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
+        setLoadedQueries((prev) => ({ ...prev, khataEntries: true }));
       }
     );
 
@@ -819,16 +1001,16 @@ export function useFirebase() {
         const items: ShopExpense[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as ShopExpense;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbShopExpenses(items);
-        setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
+        setLoadedQueries((prev) => ({ ...prev, shopExpenses: true }));
       },
       (error) => {
         reportListenerError('shop_expenses', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
+        setLoadedQueries((prev) => ({ ...prev, shopExpenses: true }));
       }
     );
 
@@ -844,16 +1026,16 @@ export function useFirebase() {
         const items: GallaClosing[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as GallaClosing;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         items.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
         setFbGallaClosings(items);
-        setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
+        setLoadedQueries((prev) => ({ ...prev, gallaClosings: true }));
       },
       (error) => {
         reportListenerError('galla_closings', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
+        setLoadedQueries((prev) => ({ ...prev, gallaClosings: true }));
       }
     );
 
@@ -869,21 +1051,21 @@ export function useFirebase() {
         const items: RepairJob[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as RepairJob;
-          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({ ...data, id: data.id || rawId });
+          const rawId = stripDocPrefix(docSnap.id, activeUserId);
+          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
         });
         items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setFbRepairJobs(items);
-        setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
+        setLoadedQueries((prev) => ({ ...prev, repairJobs: true }));
       },
       (error) => {
         reportListenerError('repair_jobs', OperationType.LIST, error);
-        setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
+        setLoadedQueries((prev) => ({ ...prev, repairJobs: true }));
       }
     );
 
-    // 10. Sync Shop Profile
-    const shopProfileRef = doc(db, 'shop_profiles', activeUserId);
+    // 10. Sync Shared Shop Profile
+    const shopProfileRef = doc(db, 'shop_profiles', SHARED_SHOP_ID);
     const unsubShopProfile = onSnapshot(
       shopProfileRef,
       { includeMetadataChanges: true },
@@ -903,20 +1085,22 @@ export function useFirebase() {
             upiId: data.upiId || '',
             receiptFooter: data.receiptFooter || '',
             instagramHandle: data.instagramHandle || '',
-            instagramUrl: data.instagramUrl || ''
+            instagramUrl: data.instagramUrl || '',
+            shopId: SHARED_SHOP_ID,
+            createdBy: data.createdBy
           });
         } else {
           setFbShopProfile(null);
         }
-        setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
+        setLoadedQueries((prev) => ({ ...prev, shopProfile: true }));
       },
       (error) => {
         reportListenerError('shop_profiles', OperationType.GET, error);
-        setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
+        setLoadedQueries((prev) => ({ ...prev, shopProfile: true }));
       }
     );
 
-    activeUnsubsRef.current = [
+    const listeners: (() => void)[] = [
       unsubCategories,
       unsubProducts,
       unsubTransactions,
@@ -929,6 +1113,74 @@ export function useFirebase() {
       unsubShopProfile
     ];
 
+    // 11. Role-Specific Zero-Trust Staff Watchers
+    if (currentRole === 'owner') {
+      const staffListQuery = query(collection(db, 'allowed_staff'), limit(100));
+      const unsubAllowedStaff = onSnapshot(
+        staffListQuery,
+        (snapshot) => {
+          const list: AllowedStaffMember[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as Partial<AllowedStaffMember>;
+            const email = cleanStr(data.email || docSnap.id, 254).toLowerCase();
+            if (!email) return;
+            list.push({
+              name: cleanStr(data.name, 100, email.split('@')[0]),
+              email,
+              role: 'staff',
+              active: data.active === true,
+              addedAt: cleanStr(data.addedAt, 64, new Date().toISOString()),
+              addedBy: data.addedBy ? cleanStr(data.addedBy, 254) : undefined
+            });
+          });
+          list.sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime());
+          setAllowedStaff(list);
+        },
+        (error) => {
+          reportListenerError('allowed_staff', OperationType.LIST, error);
+        }
+      );
+      listeners.push(unsubAllowedStaff);
+    } else if (currentRole === 'staff' && actorEmail) {
+      // Real-time revocation watcher: if Owner removes or deactivates this Staff Gmail, sign out immediately
+      const ownStaffRef = doc(db, 'allowed_staff', actorEmail);
+      const unsubOwnStaff = onSnapshot(
+        ownStaffRef,
+        { includeMetadataChanges: true },
+        (snap) => {
+          if (!isSessionStillActive()) return;
+          const fromCache = snap.metadata.fromCache;
+          if (!snap.exists()) {
+            if (!fromCache) {
+              forceDenyAndSignOut(ACCESS_DENIED_MESSAGE);
+            }
+            return;
+          }
+          const data = snap.data() as Partial<AllowedStaffMember>;
+          if (data?.active !== true) {
+            forceDenyAndSignOut(ACCESS_DENIED_MESSAGE);
+            return;
+          }
+          setStaffProfile({
+            name: cleanStr(data.name, 100, user.displayName || actorEmail.split('@')[0]),
+            email: actorEmail,
+            role: 'staff',
+            active: true,
+            addedAt: cleanStr(data.addedAt, 64, new Date().toISOString()),
+            addedBy: data.addedBy ? cleanStr(data.addedBy, 254) : undefined
+          });
+        },
+        (error) => {
+          if (isFirestorePermissionError(error) && isSessionStillActive()) {
+            forceDenyAndSignOut(ACCESS_DENIED_MESSAGE);
+          }
+        }
+      );
+      listeners.push(unsubOwnStaff);
+    }
+
+    activeUnsubsRef.current = listeners;
+
     const checkLoadedTimer = setTimeout(() => {
       setLoading(false);
     }, 1500);
@@ -937,17 +1189,17 @@ export function useFirebase() {
       detachAllListeners();
       clearTimeout(checkLoadedTimer);
     };
-  }, [user, db]);
+  }, [user, authRole, authorizedEmail, db, detachAllListeners, forceDenyAndSignOut]);
 
-  // Turn off initial loading state when dbLoaded or after timeout
+  // Turn off initial loading state when dbLoaded
   useEffect(() => {
     if (dbLoaded) {
       setLoading(false);
     }
   }, [dbLoaded]);
 
-  // --- Authentication Actions (Popup-first for iframe & preview compatibility) ---
-  const login = async (): Promise<{ success: boolean; error?: string }> => {
+  // --- Authentication Actions (Zero-Trust Popup-First Google Sign-In) ---
+  const login = async (_selectedRole?: ZeroTrustRole): Promise<{ success: boolean; error?: string }> => {
     if (!auth || !googleProvider) {
       return { success: false, error: 'Firebase Auth is not initialized.' };
     }
@@ -957,11 +1209,14 @@ export function useFirebase() {
     try {
       const result = await signInWithPopup(auth, googleProvider);
       if (result && result.user) {
-        setUser(result.user);
+        const verification = await verifyZeroTrustUser(result.user);
+        if (!verification.authorized) {
+          return { success: false, error: verification.error || ACCESS_DENIED_MESSAGE };
+        }
         return { success: true };
       }
     } catch (popupError: any) {
-      console.warn("Popup sign-in failed:", popupError);
+      console.warn('Popup sign-in failed:', popupError);
       const errorCode = popupError?.code || '';
 
       if (errorCode === 'auth/unauthorized-domain') {
@@ -981,6 +1236,10 @@ export function useFirebase() {
         }
       }
 
+      if (errorCode === 'auth/popup-closed-by-user' || errorCode === 'auth/cancelled-popup-request') {
+        return { success: false, error: 'Sign-in cancelled.' };
+      }
+
       const defaultMsg = popupError?.message || 'Login failed.';
       setAuthError(defaultMsg);
       return { success: false, error: defaultMsg };
@@ -993,19 +1252,92 @@ export function useFirebase() {
     if (!auth) return;
     isSigningOutRef.current = true;
     try {
-      detachAllListeners();
-      setFbShopProfile(null);
-      setSyncError(null);
-      setUser(null);
+      clearAllAuthAndCloudState();
+      setAuthError(null);
       await signOut(auth);
     } catch (error) {
-      console.error("Logout error:", error);
+      console.error('Logout error:', error);
     } finally {
       isSigningOutRef.current = false;
     }
   };
 
-  // --- Push Offline local state to Cloud: Per-Collection Resilient Batches + Per-Doc Fallback ---
+  // --- Owner-Only Staff Gmail Allowlist Actions ---
+  const addAllowedStaff = async (
+    name: string,
+    email: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (authRole !== 'owner' || !db || !user) {
+      return { success: false, error: 'Only the Shivaji Mobile Owner can manage staff access.' };
+    }
+
+    const cleanName = name.trim().slice(0, 100);
+    const emailLower = email.trim().toLowerCase().slice(0, 254);
+
+    if (cleanName.length < 2) {
+      return { success: false, error: 'Please enter the staff member name (at least 2 characters).' };
+    }
+    if (!EMAIL_VALIDATION_RE.test(emailLower)) {
+      return { success: false, error: 'Please enter a valid Gmail address.' };
+    }
+    if (OWNER_EMAIL_SET.has(emailLower)) {
+      return { success: false, error: 'This Gmail already has permanent Owner access.' };
+    }
+
+    const payload: AllowedStaffMember = {
+      name: cleanName,
+      email: emailLower,
+      role: 'staff',
+      active: true,
+      addedAt: new Date().toISOString(),
+      addedBy: authorizedEmail || resolveActorEmail(user)
+    };
+
+    try {
+      await setDoc(doc(db, 'allowed_staff', emailLower), cleanFirestoreData(payload), { merge: true });
+      return { success: true };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `allowed_staff/${emailLower}`);
+      const msg = isFirestorePermissionError(err)
+        ? 'Firestore Rules blocked saving allowed_staff. Please publish the updated Zero-Trust Firestore Rules in Firebase Console.'
+        : err?.message || 'Failed to add staff member.';
+      return { success: false, error: msg };
+    }
+  };
+
+  const removeAllowedStaff = async (email: string): Promise<{ success: boolean; error?: string }> => {
+    if (authRole !== 'owner' || !db || !user) {
+      return { success: false, error: 'Only the Shivaji Mobile Owner can revoke staff access.' };
+    }
+
+    const emailLower = email.trim().toLowerCase().slice(0, 254);
+    if (!emailLower) {
+      return { success: false, error: 'Invalid staff email.' };
+    }
+
+    try {
+      await deleteDoc(doc(db, 'allowed_staff', emailLower));
+      return { success: true };
+    } catch (err: any) {
+      // Fallback: deactivate if delete fails
+      try {
+        await setDoc(
+          doc(db, 'allowed_staff', emailLower),
+          { active: false },
+          { merge: true }
+        );
+        return { success: true };
+      } catch (fallbackErr: any) {
+        handleFirestoreError(fallbackErr, OperationType.DELETE, `allowed_staff/${emailLower}`);
+        const msg = isFirestorePermissionError(fallbackErr)
+          ? 'Firestore Rules blocked revoking staff access. Please publish the updated Zero-Trust Firestore Rules.'
+          : fallbackErr?.message || 'Failed to remove staff member.';
+        return { success: false, error: msg };
+      }
+    }
+  };
+
+  // --- Push Offline local state to Shared Shop Cloud Workspace (shopId: 'shivaji_mobile_main') ---
   const pushLocalToCloud = async (
     localCategories: Category[],
     localProducts: Product[],
@@ -1025,16 +1357,17 @@ export function useFirebase() {
         ? auth.currentUser
         : null;
 
-    if (!db || !activeUser) {
+    if (!db || !activeUser || !authRole) {
       return {
         pushedCount: 0,
         failedCollections: [],
         permissionDenied: false,
-        errorMessage: 'Please sign in with Google first to sync with Firebase.'
+        errorMessage: 'Please sign in with an authorized Google account first to sync with Firebase.'
       };
     }
 
     const activeUserId = activeUser.uid;
+    const actorEmail = authorizedEmail || resolveActorEmail(activeUser);
     type SyncOp = { ref: ReturnType<typeof doc>; data: Record<string, any>; label: string };
     const buckets: { name: string; ops: SyncOp[] }[] = [];
 
@@ -1042,38 +1375,40 @@ export function useFirebase() {
       if (ops.length > 0) buckets.push({ name, ops });
     };
 
-    // 1. Categories
-    addBucket(
-      'categories',
-      localCategories
-        .map((cat) => {
-          const data = sanitizeCategoryPayload(cat, activeUserId);
-          if (!data) return null;
-          return { ref: doc(db, 'categories', `${activeUserId}_${data.key}`), data, label: data.key };
-        })
-        .filter((x): x is SyncOp => !!x)
-    );
+    // 1. Categories (Owner-only write)
+    if (authRole === 'owner') {
+      addBucket(
+        'categories',
+        localCategories
+          .map((cat) => {
+            const data = sanitizeCategoryPayload(cat, activeUserId, actorEmail);
+            if (!data) return null;
+            return { ref: doc(db, 'categories', `${SHARED_SHOP_ID}_${data.key}`), data, label: data.key };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
 
-    // 2. Products
-    addBucket(
-      'products',
-      localProducts
-        .map((prod) => {
-          const data = sanitizeProductPayload(prod, activeUserId);
-          if (!data) return null;
-          return { ref: doc(db, 'products', `${activeUserId}_${data.id}`), data, label: data.id };
-        })
-        .filter((x): x is SyncOp => !!x)
-    );
+      // 2. Products (Owner-only bulk upsert; Staff only updates stock via live sales)
+      addBucket(
+        'products',
+        localProducts
+          .map((prod) => {
+            const data = sanitizeProductPayload(prod, activeUserId, actorEmail);
+            if (!data) return null;
+            return { ref: doc(db, 'products', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
+    }
 
     // 3. Transactions
     addBucket(
       'transactions',
       localTransactions
         .map((tx) => {
-          const data = sanitizeTransactionPayload(tx, activeUserId);
+          const data = sanitizeTransactionPayload(tx, activeUserId, actorEmail);
           if (!data) return null;
-          return { ref: doc(db, 'transactions', `${activeUserId}_${data.id}`), data, label: data.id };
+          return { ref: doc(db, 'transactions', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
         })
         .filter((x): x is SyncOp => !!x)
     );
@@ -1084,9 +1419,9 @@ export function useFirebase() {
         'frp_records',
         localFrpRecords
           .map((frp) => {
-            const data = sanitizeFrpRecordPayload(frp, activeUserId);
+            const data = sanitizeFrpRecordPayload(frp, activeUserId, actorEmail);
             if (!data) return null;
-            return { ref: doc(db, 'frp_records', `${activeUserId}_${data.id}`), data, label: data.id };
+            return { ref: doc(db, 'frp_records', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
           })
           .filter((x): x is SyncOp => !!x)
       );
@@ -1098,9 +1433,9 @@ export function useFirebase() {
         'khata_parties',
         localKhataParties
           .map((party) => {
-            const data = sanitizeKhataPartyPayload(party, activeUserId);
+            const data = sanitizeKhataPartyPayload(party, activeUserId, actorEmail);
             if (!data) return null;
-            return { ref: doc(db, 'khata_parties', `${activeUserId}_${data.id}`), data, label: data.id };
+            return { ref: doc(db, 'khata_parties', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
           })
           .filter((x): x is SyncOp => !!x)
       );
@@ -1112,9 +1447,9 @@ export function useFirebase() {
         'khata_entries',
         localKhataEntries
           .map((entry) => {
-            const data = sanitizeKhataEntryPayload(entry, activeUserId);
+            const data = sanitizeKhataEntryPayload(entry, activeUserId, actorEmail);
             if (!data) return null;
-            return { ref: doc(db, 'khata_entries', `${activeUserId}_${data.id}`), data, label: data.id };
+            return { ref: doc(db, 'khata_entries', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
           })
           .filter((x): x is SyncOp => !!x)
       );
@@ -1126,9 +1461,9 @@ export function useFirebase() {
         'shop_expenses',
         localShopExpenses
           .map((exp) => {
-            const data = sanitizeShopExpensePayload(exp, activeUserId);
+            const data = sanitizeShopExpensePayload(exp, activeUserId, actorEmail);
             if (!data) return null;
-            return { ref: doc(db, 'shop_expenses', `${activeUserId}_${data.id}`), data, label: data.id };
+            return { ref: doc(db, 'shop_expenses', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
           })
           .filter((x): x is SyncOp => !!x)
       );
@@ -1140,9 +1475,9 @@ export function useFirebase() {
         'galla_closings',
         localGallaClosings
           .map((gc) => {
-            const data = sanitizeGallaClosingPayload(gc, activeUserId);
+            const data = sanitizeGallaClosingPayload(gc, activeUserId, actorEmail);
             if (!data) return null;
-            return { ref: doc(db, 'galla_closings', `${activeUserId}_${data.id}`), data, label: data.id };
+            return { ref: doc(db, 'galla_closings', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
           })
           .filter((x): x is SyncOp => !!x)
       );
@@ -1154,20 +1489,20 @@ export function useFirebase() {
         'repair_jobs',
         localRepairJobs
           .map((rj) => {
-            const data = sanitizeRepairJobPayload(rj, activeUserId);
+            const data = sanitizeRepairJobPayload(rj, activeUserId, actorEmail);
             if (!data) return null;
-            return { ref: doc(db, 'repair_jobs', `${activeUserId}_${data.id}`), data, label: data.id };
+            return { ref: doc(db, 'repair_jobs', `${SHARED_SHOP_ID}_${data.id}`), data, label: data.id };
           })
           .filter((x): x is SyncOp => !!x)
       );
     }
 
-    // 10. Shop Profile
-    if (localShopProfile && localShopProfile.shopName?.trim()) {
+    // 10. Shared Shop Profile (Owner-only write)
+    if (authRole === 'owner' && localShopProfile && localShopProfile.shopName?.trim()) {
       addBucket('shop_profiles', [
         {
-          ref: doc(db, 'shop_profiles', activeUserId),
-          label: activeUserId,
+          ref: doc(db, 'shop_profiles', SHARED_SHOP_ID),
+          label: SHARED_SHOP_ID,
           data: cleanFirestoreData({
             shopName: cleanStr(localShopProfile.shopName, 120, 'Shivaji Mobile'),
             tagline: cleanStr(localShopProfile.tagline, 200),
@@ -1179,7 +1514,9 @@ export function useFirebase() {
             instagramHandle: cleanStr(localShopProfile.instagramHandle, 80),
             instagramUrl: cleanStr(localShopProfile.instagramUrl, 300),
             updatedAt: new Date().toISOString(),
-            userId: activeUserId
+            shopId: SHARED_SHOP_ID,
+            userId: activeUserId,
+            createdBy: cleanStr(localShopProfile.createdBy, 254, actorEmail)
           })
         }
       ]);
@@ -1191,7 +1528,6 @@ export function useFirebase() {
     let permissionDenied = false;
     let firstErrorMsg: string | null = null;
 
-    // Commit each collection independently so 1 denied/invalid collection NEVER blocks the others!
     for (const bucket of buckets) {
       let bucketHadFailure = false;
       for (let i = 0; i < bucket.ops.length; i += CHUNK_SIZE) {
@@ -1204,7 +1540,6 @@ export function useFirebase() {
           await batch.commit();
           pushedCount += chunk.length;
         } catch (batchErr: any) {
-          // If the entire collection is permission-denied, test the first item; otherwise fall back per-doc
           handleFirestoreError(batchErr, OperationType.WRITE, `pushLocalToCloud/${bucket.name}`);
           if (isFirestorePermissionError(batchErr)) {
             permissionDenied = true;
@@ -1213,7 +1548,6 @@ export function useFirebase() {
             firstErrorMsg = batchErr?.message || String(batchErr);
           }
 
-          // Per-document fallback so valid docs in this collection still sync
           let consecutivePermErrors = 0;
           for (const op of chunk) {
             try {
@@ -1226,7 +1560,6 @@ export function useFirebase() {
               if (isFirestorePermissionError(docErr)) {
                 permissionDenied = true;
                 consecutivePermErrors += 1;
-                // Avoid spamming identical permission errors if the whole collection rule is missing
                 if (consecutivePermErrors >= 2) break;
               }
             }
@@ -1239,11 +1572,8 @@ export function useFirebase() {
     }
 
     if (failedCollections.length > 0) {
-      const missingEmailClaim = !activeUser.email || !activeUser.emailVerified;
       const msg = permissionDenied
-        ? missingEmailClaim
-          ? `Firebase Rules blocked (${failedCollections.join(', ')}): Google session me email null/unverified hai. Firebase Console (shivaji-20469) > Firestore Rules me request.auth.uid based rule publish karein.`
-          : `Firebase Firestore Rules blocked: ${failedCollections.join(', ')}. Firebase Console (shivaji-20469) > Firestore Database > Rules publish karein.`
+        ? `Firebase Firestore Rules blocked: ${failedCollections.join(', ')}. Firebase Console (shivaji-20469) > Firestore Database > Rules publish karein.`
         : `Sync incomplete for: ${failedCollections.join(', ')} (${firstErrorMsg || 'network/validation error'})`;
       setSyncError(msg);
       return {
@@ -1255,7 +1585,6 @@ export function useFirebase() {
     }
 
     setSyncError(null);
-    console.log(`Successfully pushed ${pushedCount} records to Firestore across ${buckets.length} collection(s).`);
     return {
       pushedCount,
       failedCollections: [],
@@ -1266,6 +1595,13 @@ export function useFirebase() {
 
   return {
     user,
+    authRole,
+    staffProfile,
+    authorizedEmail,
+    allowedStaff,
+    addAllowedStaff,
+    removeAllowedStaff,
+    authReady,
     isGoogleAuth,
     authError,
     syncError,
@@ -1295,4 +1631,3 @@ export function useFirebase() {
     isConfigured
   };
 }
-

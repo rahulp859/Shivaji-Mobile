@@ -3,27 +3,42 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ----------------------------------------------------
-    // GLOBAL DEFAULT DENY
+    // GLOBAL DEFAULT DENY (ZERO-TRUST)
     // ----------------------------------------------------
     match /{document=**} {
       allow read, write: if false;
     }
 
     // ----------------------------------------------------
-    // REUSABLE AUTHENTICATION, IDENTITY & TYPE HELPERS
+    // ZERO-TRUST AUTHENTICATION & ROLE HELPERS
     // ----------------------------------------------------
-    function isVerifiedUser() {
+    function authEmail() {
+      return (request.auth != null && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isOwner() {
       return request.auth != null && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider == 'google.com'
+        request.auth.uid == 'V55Zh0P1LyWE9UZ8Majo1RtACze2' ||
+        authEmail() == 'shivajitechsolutions@gmail.com' ||
+        authEmail() == 'nrahul.pawar@gmail.com'
       );
     }
 
-    function isSuperAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'nrahul.pawar@gmail.com' ||
-        request.auth.token.email == 'shivajitechsolutions@gmail.com'
-      );
+    function isActiveStaff() {
+      return request.auth != null &&
+        authEmail().size() > 0 &&
+        exists(/databases/$(database)/documents/allowed_staff/$(authEmail())) &&
+        get(/databases/$(database)/documents/allowed_staff/$(authEmail())).data.active == true;
+    }
+
+    function isAuthorizedShopUser() {
+      return isOwner() || isActiveStaff();
+    }
+
+    function isSharedShop(data) {
+      return data.shopId == 'shivaji_mobile_main';
     }
 
     function isValidId(id) {
@@ -49,6 +64,20 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || data[field] is bool;
     }
 
+    // ----------------------------------------------------
+    // ENTITY SCHEMA VALIDATORS
+    // ----------------------------------------------------
+    function isValidAllowedStaff(data, staffEmail) {
+      return data.keys().hasOnly(['name', 'email', 'role', 'active', 'addedAt', 'addedBy']) &&
+        isNonEmptyString(data.name, 100) &&
+        isNonEmptyString(data.email, 254) &&
+        data.email == staffEmail &&
+        data.role == 'staff' &&
+        data.active is bool &&
+        isNonEmptyString(data.addedAt, 64) &&
+        isOptionalString(data, 'addedBy', 254);
+    }
+
     function isValidUser(data, userId) {
       return data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'permissions', 'createdAt']) &&
         data.uid == userId &&
@@ -60,21 +89,23 @@ service cloud.firestore {
     }
 
     function isValidCategory(data) {
-      return data.keys().hasOnly(['key', 'name', 'icon', 'gradientFrom', 'gradientTo', 'userId']) &&
+      return data.keys().hasOnly(['key', 'name', 'icon', 'gradientFrom', 'gradientTo', 'userId', 'shopId', 'createdBy']) &&
         isNonEmptyString(data.key, 80) &&
         isNonEmptyString(data.name, 100) &&
         isNonEmptyString(data.icon, 60) &&
         isNonEmptyString(data.gradientFrom, 32) &&
         isNonEmptyString(data.gradientTo, 32) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidProduct(data) {
       return data.keys().hasOnly([
         'id', 'name', 'sku', 'categoryKey', 'quantity', 'purchaseCost',
         'minSellPrice', 'recommendedSellPrice', 'lastUpdated', 'warrantyMonths',
-        'defectiveQuantity', 'userId', 'isFolder', 'brand', 'primaryModel',
-        'variants', 'compatibility', 'boxCode', 'glassType', 'compatibleModels'
+        'defectiveQuantity', 'userId', 'shopId', 'createdBy', 'isFolder', 'brand',
+        'primaryModel', 'variants', 'compatibility', 'boxCode', 'glassType', 'compatibleModels'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.name, 200) &&
@@ -87,7 +118,9 @@ service cloud.firestore {
         isOptionalString(data, 'lastUpdated', 64) &&
         isOptionalNumber(data, 'warrantyMonths') &&
         isOptionalNumber(data, 'defectiveQuantity') &&
+        isSharedShop(data) &&
         isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254) &&
         isOptionalBool(data, 'isFolder') &&
         isOptionalString(data, 'brand', 80) &&
         isOptionalString(data, 'primaryModel', 120) &&
@@ -102,7 +135,8 @@ service cloud.firestore {
       return data.keys().hasOnly([
         'id', 'type', 'productId', 'productName', 'categoryKey', 'quantity',
         'unitPrice', 'date', 'notes', 'paymentMode', 'customerPhone',
-        'customerName', 'warrantyExpiry', 'frpRecordId', 'frpTokenNo', 'userId'
+        'customerName', 'warrantyExpiry', 'frpRecordId', 'frpTokenNo',
+        'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         data.type in ['procurement', 'sale', 'warranty_claim'] &&
@@ -119,7 +153,9 @@ service cloud.firestore {
         isOptionalString(data, 'warrantyExpiry', 64) &&
         isOptionalString(data, 'frpRecordId', 100) &&
         isOptionalString(data, 'frpTokenNo', 64) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidFrpRecord(data) {
@@ -130,7 +166,7 @@ service cloud.firestore {
         'mobileBrand', 'modelName', 'basebandVersion', 'androidVersion',
         'imei1', 'imei2', 'serialNumber', 'billStatus', 'workType', 'charge',
         'paymentMode', 'status', 'technicianNotes', 'declarationAccepted',
-        'verifiedBy', 'userId'
+        'verifiedBy', 'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.tokenNo, 64) &&
@@ -165,13 +201,15 @@ service cloud.firestore {
         isOptionalString(data, 'technicianNotes', 1000) &&
         data.declarationAccepted is bool &&
         isOptionalString(data, 'verifiedBy', 120) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidKhataParty(data) {
       return data.keys().hasOnly([
         'id', 'name', 'phone', 'partyType', 'shopName', 'address',
-        'notes', 'dueDate', 'createdAt', 'updatedAt', 'userId'
+        'notes', 'dueDate', 'createdAt', 'updatedAt', 'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.name, 150) &&
@@ -183,13 +221,15 @@ service cloud.firestore {
         isOptionalString(data, 'dueDate', 32) &&
         isNonEmptyString(data.createdAt, 64) &&
         isNonEmptyString(data.updatedAt, 64) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidKhataEntry(data) {
       return data.keys().hasOnly([
         'id', 'partyId', 'partyName', 'entryType', 'amount', 'paymentMode',
-        'description', 'referenceTxId', 'date', 'recordedBy', 'userId'
+        'description', 'referenceTxId', 'date', 'recordedBy', 'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.partyId, 100) &&
@@ -201,13 +241,15 @@ service cloud.firestore {
         isOptionalString(data, 'referenceTxId', 100) &&
         isNonEmptyString(data.date, 64) &&
         isOptionalString(data, 'recordedBy', 120) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidShopExpense(data) {
       return data.keys().hasOnly([
         'id', 'title', 'category', 'amount', 'paymentMode',
-        'date', 'notes', 'recordedBy', 'userId'
+        'date', 'notes', 'recordedBy', 'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.title, 200) &&
@@ -217,7 +259,9 @@ service cloud.firestore {
         isNonEmptyString(data.date, 64) &&
         isOptionalString(data, 'notes', 500) &&
         isOptionalString(data, 'recordedBy', 120) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidGallaClosing(data) {
@@ -225,7 +269,7 @@ service cloud.firestore {
         'id', 'dateKey', 'openingCash', 'cashSales', 'upiSales', 'creditSales',
         'khataCashIn', 'khataUpiIn', 'cashExpenses', 'upiExpenses',
         'expectedCashInDrawer', 'actualCashCounted', 'difference',
-        'notes', 'closedBy', 'closedAt', 'userId'
+        'notes', 'closedBy', 'closedAt', 'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.dateKey, 32) &&
@@ -243,7 +287,9 @@ service cloud.firestore {
         isOptionalString(data, 'notes', 500) &&
         isOptionalString(data, 'closedBy', 120) &&
         isNonEmptyString(data.closedAt, 64) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidRepairJob(data) {
@@ -252,7 +298,7 @@ service cloud.firestore {
         'imeiOrSerial', 'passcodeNote', 'problemDescription', 'accessoriesReceived',
         'estimatedCost', 'advancePaid', 'advanceMode', 'finalCost', 'status',
         'technicianName', 'technicianNotes', 'expectedDeliveryDate', 'deliveredAt',
-        'billedTransactionId', 'createdAt', 'updatedAt', 'userId'
+        'billedTransactionId', 'createdAt', 'updatedAt', 'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.jobToken, 40) &&
@@ -278,14 +324,17 @@ service cloud.firestore {
         isOptionalString(data, 'billedTransactionId', 100) &&
         isNonEmptyString(data.createdAt, 64) &&
         isNonEmptyString(data.updatedAt, 64) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     function isValidShopProfile(data) {
       return data.keys().hasOnly([
-          'shopName', 'tagline', 'address', 'phone', 'gstin', 'upiId',
-          'receiptFooter', 'instagramHandle', 'instagramUrl', 'updatedAt', 'userId'
-        ]) &&
+        'shopName', 'tagline', 'address', 'phone', 'gstin', 'upiId',
+        'receiptFooter', 'instagramHandle', 'instagramUrl', 'updatedAt',
+        'userId', 'shopId', 'createdBy'
+      ]) &&
         isNonEmptyString(data.shopName, 120) &&
         isOptionalString(data, 'tagline', 200) &&
         isOptionalString(data, 'address', 300) &&
@@ -296,212 +345,141 @@ service cloud.firestore {
         isOptionalString(data, 'instagramHandle', 80) &&
         isOptionalString(data, 'instagramUrl', 300) &&
         isOptionalString(data, 'updatedAt', 64) &&
-        isNonEmptyString(data.userId, 128);
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
     }
 
     // ----------------------------------------------------
-    // USERS COLLECTION (Strict RBAC — Prevents Self-Escalation)
+    // ALLOWED STAFF ALLOWLIST (OWNER WRITES, SELF-CHECK READ)
+    // ----------------------------------------------------
+    match /allowed_staff/{staffEmail} {
+      allow get: if isOwner() || (request.auth != null && authEmail().size() > 0 && staffEmail == authEmail());
+      allow list: if isOwner();
+      allow create, update: if isOwner() && isValidAllowedStaff(request.resource.data, staffEmail);
+      allow delete: if isOwner();
+    }
+
+    // ----------------------------------------------------
+    // USERS COLLECTION (OWNER ONLY)
     // ----------------------------------------------------
     match /users/{userId} {
-      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isSuperAdmin());
-      allow list: if isSuperAdmin();
-      allow create: if isValidId(userId) &&
-        isVerifiedUser() &&
-        isValidUser(request.resource.data, userId) && (
-          isSuperAdmin() ||
-          (request.auth.uid == userId && request.resource.data.role in ['SALES_STAFF', 'VIEWER'])
-        );
-      allow update: if isValidId(userId) &&
-        isVerifiedUser() &&
-        isValidUser(request.resource.data, userId) && (
-          isSuperAdmin() ||
-          (
-            request.auth.uid == userId &&
-            request.resource.data.uid == resource.data.uid &&
-            request.resource.data.role == resource.data.role
-          )
-        );
-      allow delete: if isValidId(userId) && isSuperAdmin();
+      allow get: if isValidId(userId) && (isOwner() || (isActiveStaff() && request.auth.uid == userId));
+      allow list: if isOwner();
+      allow create, update: if isValidId(userId) && isOwner() && isValidUser(request.resource.data, userId);
+      allow delete: if isValidId(userId) && isOwner();
     }
 
     // ----------------------------------------------------
-    // FRP & POLICE VERIFICATION RECORDS (SENSITIVE DATA)
+    // FRP & POLICE VERIFICATION RECORDS
     // ----------------------------------------------------
     match /frp_records/{recordId} {
-      allow get: if isValidId(recordId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(recordId) &&
-        isVerifiedUser() &&
-        isValidFrpRecord(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(recordId) &&
-        isVerifiedUser() &&
-        isValidFrpRecord(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(recordId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(recordId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(recordId) && isAuthorizedShopUser() && isValidFrpRecord(request.resource.data);
+      allow update: if isValidId(recordId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidFrpRecord(request.resource.data);
+      allow delete: if isValidId(recordId) && isOwner();
     }
 
     // ----------------------------------------------------
-    // INVENTORY PRODUCTS
+    // INVENTORY PRODUCTS (STAFF CANNOT ALTER PURCHASE COST OR DELETE)
     // ----------------------------------------------------
     match /products/{productId} {
-      allow get: if isValidId(productId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(productId) &&
-        isVerifiedUser() &&
-        isValidProduct(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(productId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(productId) && isOwner() && isValidProduct(request.resource.data);
       allow update: if isValidId(productId) &&
-        isVerifiedUser() &&
+        isAuthorizedShopUser() &&
+        isSharedShop(resource.data) &&
         isValidProduct(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(productId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+        (isOwner() || request.resource.data.purchaseCost == resource.data.purchaseCost);
+      allow delete: if isValidId(productId) && isOwner();
     }
 
     // ----------------------------------------------------
     // TRANSACTIONS & SALES LEDGER
     // ----------------------------------------------------
     match /transactions/{transactionId} {
-      allow get: if isValidId(transactionId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(transactionId) &&
-        isVerifiedUser() &&
-        isValidTransaction(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(transactionId) &&
-        isVerifiedUser() &&
-        isValidTransaction(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(transactionId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(transactionId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(transactionId) && isAuthorizedShopUser() && isValidTransaction(request.resource.data);
+      allow update: if isValidId(transactionId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidTransaction(request.resource.data);
+      allow delete: if isValidId(transactionId) && isOwner();
     }
 
     // ----------------------------------------------------
-    // PRODUCT CATEGORIES
+    // PRODUCT CATEGORIES (OWNER MANAGES, STAFF READS)
     // ----------------------------------------------------
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(categoryId) &&
-        isVerifiedUser() &&
-        isValidCategory(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(categoryId) &&
-        isVerifiedUser() &&
-        isValidCategory(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(categoryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(categoryId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create, update: if isValidId(categoryId) && isOwner() && isValidCategory(request.resource.data);
+      allow delete: if isValidId(categoryId) && isOwner();
     }
 
     // ----------------------------------------------------
-    // UDHAAR / KHATA PARTIES (CUSTOMER & DEALER ACCOUNTS)
+    // UDHAAR / KHATA PARTIES
     // ----------------------------------------------------
     match /khata_parties/{partyId} {
-      allow get: if isValidId(partyId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(partyId) &&
-        isVerifiedUser() &&
-        isValidKhataParty(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(partyId) &&
-        isVerifiedUser() &&
-        isValidKhataParty(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(partyId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(partyId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(partyId) && isAuthorizedShopUser() && isValidKhataParty(request.resource.data);
+      allow update: if isValidId(partyId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidKhataParty(request.resource.data);
+      allow delete: if isValidId(partyId) && isOwner();
     }
 
     // ----------------------------------------------------
-    // UDHAAR / KHATA ENTRIES (CREDIT & PAYMENTS)
+    // UDHAAR / KHATA ENTRIES
     // ----------------------------------------------------
     match /khata_entries/{entryId} {
-      allow get: if isValidId(entryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(entryId) &&
-        isVerifiedUser() &&
-        isValidKhataEntry(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(entryId) &&
-        isVerifiedUser() &&
-        isValidKhataEntry(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(entryId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(entryId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(entryId) && isAuthorizedShopUser() && isValidKhataEntry(request.resource.data);
+      allow update: if isValidId(entryId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidKhataEntry(request.resource.data);
+      allow delete: if isValidId(entryId) && isOwner();
     }
 
     // ----------------------------------------------------
     // DAILY SHOP EXPENSES
     // ----------------------------------------------------
     match /shop_expenses/{expenseId} {
-      allow get: if isValidId(expenseId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(expenseId) &&
-        isVerifiedUser() &&
-        isValidShopExpense(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(expenseId) &&
-        isVerifiedUser() &&
-        isValidShopExpense(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(expenseId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(expenseId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(expenseId) && isAuthorizedShopUser() && isValidShopExpense(request.resource.data);
+      allow update: if isValidId(expenseId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidShopExpense(request.resource.data);
+      allow delete: if isValidId(expenseId) && isOwner();
     }
 
     // ----------------------------------------------------
     // DAILY GALLA (CASH DRAWER) CLOSINGS
     // ----------------------------------------------------
     match /galla_closings/{closingId} {
-      allow get: if isValidId(closingId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(closingId) &&
-        isVerifiedUser() &&
-        isValidGallaClosing(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(closingId) &&
-        isVerifiedUser() &&
-        isValidGallaClosing(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(closingId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(closingId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(closingId) && isAuthorizedShopUser() && isValidGallaClosing(request.resource.data);
+      allow update: if isValidId(closingId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidGallaClosing(request.resource.data);
+      allow delete: if isValidId(closingId) && isOwner();
     }
 
     // ----------------------------------------------------
     // MOBILE REPAIR JOB CARDS
     // ----------------------------------------------------
     match /repair_jobs/{jobId} {
-      allow get: if isValidId(jobId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(jobId) &&
-        isVerifiedUser() &&
-        isValidRepairJob(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(jobId) &&
-        isVerifiedUser() &&
-        isValidRepairJob(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(jobId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(jobId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create: if isValidId(jobId) && isAuthorizedShopUser() && isValidRepairJob(request.resource.data);
+      allow update: if isValidId(jobId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidRepairJob(request.resource.data);
+      allow delete: if isValidId(jobId) && isOwner();
     }
 
     // ----------------------------------------------------
-    // SHOP PROFILE & RECEIPT BRANDING
+    // SHARED SHOP PROFILE (OWNER WRITES, STAFF READS)
     // ----------------------------------------------------
     match /shop_profiles/{profileId} {
-      allow get: if isValidId(profileId) && isVerifiedUser() && (profileId == request.auth.uid || resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow create: if isValidId(profileId) &&
-        isVerifiedUser() &&
-        isValidShopProfile(request.resource.data) &&
-        (request.resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow update: if isValidId(profileId) &&
-        isVerifiedUser() &&
-        isValidShopProfile(request.resource.data) &&
-        request.resource.data.userId == resource.data.userId &&
-        (resource.data.userId == request.auth.uid || isSuperAdmin());
-      allow delete: if isValidId(profileId) && isVerifiedUser() && (resource.data.userId == request.auth.uid || isSuperAdmin());
+      allow get: if isValidId(profileId) && isAuthorizedShopUser() && (profileId == 'shivaji_mobile_main' || isSharedShop(resource.data));
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create, update: if isValidId(profileId) && isOwner() && isValidShopProfile(request.resource.data);
+      allow delete: if isValidId(profileId) && isOwner();
     }
   }
 }

@@ -21,8 +21,14 @@ import {
   Check,
   Shield,
   FileText,
-  RefreshCw
+  RefreshCw,
+  Mail,
+  Crown,
+  UserX,
+  Loader2
 } from 'lucide-react';
+import { AllowedStaffMember } from '../types';
+import { OWNER_EMAILS } from '../hooks/useFirebase';
 import { 
   AppUser, 
   SecurityConfig, 
@@ -44,6 +50,11 @@ import { useAppDialog } from './AppDialogProvider';
 
 interface UserManagementModalProps {
   isOpen: boolean;
+  isOwner: boolean;
+  ownerEmail?: string | null;
+  allowedStaff: AllowedStaffMember[];
+  onAddAllowedStaff: (name: string, email: string) => Promise<{ success: boolean; error?: string }>;
+  onRemoveAllowedStaff: (email: string) => Promise<{ success: boolean; error?: string }>;
   onClose: () => void;
   onUserSwitched: (user: AppUser) => void;
   onRequestPinUnlock?: () => void;
@@ -51,17 +62,29 @@ interface UserManagementModalProps {
 
 export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   isOpen,
+  isOwner,
+  ownerEmail,
+  allowedStaff,
+  onAddAllowedStaff,
+  onRemoveAllowedStaff,
   onClose,
   onUserSwitched,
   onRequestPinUnlock
 }) => {
   const { confirmAction } = useAppDialog();
-  const [activeTab, setActiveTab] = useState<'users' | 'security' | 'permissions'>('users');
+  const [activeTab, setActiveTab] = useState<'cloud_staff' | 'users' | 'security' | 'permissions'>('cloud_staff');
   const [users, setUsers] = useState<AppUser[]>([]);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [securityConfig, setSecurityConfig] = useState<SecurityConfig>(getStoredSecurityConfig());
   const [showRecoveryKey, setShowRecoveryKey] = useState<boolean>(false);
   const [actionFeedback, setActionFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+
+  // Zero-Trust Cloud Staff (Google Gmail Allowlist) form state
+  const [staffNameInput, setStaffNameInput] = useState<string>('');
+  const [staffEmailInput, setStaffEmailInput] = useState<string>('');
+  const [staffSubmitting, setStaffSubmitting] = useState<boolean>(false);
+  const [revokingEmail, setRevokingEmail] = useState<string | null>(null);
+  const [staffFeedback, setStaffFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   // Add user form state
   const [showAddForm, setShowAddForm] = useState<boolean>(false);
@@ -118,9 +141,56 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     setActionFeedback(null);
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || !isOwner) return null;
 
-  const isCurrentAdmin = currentUser?.role === 'admin';
+  const isCurrentAdmin = isOwner;
+
+  const handleAddCloudStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (staffSubmitting) return;
+    setStaffFeedback(null);
+    setStaffSubmitting(true);
+    try {
+      const res = await onAddAllowedStaff(staffNameInput, staffEmailInput);
+      if (res.success) {
+        setStaffFeedback({
+          type: 'ok',
+          msg: `Access granted for ${staffNameInput.trim()} (${staffEmailInput.trim().toLowerCase()}). They can now sign in with Google.`
+        });
+        setStaffNameInput('');
+        setStaffEmailInput('');
+      } else {
+        setStaffFeedback({ type: 'err', msg: res.error || 'Could not add staff member.' });
+      }
+    } finally {
+      setStaffSubmitting(false);
+    }
+  };
+
+  const handleRevokeCloudStaff = async (member: AllowedStaffMember) => {
+    const ok = await confirmAction({
+      title: 'Revoke Staff Access?',
+      message: `Remove "${member.name}" (${member.email}) from Shivaji Mobile? They will be logged out immediately and blocked from signing in.`,
+      confirmLabel: 'Revoke Access',
+      destructive: true
+    });
+    if (!ok) return;
+    setRevokingEmail(member.email);
+    setStaffFeedback(null);
+    try {
+      const res = await onRemoveAllowedStaff(member.email);
+      if (res.success) {
+        setStaffFeedback({
+          type: 'ok',
+          msg: `Revoked access for ${member.name} (${member.email}).`
+        });
+      } else {
+        setStaffFeedback({ type: 'err', msg: res.error || 'Failed to revoke staff access.' });
+      }
+    } finally {
+      setRevokingEmail(null);
+    }
+  };
 
   if (!isCurrentAdmin) {
     return (
@@ -321,15 +391,15 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         <div className="px-6 py-4 bg-[#171A24]/70 border-b border-[#202533] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-orange-500/10 border border-orange-500/30 rounded-2xl flex items-center justify-center text-orange-400">
-              <Users size={20} />
+              <Crown size={20} />
             </div>
             <div>
               <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <span>User & Security Management</span>
-                <span className="text-xs font-mono font-normal text-gray-400">(User & Security Cockpit)</span>
+                <span>Owner Mode Settings</span>
+                <span className="text-xs font-mono font-normal text-gray-400">(Manage Staff & Security)</span>
               </h2>
               <p className="text-xs font-mono text-gray-400">
-                Active User: <span className="text-white font-bold">{currentUser?.name}</span> ({currentUser?.role === 'admin' ? '👑 Admin' : '👤 Staff'})
+                Verified Owner: <span className="text-orange-400 font-bold">{ownerEmail || currentUser?.name}</span>
               </p>
             </div>
           </div>
@@ -343,49 +413,242 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="px-6 pt-3 bg-[#0F1117] border-b border-[#202533] flex gap-2">
+        <div className="px-6 pt-3 bg-[#0F1117] border-b border-[#202533] flex gap-2 overflow-x-auto">
+          <button
+            onClick={() => setActiveTab('cloud_staff')}
+            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'cloud_staff'
+                ? 'border-orange-500 text-orange-400'
+                : 'border-transparent text-gray-400 hover:text-gray-200'
+            }`}
+          >
+            <Mail size={14} />
+            <span>1. Manage Staff ({allowedStaff.filter((s) => s.active).length})</span>
+          </button>
+
           <button
             onClick={() => setActiveTab('users')}
-            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'users'
                 ? 'border-orange-500 text-orange-400'
                 : 'border-transparent text-gray-400 hover:text-gray-200'
             }`}
           >
             <Users size={14} />
-            <span>1. Staff & Accounts ({users.length})</span>
+            <span>2. Counter PINs ({users.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('security')}
-            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'security'
                 ? 'border-orange-500 text-orange-400'
                 : 'border-transparent text-gray-400 hover:text-gray-200'
             }`}
           >
             <ShieldCheck size={14} />
-            <span>2. Password Reset & Security</span>
+            <span>3. Lock & Security</span>
           </button>
 
           <button
             onClick={() => setActiveTab('permissions')}
-            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+            className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'permissions'
                 ? 'border-orange-500 text-orange-400'
                 : 'border-transparent text-gray-400 hover:text-gray-200'
             }`}
           >
             <Shield size={14} />
-            <span>3. Permissions Matrix</span>
+            <span>4. Role Matrix</span>
           </button>
         </div>
 
         {/* Tab Content Area */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+
+          {/* ========================================================= */}
+          {/* TAB 1: ZERO-TRUST MANAGE STAFF (GOOGLE GMAIL ALLOWLIST) */}
+          {/* ========================================================= */}
+          {activeTab === 'cloud_staff' && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <ShieldCheck size={16} className="text-orange-400" />
+                  <span>Manage Staff (Zero-Trust Google Access)</span>
+                </h3>
+                <p className="text-xs text-gray-400 mt-1">
+                  Add a staff member&apos;s Name and Gmail below to grant counter access to the shared Shivaji Mobile workspace. Purchase costs, profit margins, Owner Settings, and delete buttons stay strictly hidden from Staff.
+                </p>
+              </div>
+
+              {/* Add Staff Form */}
+              <form
+                onSubmit={handleAddCloudStaff}
+                className="bg-[#171A24] border border-orange-500/35 rounded-2xl p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex items-center gap-2 text-xs font-mono font-bold text-orange-400 uppercase">
+                  <UserPlus size={14} />
+                  <span>Add Authorized Staff Gmail</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-mono uppercase text-gray-400 mb-1">
+                      Staff Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={staffNameInput}
+                      onChange={(e) => setStaffNameInput(e.target.value)}
+                      placeholder="e.g. Amit Verma"
+                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 rounded-xl px-3 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-mono uppercase text-gray-400 mb-1">
+                      Staff Gmail Address
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      maxLength={254}
+                      value={staffEmailInput}
+                      onChange={(e) => setStaffEmailInput(e.target.value)}
+                      placeholder="e.g. staff.member@gmail.com"
+                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 rounded-xl px-3 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none font-mono"
+                    />
+                  </div>
+                </div>
+
+                {staffFeedback && (
+                  <div
+                    role="alert"
+                    className={`flex items-start gap-2 rounded-xl px-3 py-2.5 text-xs border ${
+                      staffFeedback.type === 'ok'
+                        ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                        : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                    }`}
+                  >
+                    {staffFeedback.type === 'ok' ? (
+                      <CheckCircle2 size={15} className="shrink-0 mt-0.5 text-emerald-400" />
+                    ) : (
+                      <AlertTriangle size={15} className="shrink-0 mt-0.5 text-rose-400" />
+                    )}
+                    <span>{staffFeedback.msg}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={staffSubmitting}
+                    className="bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-[#07080B] font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-lg shadow-orange-500/20"
+                  >
+                    {staffSubmitting ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" />
+                        <span>Saving to Cloud...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus size={14} />
+                        <span>Grant Staff Access</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              {/* Active Authorized Staff List */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-gray-300">
+                    Authorized Staff Accounts ({allowedStaff.filter((s) => s.active).length})
+                  </h4>
+                  <span className="text-[10px] font-mono text-gray-500">
+                    Firestore: allowed_staff
+                  </span>
+                </div>
+
+                {allowedStaff.filter((s) => s.active).length === 0 ? (
+                  <div className="bg-[#171A24]/60 border border-dashed border-[#202533] rounded-2xl p-6 text-center">
+                    <p className="text-xs text-gray-400">
+                      No staff Gmail accounts added yet. Only the Shivaji Mobile Owners can sign in right now.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {allowedStaff
+                      .filter((s) => s.active)
+                      .map((member) => (
+                        <div
+                          key={member.email}
+                          className="bg-[#171A24] border border-[#202533] rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-white truncate">
+                                {member.name}
+                              </span>
+                              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/30">
+                                Staff
+                              </span>
+                              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                Active
+                              </span>
+                            </div>
+                            <p className="text-xs font-mono text-gray-300 mt-1 break-all">
+                              {member.email}
+                            </p>
+                            <p className="text-[10px] font-mono text-gray-500 mt-0.5">
+                              Added: {new Date(member.addedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRevokeCloudStaff(member)}
+                            disabled={revokingEmail === member.email}
+                            className="shrink-0 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-mono text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {revokingEmail === member.email ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <UserX size={13} />
+                            )}
+                            <span>Revoke Access</span>
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Protected Permanent Owners */}
+              <div className="bg-[#171A24]/50 border border-[#202533] rounded-2xl p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase text-orange-400">
+                  <Crown size={13} />
+                  <span>Permanent Owner Accounts (Protected)</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {OWNER_EMAILS.map((ownerAddr) => (
+                    <span
+                      key={ownerAddr}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-500/10 border border-orange-500/25 text-xs font-mono text-orange-200"
+                    >
+                      <ShieldCheck size={12} className="text-orange-400 shrink-0" />
+                      <span>{ownerAddr}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           
           {/* ========================================================= */}
-          {/* TAB 1: USERS & STAFF ACCOUNTS */}
+          {/* TAB 2: LOCAL COUNTER PIN ACCOUNTS */}
           {/* ========================================================= */}
           {activeTab === 'users' && (
             <div className="space-y-6">

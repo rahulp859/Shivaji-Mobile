@@ -12,11 +12,13 @@ import {
   GallaClosing,
   RepairJob,
   ShopProfile,
-  DEFAULT_SHOP_PROFILE
+  DEFAULT_SHOP_PROFILE,
+  ZeroTrustRole
 } from '../types';
 import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import { db, auth, cleanFirestoreData, handleFirestoreError, OperationType } from '../lib/firebase';
+import { SHARED_SHOP_ID, resolveActorEmail } from './useFirebase';
 import {
   createLocalSnapshot,
   getLocalSnapshots,
@@ -168,7 +170,8 @@ export function useStorage(
   fbGallaClosings?: GallaClosing[],
   fbRepairJobs?: RepairJob[],
   fbShopProfile?: ShopProfile | null,
-  fbCategoriesLoaded?: boolean
+  fbCategoriesLoaded?: boolean,
+  authRole?: ZeroTrustRole | null
 ) {
   const user = typeof userParam === 'string' ? null : userParam;
   const getActiveCloudUser = () => {
@@ -176,7 +179,9 @@ export function useStorage(
     if (auth?.currentUser && !auth.currentUser.isAnonymous) return auth.currentUser;
     return null;
   };
-  const isCloudAuthenticated = !!getActiveCloudUser();
+  const isStaffRestricted = authRole === 'staff';
+  const getActorEmail = () => resolveActorEmail(getActiveCloudUser());
+  const isCloudAuthenticated = !!getActiveCloudUser() && !!authRole;
   const categoriesCloudLoaded = fbCategoriesLoaded !== undefined ? fbCategoriesLoaded : !!dbLoaded;
   const syncedCategoryKeysRef = useRef<Set<string>>(new Set());
 
@@ -189,14 +194,21 @@ export function useStorage(
     onError?: (err: any) => void
   ): Promise<void> | null => {
     const cloudUser = getActiveCloudUser();
-    if (!db || !cloudUser) return null;
+    if (!db || !cloudUser || !authRole) return null;
+    if (collectionName === 'shop_profiles' && isStaffRestricted) return null;
     const fullDocId =
       collectionName === 'shop_profiles'
-        ? cloudUser.uid
-        : docId.startsWith(`${cloudUser.uid}_`)
+        ? SHARED_SHOP_ID
+        : docId.startsWith(`${SHARED_SHOP_ID}_`)
           ? docId
-          : `${cloudUser.uid}_${docId}`;
-    const payload = cleanFirestoreData({ ...data, userId: cloudUser.uid });
+          : `${SHARED_SHOP_ID}_${docId}`;
+    const actorEmail = getActorEmail();
+    const payload = cleanFirestoreData({
+      ...data,
+      shopId: SHARED_SHOP_ID,
+      userId: cloudUser.uid,
+      createdBy: data.createdBy || actorEmail
+    });
     const writePromise = setDoc(doc(db, collectionName, fullDocId), payload, { merge: true });
     writePromise.catch((err) => {
       handleFirestoreError(err, opType, `${collectionName}/${fullDocId}`);
@@ -206,11 +218,12 @@ export function useStorage(
   };
 
   const removeFromFirestore = (collectionName: string, docId: string): Promise<void> | null => {
+    if (isStaffRestricted) return null;
     const cloudUser = getActiveCloudUser();
-    if (!db || !cloudUser) return null;
-    const fullDocId = docId.startsWith(`${cloudUser.uid}_`)
+    if (!db || !cloudUser || !authRole) return null;
+    const fullDocId = docId.startsWith(`${SHARED_SHOP_ID}_`)
       ? docId
-      : `${cloudUser.uid}_${docId}`;
+      : `${SHARED_SHOP_ID}_${docId}`;
     const deletePromise = deleteDoc(doc(db, collectionName, fullDocId));
     deletePromise.catch((err) => {
       handleFirestoreError(err, OperationType.DELETE, `${collectionName}/${fullDocId}`);
@@ -224,7 +237,9 @@ export function useStorage(
     icon: String(cat.icon || 'Layers').trim().slice(0, 60) || 'Layers',
     gradientFrom: String(cat.gradientFrom || '#5B8DEF').trim().slice(0, 32) || '#5B8DEF',
     gradientTo: String(cat.gradientTo || '#2DD4BF').trim().slice(0, 32) || '#2DD4BF',
-    userId: String(uid).slice(0, 128)
+    shopId: SHARED_SHOP_ID,
+    userId: String(uid).slice(0, 128),
+    createdBy: String(cat.createdBy || getActorEmail()).slice(0, 254)
   });
 
   const ensureDefaultCategories = (cats: Category[]): Category[] => {
@@ -560,66 +575,67 @@ export function useStorage(
       (fbKhataParties && fbKhataParties.length > 0) ||
       (fbShopExpenses && fbShopExpenses.length > 0);
 
-    if (!hasCloudData) {
-      const alreadyUploadedKey = `auto_uploaded_sqlite_v1_${user.uid}`;
+    if (!hasCloudData && !isStaffRestricted) {
+      const alreadyUploadedKey = `auto_uploaded_sqlite_v2_${SHARED_SHOP_ID}_${user.uid}`;
       const alreadyUploaded = localStorage.getItem(alreadyUploadedKey) === 'true';
 
       if (!alreadyUploaded && (products.length > 0 || transactions.length > 0 || frpRecords.length > 0 || khataParties.length > 0 || shopExpenses.length > 0)) {
         localStorage.setItem(alreadyUploadedKey, 'true');
 
         if (db && auth?.currentUser) {
+          const actorEmail = getActorEmail();
           const ops: { ref: ReturnType<typeof doc>; data: Record<string, any> }[] = [];
           categories.forEach((cat) => {
             ops.push({
-              ref: doc(db, 'categories', `${user.uid}_${cat.key}`),
+              ref: doc(db, 'categories', `${SHARED_SHOP_ID}_${cat.key}`),
               data: sanitizeCategoryForCloud(cat, user.uid)
             });
           });
           products.forEach((prod) => {
             ops.push({
-              ref: doc(db, 'products', `${user.uid}_${prod.id}`),
-              data: cleanFirestoreData({ ...prod, userId: user.uid })
+              ref: doc(db, 'products', `${SHARED_SHOP_ID}_${prod.id}`),
+              data: cleanFirestoreData({ ...prod, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: prod.createdBy || actorEmail })
             });
           });
           transactions.forEach((tx) => {
             ops.push({
-              ref: doc(db, 'transactions', `${user.uid}_${tx.id}`),
-              data: cleanFirestoreData({ ...tx, userId: user.uid })
+              ref: doc(db, 'transactions', `${SHARED_SHOP_ID}_${tx.id}`),
+              data: cleanFirestoreData({ ...tx, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: tx.createdBy || actorEmail })
             });
           });
           frpRecords.forEach((frp) => {
             ops.push({
-              ref: doc(db, 'frp_records', `${user.uid}_${frp.id}`),
-              data: cleanFirestoreData({ ...frp, userId: user.uid })
+              ref: doc(db, 'frp_records', `${SHARED_SHOP_ID}_${frp.id}`),
+              data: cleanFirestoreData({ ...frp, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: frp.createdBy || actorEmail })
             });
           });
           khataParties.forEach((party) => {
             ops.push({
-              ref: doc(db, 'khata_parties', `${user.uid}_${party.id}`),
-              data: cleanFirestoreData({ ...party, userId: user.uid })
+              ref: doc(db, 'khata_parties', `${SHARED_SHOP_ID}_${party.id}`),
+              data: cleanFirestoreData({ ...party, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: party.createdBy || actorEmail })
             });
           });
           khataEntries.forEach((entry) => {
             ops.push({
-              ref: doc(db, 'khata_entries', `${user.uid}_${entry.id}`),
-              data: cleanFirestoreData({ ...entry, userId: user.uid })
+              ref: doc(db, 'khata_entries', `${SHARED_SHOP_ID}_${entry.id}`),
+              data: cleanFirestoreData({ ...entry, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: entry.createdBy || actorEmail })
             });
           });
           shopExpenses.forEach((exp) => {
             ops.push({
-              ref: doc(db, 'shop_expenses', `${user.uid}_${exp.id}`),
-              data: cleanFirestoreData({ ...exp, userId: user.uid })
+              ref: doc(db, 'shop_expenses', `${SHARED_SHOP_ID}_${exp.id}`),
+              data: cleanFirestoreData({ ...exp, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: exp.createdBy || actorEmail })
             });
           });
           gallaClosings.forEach((gc) => {
             ops.push({
-              ref: doc(db, 'galla_closings', `${user.uid}_${gc.id}`),
-              data: cleanFirestoreData({ ...gc, userId: user.uid })
+              ref: doc(db, 'galla_closings', `${SHARED_SHOP_ID}_${gc.id}`),
+              data: cleanFirestoreData({ ...gc, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: gc.createdBy || actorEmail })
             });
           });
           if (shopProfile && shopProfile.shopName?.trim()) {
             ops.push({
-              ref: doc(db, 'shop_profiles', user.uid),
+              ref: doc(db, 'shop_profiles', SHARED_SHOP_ID),
               data: cleanFirestoreData({
                 shopName: shopProfile.shopName.trim().slice(0, 120),
                 tagline: (shopProfile.tagline || '').trim().slice(0, 200),
@@ -631,7 +647,9 @@ export function useStorage(
                 instagramHandle: (shopProfile.instagramHandle || '').trim().slice(0, 80),
                 instagramUrl: (shopProfile.instagramUrl || '').trim().slice(0, 300),
                 updatedAt: new Date().toISOString(),
-                userId: user.uid
+                shopId: SHARED_SHOP_ID,
+                userId: user.uid,
+                createdBy: shopProfile.createdBy || actorEmail
               })
             });
           }
@@ -739,15 +757,15 @@ export function useStorage(
       catsToSaveLocally.forEach((c) => DbRepository.saveCategory(c).catch(console.error));
     }
 
-    // 2. Backfill any local categories (defaults like Tempered Glass & offline custom ones) missing from Firestore
-    if (isDbInitialized) {
+    // 2. Backfill any local categories (Owner-only) missing from Firestore
+    if (isDbInitialized && !isStaffRestricted) {
       const cloudKeySet = new Set(cloudCats.map((c) => c.key));
       categories.forEach((localCat) => {
         if (!localCat?.key || !localCat?.name || deletedKeys.has(localCat.key)) return;
-        const syncTag = `${cloudUser.uid}:${localCat.key}`;
+        const syncTag = `${SHARED_SHOP_ID}:${localCat.key}`;
         if (!cloudKeySet.has(localCat.key) && !syncedCategoryKeysRef.current.has(syncTag)) {
           syncedCategoryKeysRef.current.add(syncTag);
-          const docId = `${cloudUser.uid}_${localCat.key}`;
+          const docId = `${SHARED_SHOP_ID}_${localCat.key}`;
           (async () => {
             try {
               await setDoc(
@@ -868,7 +886,9 @@ export function useStorage(
       warrantyMonths: Math.max(0, Math.round(safeNum(prod.warrantyMonths, 0))),
       defectiveQuantity: Math.max(0, Math.round(safeNum(prod.defectiveQuantity, 0))),
       isFolder: !!prod.isFolder,
-      userId: uid
+      shopId: SHARED_SHOP_ID,
+      userId: uid,
+      createdBy: String(prod.createdBy || getActorEmail()).slice(0, 254)
     };
 
     if (prod.boxCode && prod.boxCode.trim()) {
@@ -906,8 +926,8 @@ export function useStorage(
     opType: OperationType
   ) => {
     const cloudUser = getActiveCloudUser();
-    if (!db || !cloudUser) return;
-    const docId = prod.id.startsWith(`${cloudUser.uid}_`) ? prod.id : `${cloudUser.uid}_${prod.id}`;
+    if (!db || !cloudUser || !authRole) return;
+    const docId = prod.id.startsWith(`${SHARED_SHOP_ID}_`) ? prod.id : `${SHARED_SHOP_ID}_${prod.id}`;
     const fullPayload = sanitizeProductForCloud(prod, cloudUser.uid);
     const ref = doc(db, 'products', docId);
     setDoc(ref, fullPayload, { merge: true }).catch((err: any) => {
@@ -977,6 +997,7 @@ export function useStorage(
       DbRepository.saveProduct(mergedProduct).catch(console.error);
 
       if (addedQty > 0) {
+        const actorEmail = getActorEmail();
         const newTx: Transaction = {
           id: `tx_${Math.random().toString(36).substring(2, 9)}`,
           type: 'procurement',
@@ -986,7 +1007,9 @@ export function useStorage(
           quantity: addedQty,
           unitPrice: updatedCost,
           date: new Date().toISOString(),
-          notes: `Restock / merged stock addition for ${mergedProduct.name}`
+          notes: `Restock / merged stock addition for ${mergedProduct.name}`,
+          shopId: SHARED_SHOP_ID,
+          createdBy: actorEmail
         };
         setTransactions((prev) => {
           const next = [newTx, ...prev];
@@ -1003,10 +1026,13 @@ export function useStorage(
       return mergedProduct;
     }
 
+    const actorEmail = getActorEmail();
     const newProduct: Product = {
       ...product,
       id: `prod_${Math.random().toString(36).substring(2, 9)}`,
-      lastUpdated: new Date().toISOString()
+      lastUpdated: new Date().toISOString(),
+      shopId: SHARED_SHOP_ID,
+      createdBy: actorEmail
     };
 
     setProducts((prev) => {
@@ -1026,7 +1052,9 @@ export function useStorage(
         quantity: product.quantity,
         unitPrice: product.purchaseCost,
         date: new Date().toISOString(),
-        notes: `Initial stock procurement for ${newProduct.name}`
+        notes: `Initial stock procurement for ${newProduct.name}`,
+        shopId: SHARED_SHOP_ID,
+        createdBy: actorEmail
       };
       setTransactions((prev) => {
         const next = [newTx, ...prev];
@@ -1087,7 +1115,9 @@ export function useStorage(
         quantity: addedQty,
         unitPrice: finalProduct.purchaseCost,
         date: new Date().toISOString(),
-        notes: `Manual stock level adjustment / procurement`
+        notes: `Manual stock level adjustment / procurement`,
+        shopId: SHARED_SHOP_ID,
+        createdBy: getActorEmail()
       };
       setTransactions((t) => {
         const next = [newTx, ...t];
@@ -1102,7 +1132,7 @@ export function useStorage(
   };
 
   const deleteProduct = (id: string) => {
-    if (!id) return;
+    if (isStaffRestricted || !id) return;
     const relatedTxIds = transactions.filter((t) => t.productId === id).map((t) => t.id);
 
     setProducts((prev) => {
@@ -1127,7 +1157,7 @@ export function useStorage(
           for (let i = 0; i < relatedTxIds.length; i += CHUNK_SIZE) {
             const batch = writeBatch(db);
             relatedTxIds.slice(i, i + CHUNK_SIZE).forEach((txId) => {
-              const txDocId = txId.startsWith(`${cloudUser.uid}_`) ? txId : `${cloudUser.uid}_${txId}`;
+              const txDocId = txId.startsWith(`${SHARED_SHOP_ID}_`) ? txId : `${SHARED_SHOP_ID}_${txId}`;
               batch.delete(doc(db, 'transactions', txDocId));
             });
             await batch.commit();
@@ -1172,6 +1202,8 @@ export function useStorage(
       icon: (icon || 'Layers').slice(0, 60),
       gradientFrom: (gradientFrom || '#5B8DEF').slice(0, 32),
       gradientTo: (gradientTo || '#2DD4BF').slice(0, 32),
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail(),
       ...(cloudUser ? { userId: cloudUser.uid } : {})
     };
 
@@ -1204,12 +1236,12 @@ export function useStorage(
 
     if (cloudUser && db) {
       const payload = sanitizeCategoryForCloud(newCat, cloudUser.uid);
-      syncedCategoryKeysRef.current.add(`${cloudUser.uid}:${newCat.key}`);
+      syncedCategoryKeysRef.current.add(`${SHARED_SHOP_ID}:${newCat.key}`);
 
       // Non-blocking syncToFirestore: persistentLocalCache writes to IndexedDB immediately
       // even when offline and automatically syncs to Cloud Firestore when internet reconnects.
       const writePromise = syncToFirestore('categories', newCat.key, payload, OperationType.CREATE, (err) => {
-        syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${newCat.key}`);
+        syncedCategoryKeysRef.current.delete(`${SHARED_SHOP_ID}:${newCat.key}`);
         const errMsg = err?.message || err?.code || 'Unable to save category to Firestore.';
         onCloudError?.(errMsg);
       });
@@ -1313,6 +1345,7 @@ export function useStorage(
   };
 
   const deleteCategory = (key: string) => {
+    if (isStaffRestricted) return;
     try {
       const rawDel = window.localStorage.getItem('ap_deleted_category_keys');
       const parsed: string[] = rawDel ? JSON.parse(rawDel) : [];
@@ -1340,10 +1373,7 @@ export function useStorage(
 
     DbRepository.deleteCategory(key).catch(console.error);
 
-    const cloudUser = getActiveCloudUser();
-    if (cloudUser) {
-      syncedCategoryKeysRef.current.delete(`${cloudUser.uid}:${key}`);
-    }
+    syncedCategoryKeysRef.current.delete(`${SHARED_SHOP_ID}:${key}`);
     removeFromFirestore('categories', key);
     affectedProducts.forEach((p) => writeProductToFirestore(p, OperationType.UPDATE));
   };
@@ -1357,7 +1387,9 @@ export function useStorage(
     const newTx: Transaction = {
       ...txData,
       id: `tx_${Math.random().toString(36).substring(2, 9)}`,
-      date: txData.date || new Date().toISOString()
+      date: txData.date || new Date().toISOString(),
+      shopId: SHARED_SHOP_ID,
+      createdBy: txData.createdBy || getActorEmail()
     } as Transaction;
 
     setTransactions((prev) => {
@@ -1428,6 +1460,7 @@ export function useStorage(
   };
 
   const deleteTransaction = (id: string) => {
+    if (isStaffRestricted) return;
     const txToDelete = transactions.find((t) => t.id === id);
     let revertedProductForCloud: Product | null = null;
 
@@ -1490,6 +1523,7 @@ export function useStorage(
   };
 
   const clearAllTransactions = async () => {
+    if (isStaffRestricted) return;
     const existingIds = transactions.map((t) => t.id);
     setTransactions([]);
     mirrorLocalState('accessories_transactions', []);
@@ -1507,7 +1541,7 @@ export function useStorage(
         for (let i = 0; i < existingIds.length; i += CHUNK_SIZE) {
           const batch = writeBatch(db);
           existingIds.slice(i, i + CHUNK_SIZE).forEach((txId) => {
-            batch.delete(doc(db, 'transactions', `${cloudUser.uid}_${txId}`));
+            batch.delete(doc(db, 'transactions', `${SHARED_SHOP_ID}_${txId}`));
           });
           await batch.commit();
         }
@@ -1533,11 +1567,14 @@ export function useStorage(
       return Math.max(max, isNaN(num) ? 1000 : num);
     }, 1000);
     const tokenNumber = maxTokenNum + 1;
+    const actorEmail = getActorEmail();
     const newFrp: FrpRecord = {
       ...record,
       id: `frp_${Math.random().toString(36).substring(2, 9)}`,
       tokenNo: `FRP-${tokenNumber}`,
-      date: record.date || new Date().toISOString()
+      date: record.date || new Date().toISOString(),
+      shopId: SHARED_SHOP_ID,
+      createdBy: actorEmail
     };
 
     setFrpRecords((prev) => [newFrp, ...prev]);
@@ -1572,7 +1609,9 @@ export function useStorage(
         paymentMode: isPendingUdhaar ? 'Store Credit' : newFrp.paymentMode,
         notes: `IMEI: ${maskImei(newFrp.imei1)}${newFrp.imei2 ? ' / ' + maskImei(newFrp.imei2) : ''} • Token: ${newFrp.tokenNo} • Baseband: ${newFrp.basebandVersion || 'N/A'}${isPendingUdhaar ? ` | Full Udhaar: ₹${newFrp.charge}` : ''}`,
         frpRecordId: newFrp.id,
-        frpTokenNo: newFrp.tokenNo
+        frpTokenNo: newFrp.tokenNo,
+        shopId: SHARED_SHOP_ID,
+        createdBy: actorEmail
       };
       setTransactions((prev) => {
         const next = [repairTx, ...prev];
@@ -1639,7 +1678,7 @@ export function useStorage(
   };
 
   const deleteFrpRecord = (id: string) => {
-    if (!id) return;
+    if (isStaffRestricted || !id) return;
     setFrpRecords((prev) => prev.filter((r) => r.id !== id));
     setTransactions((prev) => {
       const next = prev.filter((t) => t.frpRecordId !== id && t.id !== `tx_frp_${id}`);
@@ -1673,7 +1712,9 @@ export function useStorage(
       notes: (partyInput.notes || '').trim().slice(0, 500),
       dueDate: (partyInput.dueDate || '').trim().slice(0, 32),
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail()
     };
 
     setKhataParties((prev) => {
@@ -1727,7 +1768,7 @@ export function useStorage(
   };
 
   const deleteKhataParty = (id: string) => {
-    if (!id) return;
+    if (isStaffRestricted || !id) return;
     const relatedEntryIds = khataEntries.filter((e) => e.partyId === id).map((e) => e.id);
     setKhataParties((prev) => {
       const next = prev.filter((p) => p.id !== id);
@@ -1750,7 +1791,7 @@ export function useStorage(
           for (let i = 0; i < relatedEntryIds.length; i += CHUNK_SIZE) {
             const batch = writeBatch(db);
             relatedEntryIds.slice(i, i + CHUNK_SIZE).forEach((entryId) => {
-              batch.delete(doc(db, 'khata_entries', `${cloudUser.uid}_${entryId}`));
+              batch.delete(doc(db, 'khata_entries', `${SHARED_SHOP_ID}_${entryId}`));
             });
             await batch.commit();
           }
@@ -1778,7 +1819,9 @@ export function useStorage(
       description: (entryInput.description || (entryInput.entryType === 'payment' ? 'Payment Received' : 'Udhaar Entry')).trim().slice(0, 400),
       referenceTxId: entryInput.referenceTxId ? entryInput.referenceTxId.slice(0, 100) : undefined,
       date: entryInput.date || now,
-      recordedBy: (entryInput.recordedBy || '').slice(0, 120)
+      recordedBy: (entryInput.recordedBy || '').slice(0, 120),
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail()
     };
 
     setKhataEntries((prev) => {
@@ -1806,7 +1849,7 @@ export function useStorage(
   };
 
   const deleteKhataEntry = (id: string) => {
-    if (!id) return;
+    if (isStaffRestricted || !id) return;
     setKhataEntries((prev) => {
       const next = prev.filter((e) => e.id !== id);
       mirrorLocalState('accessories_khata_entries', next);
@@ -1903,7 +1946,9 @@ export function useStorage(
       paymentMode: expInput.paymentMode || 'Cash',
       date: expInput.date || new Date().toISOString(),
       notes: (expInput.notes || '').trim().slice(0, 500),
-      recordedBy: (expInput.recordedBy || '').slice(0, 120)
+      recordedBy: (expInput.recordedBy || '').slice(0, 120),
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail()
     };
 
     setShopExpenses((prev) => {
@@ -1918,7 +1963,7 @@ export function useStorage(
   };
 
   const deleteShopExpense = (id: string) => {
-    if (!id) return;
+    if (isStaffRestricted || !id) return;
     setShopExpenses((prev) => {
       const next = prev.filter((e) => e.id !== id);
       mirrorLocalState('accessories_shop_expenses', next);
@@ -1947,7 +1992,9 @@ export function useStorage(
       difference: Number(closingInput.difference) || 0,
       notes: (closingInput.notes || '').trim().slice(0, 500),
       closedBy: (closingInput.closedBy || '').slice(0, 120),
-      closedAt: new Date().toISOString()
+      closedAt: new Date().toISOString(),
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail()
     };
 
     setGallaClosings((prev) => {
@@ -1964,7 +2011,7 @@ export function useStorage(
   };
 
   const deleteGallaClosing = (id: string) => {
-    if (!id) return;
+    if (isStaffRestricted || !id) return;
     setGallaClosings((prev) => {
       const next = prev.filter((c) => c.id !== id);
       mirrorLocalState('accessories_galla_closings', next);
@@ -1975,11 +2022,12 @@ export function useStorage(
   };
 
   const syncShopProfileToCloud = (profile: ShopProfile) => {
+    if (isStaffRestricted) return;
     const cloudUser = getActiveCloudUser();
     if (!cloudUser || !db) return;
     syncToFirestore(
       'shop_profiles',
-      cloudUser.uid,
+      SHARED_SHOP_ID,
       {
         shopName: profile.shopName.trim().slice(0, 120),
         tagline: (profile.tagline || '').trim().slice(0, 200),
@@ -1990,13 +2038,16 @@ export function useStorage(
         receiptFooter: (profile.receiptFooter || '').trim().slice(0, 240),
         instagramHandle: (profile.instagramHandle || '').trim().slice(0, 80),
         instagramUrl: (profile.instagramUrl || '').trim().slice(0, 300),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
+        shopId: SHARED_SHOP_ID,
+        createdBy: getActorEmail()
       },
       OperationType.WRITE
     );
   };
 
   const updateShopUpiId = (upiId: string) => {
+    if (isStaffRestricted) return;
     const cleaned = upiId.trim().slice(0, 100);
     setShopUpiIdState(cleaned);
     const nextProfile = { ...shopProfile, upiId: cleaned };
@@ -2007,6 +2058,7 @@ export function useStorage(
   };
 
   const updateShopProfile = (profile: ShopProfile) => {
+    if (isStaffRestricted) return;
     const next: ShopProfile = {
       shopName: (profile.shopName || DEFAULT_SHOP_PROFILE.shopName).trim().slice(0, 100),
       tagline: (profile.tagline || '').trim().slice(0, 140),
@@ -2016,7 +2068,9 @@ export function useStorage(
       upiId: (profile.upiId || '').trim().slice(0, 100),
       receiptFooter: (profile.receiptFooter || DEFAULT_SHOP_PROFILE.receiptFooter).trim().slice(0, 160),
       instagramHandle: (profile.instagramHandle || '').trim().slice(0, 80),
-      instagramUrl: (profile.instagramUrl || '').trim().slice(0, 300)
+      instagramUrl: (profile.instagramUrl || '').trim().slice(0, 300),
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail()
     };
     setShopProfileState(next);
     setShopUpiIdState(next.upiId);
@@ -2062,7 +2116,9 @@ export function useStorage(
       deliveredAt: jobInput.deliveredAt || '',
       billedTransactionId: jobInput.billedTransactionId || '',
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail()
     };
 
     setRepairJobs((prev) => {
@@ -2108,7 +2164,7 @@ export function useStorage(
   };
 
   const deleteRepairJob = (id: string) => {
-    if (!id) return;
+    if (isStaffRestricted || !id) return;
     setRepairJobs((prev) => {
       const next = prev.filter((j) => j.id !== id);
       mirrorLocalState('accessories_repair_jobs', next);
@@ -2133,6 +2189,7 @@ export function useStorage(
   };
 
   const restoreFromSnapshot = async (snapshotId: string) => {
+    if (isStaffRestricted) return false;
     const snap = snapshots.find((s) => s.id === snapshotId);
     if (!snap) return false;
     restoreDatabase(snap.data.categories, snap.data.products, snap.data.transactions, snap.data.frpRecords);
@@ -2140,6 +2197,7 @@ export function useStorage(
   };
 
   const removeSnapshot = async (snapshotId: string) => {
+    if (isStaffRestricted) return false;
     const success = await deleteLocalSnapshot(snapshotId);
     await refreshDbStats();
     return success;
@@ -2154,6 +2212,7 @@ export function useStorage(
   };
 
   const restoreEncryptedBackup = async (encryptedData: string, passphrase: string) => {
+    if (isStaffRestricted) return false;
     const ok = await DbRepository.restoreFromEncryptedBackup(encryptedData, passphrase);
     if (ok) {
       const dbCats = await DbRepository.getCategories();
@@ -2203,6 +2262,7 @@ export function useStorage(
     newRepairJobs?: RepairJob[],
     newShopProfile?: ShopProfile
   ): boolean => {
+    if (isStaffRestricted) return false;
     try {
       if (newCategories && Array.isArray(newCategories) && newCategories.length > 0) {
         setCategories((prev) => {

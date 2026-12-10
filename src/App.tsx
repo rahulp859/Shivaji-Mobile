@@ -7,6 +7,7 @@ import { PinLockModal } from './components/PinLockModal';
 import { useAppDialog } from './components/AppDialogProvider';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { LoginScreen } from './components/LoginScreen';
 
 const InventoryView = lazy(() =>
   import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
@@ -35,7 +36,7 @@ import {
   setActiveSessionUser, 
   getStoredSecurityConfig 
 } from './services/userService';
-import { Product } from './types';
+import { Product, ZeroTrustRole } from './types';
 import { 
   LayoutDashboard, 
   Package, 
@@ -91,6 +92,13 @@ const StatusBarClock = React.memo(() => {
 export default function App() {
   const {
     user,
+    authRole,
+    staffProfile,
+    authorizedEmail,
+    allowedStaff,
+    addAllowedStaff,
+    removeAllowedStaff,
+    authReady,
     isGoogleAuth,
     authError,
     syncError,
@@ -129,8 +137,28 @@ export default function App() {
   const [showPinLockModal, setShowPinLockModal] = useState<boolean>(false);
   const [showShopProfileModal, setShowShopProfileModal] = useState<boolean>(false);
 
-  // Inactivity Auto-Lock Timer
+  // Zero-Trust role enforcement: ONLY verified Owners receive Admin privileges; Staff can NEVER escalate
+  const isOwner = authRole === 'owner';
+  const isAdmin = isOwner;
+  const effectiveUserName = isOwner
+    ? activeUser.role === 'admin'
+      ? activeUser.name
+      : user?.displayName || 'Owner'
+    : staffProfile?.name || user?.displayName || authorizedEmail?.split('@')[0] || 'Staff';
+
+  // Ensure Owner-only modals close immediately if session switches to Staff or logs out
   useEffect(() => {
+    if (!isOwner) {
+      setShowUserModal(false);
+      setShowShopProfileModal(false);
+      setShowPinLockModal(false);
+      setIsLocked(false);
+    }
+  }, [isOwner]);
+
+  // Inactivity Auto-Lock Timer (Owner-only when authenticated)
+  useEffect(() => {
+    if (!isGoogleAuth || !user || !isOwner) return;
     const cfg = getStoredSecurityConfig();
     if (!cfg.autoLockMinutes || cfg.autoLockMinutes <= 0) return;
 
@@ -152,9 +180,7 @@ export default function App() {
       clearTimeout(timer);
       activityEvents.forEach(evt => window.removeEventListener(evt, resetTimer));
     };
-  }, [isLocked]);
-
-  const isAdmin = activeUser.role === 'admin';
+  }, [isLocked, isGoogleAuth, user, isOwner]);
 
   const {
     categories,
@@ -221,21 +247,14 @@ export default function App() {
     fbGallaClosings,
     fbRepairJobs,
     fbShopProfile,
-    fbCategoriesLoaded
+    fbCategoriesLoaded,
+    authRole
   );
 
-  // --- SAFE NON-DESTRUCTIVE AUTO-MERGE ON LOGIN (Never overwrites newer or unsynced local data) ---
-  const hasAutoMergedForUidRef = useRef<string | null>(null);
-
+  // --- SAFE NON-DESTRUCTIVE LIVE SHARED-WORKSPACE MERGE (Owner & Staff stay synced in real time) ---
   useEffect(() => {
-    if (!user || user.isAnonymous) {
-      hasAutoMergedForUidRef.current = null;
-      return;
-    }
+    if (!user || user.isAnonymous || !authRole) return;
     if (!isDbInitialized || !dbLoaded || fbLoading) return;
-    if (hasAutoMergedForUidRef.current === user.uid) return;
-
-    hasAutoMergedForUidRef.current = user.uid;
 
     const hasCloudData =
       fbCategories.length > 0 ||
@@ -250,7 +269,6 @@ export default function App() {
       !!fbShopProfile;
 
     if (hasCloudData) {
-      console.log('Merging cloud records safely into local storage...');
       mergeCloudData(
         fbCategories,
         fbProducts,
@@ -266,6 +284,7 @@ export default function App() {
     }
   }, [
     user,
+    authRole,
     isDbInitialized,
     dbLoaded,
     fbLoading,
@@ -282,9 +301,9 @@ export default function App() {
     mergeCloudData
   ]);
 
-  // --- DISASTER RECOVERY & SAFETY MONITORING ---
+  // --- DISASTER RECOVERY & SAFETY MONITORING (Owner-only after Google Sign-In) ---
   useEffect(() => {
-    if (!isDbInitialized) return;
+    if (!isGoogleAuth || !user || !isOwner || !isDbInitialized) return;
     let cancelled = false;
     const productsEmpty = products.length === 0;
     const transactionsEmpty = transactions.length === 0;
@@ -320,7 +339,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [products.length, transactions.length, restoreDatabase, confirmAction, notify]);
+  }, [isGoogleAuth, user, isDbInitialized, products.length, transactions.length, restoreDatabase, confirmAction, notify]);
 
   // --- VIEW ROUTING TAB ---
   const [activeTab, setActiveTab] = useState<string>('dashboard');
@@ -471,7 +490,7 @@ export default function App() {
 
   // --- AUTOMATIC SCAN & SYNC ON LOGIN OR RECONNECT ---
   useEffect(() => {
-    if (!user || user.isAnonymous || !isDbInitialized || !dbLoaded || fbLoading || !isOnline) return;
+    if (!user || user.isAnonymous || !authRole || !isDbInitialized || !dbLoaded || fbLoading || !isOnline) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (autoSyncInFlightRef.current) return;
 
@@ -560,6 +579,7 @@ export default function App() {
     });
 
     const needsProfileSync =
+      isOwner &&
       !!shopProfile?.shopName?.trim() &&
       (!fbShopProfile ||
         fbShopProfile.shopName !== shopProfile.shopName ||
@@ -661,16 +681,16 @@ export default function App() {
     markAsSynced
   ]);
 
-  const handleLoginClick = async () => {
+  const handleLoginClick = async (selectedRole: ZeroTrustRole = 'owner') => {
     if (!isConfigured) {
       return;
     }
-    await fbLogin();
+    await fbLogin(selectedRole);
   };
 
   const handleManualCloudSync = async () => {
     if (!isGoogleAuth || !user) {
-      await handleLoginClick();
+      await handleLoginClick('owner');
       return;
     }
     try {
@@ -685,7 +705,7 @@ export default function App() {
         shopExpenses,
         gallaClosings,
         repairJobs,
-        shopProfile
+        isOwner ? shopProfile : undefined
       );
       if (result && result.failedCollections.length > 0) {
         setCloudSyncState('error');
@@ -726,8 +746,9 @@ export default function App() {
     }, 80);
   };
 
-  // Keyboard shortcut F2 to quickly open and focus POS billing
+  // Keyboard shortcut F2 to quickly open and focus POS billing (only when authenticated)
   useEffect(() => {
+    if (!isGoogleAuth || !user) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F2') {
         e.preventDefault();
@@ -736,7 +757,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isGoogleAuth, user]);
 
   const clearSelectedProductForEdit = () => {
     setSelectedProductForEdit(null);
@@ -810,6 +831,20 @@ export default function App() {
     reader.readAsText(file);
   };
 
+  // --- STRICT ZERO-TRUST GOOGLE SIGN-IN AUTH GATE ---
+  // Hide Dashboard, Inventory, Khata, Repairs, Ledger, Marketing, and all shop data until verified Owner or active Staff logs in
+  if (!authReady || !isGoogleAuth || !user || !authRole) {
+    return (
+      <LoginScreen
+        isVerifying={!authReady}
+        onLogin={handleLoginClick}
+        authError={authError}
+        isConfigured={isConfigured}
+        isOnline={isOnline}
+      />
+    );
+  }
+
   return (
     <div className={`min-h-screen w-full max-w-full overflow-x-hidden ${themeMode === 'slate' ? 'theme-slate' : 'theme-obsidian'} bg-[#07080B] text-[#E2E8F0] flex flex-col selection:bg-[#5B8DEF]/30 relative font-sans transition-colors duration-200`}>
       {/* BACKGROUND DECORATIONS (Cockpit Ambient) */}
@@ -853,7 +888,7 @@ export default function App() {
               onClick={() => setActiveTab('dashboard')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'dashboard' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
@@ -866,7 +901,7 @@ export default function App() {
               onClick={() => setActiveTab('inventory')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'inventory' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
@@ -879,7 +914,7 @@ export default function App() {
               onClick={() => setActiveTab('khata')}
               className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'khata'
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md'
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm'
                   : 'text-gray-300 hover:text-white hover:bg-white/5'
               }`}
             >
@@ -892,7 +927,7 @@ export default function App() {
               onClick={() => setActiveTab('frp')}
               className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer relative whitespace-nowrap ${
                 activeTab === 'frp' 
-                  ? 'bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-extrabold shadow-md' 
+                  ? 'bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-extrabold shadow-sm' 
                   : 'text-[#2DD4BF]/90 hover:text-[#2DD4BF] hover:bg-[#2DD4BF]/10'
               }`}
             >
@@ -910,7 +945,7 @@ export default function App() {
               onClick={() => setActiveTab('history')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'history' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
@@ -923,7 +958,7 @@ export default function App() {
               onClick={() => setActiveTab('marketing')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'marketing' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-md' 
+                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
                   : 'text-gray-400 hover:text-white'
               }`}
             >
@@ -1084,22 +1119,24 @@ export default function App() {
               <div className="flex items-center gap-1.5 bg-[#171A24] px-1.5 sm:px-2 py-1 border border-[#202533] rounded-xl shrink-0">
                 <div className="hidden 2xl:flex flex-col text-right">
                   <span className="text-[10px] font-bold text-white uppercase truncate max-w-[96px] block">
-                    {user.displayName || user.email?.split('@')[0]}
+                    {effectiveUserName}
                   </span>
-                  <span className="text-[7px] font-mono text-[#2DD4BF] uppercase block tracking-wider font-bold">Cloud Synced</span>
+                  <span className="text-[7px] font-mono text-[#2DD4BF] uppercase block tracking-wider font-bold">
+                    {isOwner ? 'Owner • Synced' : 'Staff • Synced'}
+                  </span>
                 </div>
                 <button 
                   onClick={async () => {
                     const ok = await confirmAction({
-                      title: 'Logout Google Cloud?',
-                      message: 'Your local SQLite shop data will stay safe on this device. Disconnect Google Cloud sync now?',
-                      confirmLabel: 'Logout',
+                      title: 'Sign Out of Shivaji Mobile?',
+                      message: 'You will be returned to the login screen and will need Google Sign-In to access the shop terminal again.',
+                      confirmLabel: 'Sign Out',
                       destructive: true
                     });
                     if (ok) fbLogout();
                   }}
                   className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-[#0F1117] hover:bg-rose-500/10 border border-[#202533] rounded-lg text-gray-300 hover:text-rose-400 transition-all cursor-pointer whitespace-nowrap"
-                  title={`Logged in as ${user.email || user.displayName || 'Google User'} — Click to Logout`}
+                  title={`Logged in as ${authorizedEmail || user.email || effectiveUserName} — Click to Logout`}
                 >
                   <LogOut size={12} className="shrink-0" />
                   <span className="text-[10px] font-mono font-bold uppercase 2xl:hidden">Logout</span>
@@ -1107,7 +1144,7 @@ export default function App() {
               </div>
             ) : (
               <button
-                onClick={handleLoginClick}
+                onClick={() => handleLoginClick('owner')}
                 className="text-[10px] font-mono font-bold bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 px-2 sm:px-2.5 py-1.5 rounded-xl text-white transition-colors flex items-center gap-1 active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
                 title="Sign in with Google Account"
               >
@@ -1117,35 +1154,37 @@ export default function App() {
               </button>
             )}
 
-            {/* User Session & Role Cockpit (Owner / Staff + Lock — compact on mobile & laptop) */}
-            <div className="flex items-center gap-1 bg-[#171A24] border border-[#202533] p-0.5 sm:p-1 rounded-xl shrink-0">
-              <button
-                onClick={() => {
-                  if (isAdmin) {
-                    setShowUserModal(true);
-                  } else {
-                    setShowPinLockModal(true);
-                  }
-                }}
-                className={`flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  isAdmin 
-                    ? 'bg-orange-500/15 text-orange-400 border border-orange-500/40 hover:bg-orange-500/25' 
-                    : 'bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/40 hover:bg-[#5B8DEF]/25'
-                }`}
-                title={isAdmin ? "Manage Users & Security" : "Switch User (PIN Required)"}
-              >
-                <span className="leading-none">{isAdmin ? '👑' : '👤'}</span>
-                <span className="truncate max-w-[48px] min-[390px]:max-w-[64px] 2xl:max-w-[90px]">{activeUser.name.split(' ')[0]}</span>
-              </button>
+            {/* Owner Mode Settings Cockpit (Owner-only) vs Read-Only Staff Badge */}
+            {isOwner ? (
+              <div className="flex items-center gap-1 bg-[#171A24] border border-[#202533] p-0.5 sm:p-1 rounded-xl shrink-0">
+                <button
+                  onClick={() => setShowUserModal(true)}
+                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold transition-all cursor-pointer whitespace-nowrap bg-orange-500/15 text-orange-400 border border-orange-500/40 hover:bg-orange-500/25"
+                  title="Owner Mode Settings — Manage Staff Gmail Access & Security"
+                >
+                  <span className="leading-none">👑</span>
+                  <span className="truncate max-w-[48px] min-[390px]:max-w-[64px] 2xl:max-w-[90px]">Owner</span>
+                </button>
 
-              <button
-                onClick={() => setIsLocked(true)}
-                className="p-1 sm:p-1.5 text-gray-400 hover:text-orange-400 hover:bg-[#202533] rounded-lg transition-colors cursor-pointer shrink-0"
-                title="Lock Counter Screen"
+                <button
+                  onClick={() => setIsLocked(true)}
+                  className="p-1 sm:p-1.5 text-gray-400 hover:text-orange-400 hover:bg-[#202533] rounded-lg transition-colors cursor-pointer shrink-0"
+                  title="Lock Counter Screen"
+                >
+                  <Lock size={12} className="sm:w-[13px] sm:h-[13px]" />
+                </button>
+              </div>
+            ) : (
+              <div
+                className="flex items-center gap-1 bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/40 px-2 py-1 rounded-xl text-[10px] sm:text-[11px] font-mono font-bold shrink-0 whitespace-nowrap"
+                title={`Signed in as Staff (${authorizedEmail || user?.email || ''})`}
               >
-                <Lock size={12} className="sm:w-[13px] sm:h-[13px]" />
-              </button>
-            </div>
+                <span className="leading-none">👤</span>
+                <span className="truncate max-w-[56px] min-[390px]:max-w-[76px] 2xl:max-w-[110px]">
+                  {effectiveUserName.split(' ')[0]}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1482,7 +1521,7 @@ export default function App() {
                 filterMode={statsFilterMode}
                 setFilterMode={setStatsFilterMode}
                 // Phase 1 Khata POS Integration
-                activeUserName={activeUser.name}
+                activeUserName={effectiveUserName}
                 recordCreditSaleToKhata={recordCreditSaleToKhata}
                 shopUpiId={shopUpiId}
                 shopProfile={shopProfile}
@@ -1509,7 +1548,7 @@ export default function App() {
               {activeTab === 'khata' && (
                 <AccountsHubView
                   isAdmin={isAdmin}
-                  activeUserName={activeUser.name}
+                  activeUserName={effectiveUserName}
                   transactions={transactions}
                   khataParties={khataParties}
                   khataEntries={khataEntries}
@@ -1534,7 +1573,7 @@ export default function App() {
               {activeTab === 'frp' && (
                 <ServiceHubView
                   isAdmin={isAdmin}
-                  activeUserName={activeUser.name}
+                  activeUserName={effectiveUserName}
                   shopUpiId={shopUpiId}
                   shopProfile={shopProfile}
                   repairJobs={repairJobs}
@@ -1687,25 +1726,32 @@ export default function App() {
       </nav>
 
       {/* ========================================================= */}
-      {/* SECURITY LOCK & USER MANAGEMENT MODALS */}
+      {/* SECURITY LOCK & OWNER MODE MODALS (STRICTLY OWNER-ONLY) */}
       {/* ========================================================= */}
-      <PinLockModal
-        isOpen={isLocked || showPinLockModal}
-        isInitialLock={isLocked}
-        onSuccess={(unlockedUser) => {
-          setActiveUser(unlockedUser);
-          setIsLocked(false);
-          setShowPinLockModal(false);
-        }}
-        onClose={() => {
-          if (!isLocked) setShowPinLockModal(false);
-        }}
-      />
+      {isOwner && (
+        <PinLockModal
+          isOpen={isLocked || showPinLockModal}
+          isInitialLock={isLocked}
+          onSuccess={(unlockedUser) => {
+            setActiveUser(unlockedUser);
+            setIsLocked(false);
+            setShowPinLockModal(false);
+          }}
+          onClose={() => {
+            if (!isLocked) setShowPinLockModal(false);
+          }}
+        />
+      )}
 
       <Suspense fallback={null}>
-        {showUserModal && (
+        {isOwner && showUserModal && (
           <UserManagementModal
             isOpen={showUserModal}
+            isOwner={isOwner}
+            ownerEmail={authorizedEmail}
+            allowedStaff={allowedStaff}
+            onAddAllowedStaff={addAllowedStaff}
+            onRemoveAllowedStaff={removeAllowedStaff}
             onClose={() => setShowUserModal(false)}
             onUserSwitched={(newUser) => {
               setActiveUser(newUser);
@@ -1714,7 +1760,7 @@ export default function App() {
           />
         )}
 
-        {showShopProfileModal && (
+        {isOwner && showShopProfileModal && (
           <ShopProfileModal
             isOpen={showShopProfileModal}
             profile={shopProfile}

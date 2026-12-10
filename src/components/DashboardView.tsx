@@ -1974,7 +1974,7 @@ _Visit again soon!_`;
       </div>
 
       {/* OPERATIONAL HIGH-LEVEL STATISTICS */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className={`grid gap-3 sm:gap-4 ${isAdmin ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2 lg:grid-cols-3'}`}>
         {/* REVENUE */}
         <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[88px] sm:min-h-[94px] shadow-md hover:border-[#3b435b] transition-all duration-300">
           <div className="absolute top-0 right-0 w-8 h-8 bg-[#5B8DEF]/10 rounded-bl-full flex items-center justify-center pointer-events-none">
@@ -2004,25 +2004,27 @@ _Visit again soon!_`;
           </div>
         </div>
 
-        {/* NET PROFIT (Visible to all, Shop Expenses NOT deducted) */}
-        <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[88px] sm:min-h-[94px] shadow-md hover:border-[#3b435b] transition-all duration-300">
-          <div className="absolute top-0 right-0 w-8 h-8 bg-[#2DD4BF]/10 rounded-bl-full flex items-center justify-center pointer-events-none">
-            <IndianRupee className="text-[#2DD4BF]" size={11} />
+        {/* NET PROFIT (Owner-only — strictly hidden from Staff) */}
+        {isAdmin && (
+          <div className="bg-gradient-to-br from-[#171A24] to-[#11131a] border border-[#202533] p-3 rounded-xl relative overflow-hidden flex flex-col justify-between min-h-[88px] sm:min-h-[94px] shadow-md hover:border-[#3b435b] transition-all duration-300">
+            <div className="absolute top-0 right-0 w-8 h-8 bg-[#2DD4BF]/10 rounded-bl-full flex items-center justify-center pointer-events-none">
+              <IndianRupee className="text-[#2DD4BF]" size={11} />
+            </div>
+            <div>
+              <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">
+                {kpiPeriod === 'today' ? 'Aaj ka Profit' : 'Net Profit'}
+              </p>
+              <h3 className="text-base sm:text-lg font-display font-bold text-[#2DD4BF] mt-1 leading-none tracking-tight tabular-nums">
+                {formatCurrency(stats.netProfit)}
+              </h3>
+            </div>
+            <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-gray-300 bg-[#1F2433] px-2 py-0.5 rounded-md font-mono leading-none border border-white/5">
+              Margin: {stats.profitMargin.toFixed(0)}%
+            </span>
           </div>
-          <div>
-            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">
-              {kpiPeriod === 'today' ? 'Aaj ka Profit' : 'Net Profit'}
-            </p>
-            <h3 className="text-base sm:text-lg font-display font-bold text-[#2DD4BF] mt-1 leading-none tracking-tight tabular-nums">
-              {formatCurrency(stats.netProfit)}
-            </h3>
-          </div>
-          <span className="mt-1.5 self-start inline-flex items-center gap-1 text-[8px] text-gray-300 bg-[#1F2433] px-2 py-0.5 rounded-md font-mono leading-none border border-white/5">
-            Margin: {stats.profitMargin.toFixed(0)}%
-          </span>
-        </div>
+        )}
 
-        {/* STOCK VALUATION (Clickable -> Inventory) */}
+        {/* STOCK VALUATION (Owner sees cost valuation; Staff sees item count only) */}
         <button
           type="button"
           onClick={() => setActiveTab('inventory')}
@@ -2032,14 +2034,16 @@ _Visit again soon!_`;
             <Package className="text-purple-400" size={11} />
           </div>
           <div>
-            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">Stock Value</p>
+            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-wider font-semibold">
+              {isAdmin ? 'Stock Value' : 'Total Stock'}
+            </p>
             <h3 className="text-base sm:text-lg font-display font-bold text-white mt-1 leading-none tracking-tight tabular-nums group-hover:text-purple-200 transition-colors">
-              {formatCurrency(stats.valuation)}
+              {isAdmin ? formatCurrency(stats.valuation) : `${stats.totalInventoryCount} Items`}
             </h3>
           </div>
           <div className="mt-1.5 flex items-center justify-between gap-1 text-[8px] font-mono">
             <span className="text-purple-300 bg-purple-500/10 px-1.5 py-0.5 rounded-md border border-purple-500/15">
-              {stats.totalInventoryCount} items
+              {isAdmin ? `${stats.totalInventoryCount} items` : `${products.length} SKUs`}
             </span>
             <span className="text-gray-500 group-hover:text-purple-300 transition-colors">Stock →</span>
           </div>
