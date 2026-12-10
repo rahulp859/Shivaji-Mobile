@@ -41,6 +41,14 @@ service cloud.firestore {
       return data.shopId == 'shivaji_mobile_main';
     }
 
+    function isLegacyOwnerDoc(data) {
+      return data.userId == 'V55Zh0P1LyWE9UZ8Majo1RtACze2';
+    }
+
+    function isWorkspaceDoc(data) {
+      return isSharedShop(data) || isLegacyOwnerDoc(data);
+    }
+
     function isValidId(id) {
       return id is string &&
         id.size() > 0 &&
@@ -374,10 +382,10 @@ service cloud.firestore {
     // FRP & POLICE VERIFICATION RECORDS
     // ----------------------------------------------------
     match /frp_records/{recordId} {
-      allow get: if isValidId(recordId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(recordId) && isAuthorizedShopUser() && isValidFrpRecord(request.resource.data);
-      allow update: if isValidId(recordId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidFrpRecord(request.resource.data);
+      allow update: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidFrpRecord(request.resource.data);
       allow delete: if isValidId(recordId) && isOwner();
     }
 
@@ -385,12 +393,12 @@ service cloud.firestore {
     // INVENTORY PRODUCTS (STAFF CANNOT ALTER PURCHASE COST OR DELETE)
     // ----------------------------------------------------
     match /products/{productId} {
-      allow get: if isValidId(productId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(productId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(productId) && isOwner() && isValidProduct(request.resource.data);
       allow update: if isValidId(productId) &&
         isAuthorizedShopUser() &&
-        isSharedShop(resource.data) &&
+        isWorkspaceDoc(resource.data) &&
         isValidProduct(request.resource.data) &&
         (isOwner() || request.resource.data.purchaseCost == resource.data.purchaseCost);
       allow delete: if isValidId(productId) && isOwner();
@@ -400,10 +408,10 @@ service cloud.firestore {
     // TRANSACTIONS & SALES LEDGER
     // ----------------------------------------------------
     match /transactions/{transactionId} {
-      allow get: if isValidId(transactionId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(transactionId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(transactionId) && isAuthorizedShopUser() && isValidTransaction(request.resource.data);
-      allow update: if isValidId(transactionId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidTransaction(request.resource.data);
+      allow update: if isValidId(transactionId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidTransaction(request.resource.data);
       allow delete: if isValidId(transactionId) && isOwner();
     }
 
@@ -411,8 +419,8 @@ service cloud.firestore {
     // PRODUCT CATEGORIES (OWNER MANAGES, STAFF READS)
     // ----------------------------------------------------
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(categoryId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create, update: if isValidId(categoryId) && isOwner() && isValidCategory(request.resource.data);
       allow delete: if isValidId(categoryId) && isOwner();
     }
@@ -421,10 +429,10 @@ service cloud.firestore {
     // UDHAAR / KHATA PARTIES
     // ----------------------------------------------------
     match /khata_parties/{partyId} {
-      allow get: if isValidId(partyId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(partyId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(partyId) && isAuthorizedShopUser() && isValidKhataParty(request.resource.data);
-      allow update: if isValidId(partyId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidKhataParty(request.resource.data);
+      allow update: if isValidId(partyId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidKhataParty(request.resource.data);
       allow delete: if isValidId(partyId) && isOwner();
     }
 
@@ -432,10 +440,10 @@ service cloud.firestore {
     // UDHAAR / KHATA ENTRIES
     // ----------------------------------------------------
     match /khata_entries/{entryId} {
-      allow get: if isValidId(entryId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(entryId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(entryId) && isAuthorizedShopUser() && isValidKhataEntry(request.resource.data);
-      allow update: if isValidId(entryId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidKhataEntry(request.resource.data);
+      allow update: if isValidId(entryId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidKhataEntry(request.resource.data);
       allow delete: if isValidId(entryId) && isOwner();
     }
 
@@ -443,10 +451,10 @@ service cloud.firestore {
     // DAILY SHOP EXPENSES
     // ----------------------------------------------------
     match /shop_expenses/{expenseId} {
-      allow get: if isValidId(expenseId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(expenseId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(expenseId) && isAuthorizedShopUser() && isValidShopExpense(request.resource.data);
-      allow update: if isValidId(expenseId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidShopExpense(request.resource.data);
+      allow update: if isValidId(expenseId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidShopExpense(request.resource.data);
       allow delete: if isValidId(expenseId) && isOwner();
     }
 
@@ -454,10 +462,10 @@ service cloud.firestore {
     // DAILY GALLA (CASH DRAWER) CLOSINGS
     // ----------------------------------------------------
     match /galla_closings/{closingId} {
-      allow get: if isValidId(closingId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(closingId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(closingId) && isAuthorizedShopUser() && isValidGallaClosing(request.resource.data);
-      allow update: if isValidId(closingId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidGallaClosing(request.resource.data);
+      allow update: if isValidId(closingId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidGallaClosing(request.resource.data);
       allow delete: if isValidId(closingId) && isOwner();
     }
 
@@ -465,19 +473,23 @@ service cloud.firestore {
     // MOBILE REPAIR JOB CARDS
     // ----------------------------------------------------
     match /repair_jobs/{jobId} {
-      allow get: if isValidId(jobId) && isAuthorizedShopUser() && isSharedShop(resource.data);
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(jobId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create: if isValidId(jobId) && isAuthorizedShopUser() && isValidRepairJob(request.resource.data);
-      allow update: if isValidId(jobId) && isAuthorizedShopUser() && isSharedShop(resource.data) && isValidRepairJob(request.resource.data);
+      allow update: if isValidId(jobId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidRepairJob(request.resource.data);
       allow delete: if isValidId(jobId) && isOwner();
     }
 
     // ----------------------------------------------------
-    // SHARED SHOP PROFILE (OWNER WRITES, STAFF READS)
+    // SHARED SHOP PROFILE (OWNER WRITES, STAFF READS + LEGACY OWNER FALLBACK)
     // ----------------------------------------------------
     match /shop_profiles/{profileId} {
-      allow get: if isValidId(profileId) && isAuthorizedShopUser() && (profileId == 'shivaji_mobile_main' || isSharedShop(resource.data));
-      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow get: if isValidId(profileId) && isAuthorizedShopUser() && (
+        profileId == 'shivaji_mobile_main' ||
+        profileId == 'V55Zh0P1LyWE9UZ8Majo1RtACze2' ||
+        isWorkspaceDoc(resource.data)
+      );
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create, update: if isValidId(profileId) && isOwner() && isValidShopProfile(request.resource.data);
       allow delete: if isValidId(profileId) && isOwner();
     }

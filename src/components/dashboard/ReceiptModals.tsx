@@ -44,58 +44,58 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-      <div className="bg-[#171A24] border-2 border-emerald-500/20 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl relative animate-fadeIn text-white">
+      <div className="bg-white dark:bg-[#111827] border-2 border-emerald-200 dark:border-emerald-500/35 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl relative animate-fadeIn text-slate-900 dark:text-white">
         {/* Close button */}
         <button 
           onClick={() => {
             setShowReceiptModal(false);
             setReceiptDetails(null);
           }}
-          className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors"
+          className="absolute top-4 right-4 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
         >
           <X size={18} />
         </button>
 
         {/* Header */}
-        <div className="flex items-center gap-3 pb-3 border-b border-[#202533]">
-          <div className="w-11 h-11 bg-[#0F1117] border border-[#202533] rounded-xl flex items-center justify-center p-1 shadow shrink-0">
-            <img src="/logo.png" alt="Shivaji Mobile" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
+        <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div className="w-11 h-11 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl flex items-center justify-center p-1 shadow shrink-0">
+            <img src="./logo.png" alt="Shivaji Mobile" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
           </div>
           <div>
-            <h3 className="font-display font-extrabold text-white text-base tracking-tight uppercase">{shopName}</h3>
-            <p className="text-xs text-emerald-400 font-mono">✓ Digital Bill Generated Successfully</p>
+            <h3 className="font-display font-extrabold text-slate-900 dark:text-white text-base tracking-tight uppercase">{shopName}</h3>
+            <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono">✓ Digital Bill Generated Successfully</p>
           </div>
         </div>
 
         {/* Quick Summary Box */}
-        <div className="bg-[#0F1117] p-3.5 rounded-xl border border-[#202533] space-y-2 text-xs">
+        <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
           <div className="flex justify-between">
-            <span className="text-gray-400">Customer:</span>
-            <span className="font-semibold text-white">{receiptDetails.customerName || 'Walk-in Customer'}</span>
+            <span className="text-slate-500 dark:text-slate-400">Customer:</span>
+            <span className="font-semibold text-slate-900 dark:text-white">{receiptDetails.customerName || 'Walk-in Customer'}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-gray-400">Product:</span>
-            <span className="font-semibold text-white truncate max-w-[180px]">{receiptDetails.productName}</span>
+            <span className="text-slate-500 dark:text-slate-400">Product:</span>
+            <span className="font-semibold text-slate-900 dark:text-white truncate max-w-[180px]">{receiptDetails.productName}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-gray-400">Payment Mode:</span>
-            <span className="font-mono bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded text-[10px] font-bold">
+            <span className="text-slate-500 dark:text-slate-400">Payment Mode:</span>
+            <span className="font-mono bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded text-[10px] font-bold">
               {receiptDetails.paymentMode}
             </span>
           </div>
-          <div className="flex justify-between border-t border-gray-800 pt-2.5 text-sm font-extrabold text-[#2DD4BF]">
+          <div className="flex justify-between border-t border-slate-200 dark:border-slate-800 pt-2.5 text-sm font-extrabold text-teal-700 dark:text-teal-300">
             <span>Total Amount:</span>
             <span className="font-mono text-[15px]">₹{receiptDetails.totalPrice}</span>
           </div>
         </div>
 
         {/* Editable Phone Input Section inside the Modal */}
-        <div className="space-y-1.5 bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
-          <label className="block text-[11px] font-semibold text-emerald-400 font-mono uppercase tracking-wider">
+        <div className="space-y-1.5 bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+          <label className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 font-mono uppercase tracking-wider">
             📱 Customer WhatsApp Number
           </label>
           <div className="flex">
-            <span className="bg-[#171A24] border border-[#202533] border-r-0 rounded-l-xl px-3 py-2 text-xs text-gray-400 font-mono flex items-center">
+            <span className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 border-r-0 rounded-l-xl px-3 py-2 text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center">
               +91
             </span>
             <input
@@ -103,10 +103,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               placeholder="Enter 10 or 12-digit number"
               value={modalPhone}
               onChange={(e) => setModalPhone(e.target.value.replace(/\D/g, '').slice(0, 12))}
-              className="w-full bg-[#171A24] border border-[#202533] rounded-r-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-r-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 font-mono"
             />
           </div>
-          <p className="text-[10px] text-gray-500">You can edit the customer's phone number here before sending!</p>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">You can edit the customer's phone number here before sending!</p>
         </div>
 
         {/* WHATSAPP ACTION BUTTONS */}
@@ -143,7 +143,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               setShowReceiptModal(false);
               setReceiptDetails(null);
             }}
-            className="w-full bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-gray-700"
+            className="w-full bg-slate-100 dark:bg-slate-800 hover:bg-gray-700 text-gray-200 font-semibold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-gray-700"
           >
             <span>💬 Send Text Receipt Only</span>
           </button>
@@ -160,17 +160,17 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         {/* Instruction Toast if successfully copied */}
         {copySuccessNotification && (
-          <div className="bg-emerald-500/10 border-2 border-emerald-500/30 text-emerald-300 p-3 rounded-xl text-[11px] leading-relaxed animate-fadeIn">
+          <div className="bg-emerald-50 dark:bg-emerald-500/15 border-2 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 p-3 rounded-xl text-[11px] leading-relaxed animate-fadeIn">
             <strong>💡 Quick Tip:</strong> {copySuccessNotification}
           </div>
         )}
 
         {/* ADVANCED CUSTOMIZATION OPTION */}
-        <div className="border-t border-[#202533] pt-3">
+        <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
           <button
             type="button"
             onClick={() => setShowAdvancedText(!showAdvancedText)}
-            className="text-[10px] text-gray-400 hover:text-white flex items-center gap-1 font-mono transition-all"
+            className="text-[10px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 font-mono transition-all"
           >
             {showAdvancedText ? '▼ Hide Message Editor' : '▶ Edit WhatsApp Message Text'}
           </button>
@@ -181,7 +181,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 value={customReceiptText}
                 onChange={(e) => setCustomReceiptText(e.target.value)}
                 rows={4}
-                className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
                 placeholder="Customize your receipt template before sending..."
               />
             </div>
@@ -196,7 +196,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               setShowReceiptModal(false);
               setReceiptDetails(null);
             }}
-            className="text-xs text-gray-500 hover:text-gray-300 underline font-medium transition-colors"
+            className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 underline font-medium transition-colors"
           >
             Close & Skip Window
           </button>
@@ -241,53 +241,53 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-      <div className="bg-[#171A24] border-2 border-amber-500/20 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl relative animate-fadeIn text-white">
+      <div className="bg-white dark:bg-[#111827] border-2 border-amber-200 dark:border-amber-500/35 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl relative animate-fadeIn text-slate-900 dark:text-white">
         <button 
           onClick={() => {
             setShowClaimReceiptModal(false);
             setClaimReceiptText('');
             setClaimReceiptDetails(null);
           }}
-          className="absolute top-4 right-4 text-gray-400 hover:text-white transition-colors"
+          className="absolute top-4 right-4 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
         >
           <X size={18} />
         </button>
 
-        <div className="flex items-center gap-3 pb-3 border-b border-[#202533]">
-          <div className="w-11 h-11 bg-[#0F1117] border border-[#202533] rounded-xl flex items-center justify-center p-1 shadow shrink-0">
-            <img src="/logo.png" alt="Shivaji Mobile" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
+        <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div className="w-11 h-11 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl flex items-center justify-center p-1 shadow shrink-0">
+            <img src="./logo.png" alt="Shivaji Mobile" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
           </div>
           <div>
-            <h3 className="font-display font-extrabold text-white text-base tracking-tight uppercase">{shopName}</h3>
-            <p className="text-xs text-amber-400 font-mono">🛡️ Warranty Exchange Successful</p>
+            <h3 className="font-display font-extrabold text-slate-900 dark:text-white text-base tracking-tight uppercase">{shopName}</h3>
+            <p className="text-xs text-amber-700 dark:text-amber-400 font-mono">🛡️ Warranty Exchange Successful</p>
           </div>
         </div>
 
-        <div className="bg-[#0F1117] p-3.5 rounded-xl border border-[#202533] space-y-2 text-xs">
+        <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
           <div className="flex justify-between">
-            <span className="text-gray-400">Customer Name:</span>
-            <span className="font-semibold text-white">{claimReceiptDetails.customerName || 'Walk-in Customer'}</span>
+            <span className="text-slate-500 dark:text-slate-400">Customer Name:</span>
+            <span className="font-semibold text-slate-900 dark:text-white">{claimReceiptDetails.customerName || 'Walk-in Customer'}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-gray-400">Swapped Product:</span>
-            <span className="font-semibold text-white truncate max-w-[180px]">{claimReceiptDetails.productName}</span>
+            <span className="text-slate-500 dark:text-slate-400">Swapped Product:</span>
+            <span className="font-semibold text-slate-900 dark:text-white truncate max-w-[180px]">{claimReceiptDetails.productName}</span>
           </div>
-          <div className="flex justify-between text-amber-300">
-            <span className="text-gray-400">Defect Reason:</span>
+          <div className="flex justify-between text-amber-700 dark:text-amber-300">
+            <span className="text-slate-500 dark:text-slate-400">Defect Reason:</span>
             <span className="font-semibold italic truncate max-w-[180px]">{claimReceiptDetails.reason}</span>
           </div>
-          <div className="flex justify-between border-t border-gray-800 pt-2.5 text-sm font-extrabold text-emerald-400">
+          <div className="flex justify-between border-t border-slate-200 dark:border-slate-800 pt-2.5 text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
             <span>Swap Fee:</span>
             <span className="font-mono text-[14px]">₹0 (Complimentary)</span>
           </div>
         </div>
 
-        <div className="space-y-1.5 bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
-          <label className="block text-[11px] font-semibold text-amber-400 font-mono uppercase tracking-wider">
+        <div className="space-y-1.5 bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+          <label className="block text-[11px] font-semibold text-amber-700 dark:text-amber-400 font-mono uppercase tracking-wider">
             📱 Customer WhatsApp Number
           </label>
           <div className="flex">
-            <span className="bg-[#171A24] border border-[#202533] border-r-0 rounded-l-xl px-3 py-2 text-xs text-gray-400 font-mono flex items-center">
+            <span className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 border-r-0 rounded-l-xl px-3 py-2 text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center">
               +91
             </span>
             <input
@@ -295,7 +295,7 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
               placeholder="Enter 10 or 12-digit number"
               value={modalPhone}
               onChange={(e) => setModalPhone(e.target.value.replace(/\D/g, '').slice(0, 12))}
-              className="w-full bg-[#171A24] border border-[#202533] rounded-r-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-r-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-mono"
             />
           </div>
         </div>
@@ -332,7 +332,7 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
               setClaimReceiptText('');
               setClaimReceiptDetails(null);
             }}
-            className="w-full bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-gray-700"
+            className="w-full bg-slate-100 dark:bg-slate-800 hover:bg-gray-700 text-gray-200 font-semibold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-gray-700"
           >
             <span>💬 Send Text Receipt Only</span>
           </button>
@@ -353,7 +353,7 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
               setShowClaimReceiptModal(false);
               setClaimReceiptDetails(null);
             }}
-            className="text-xs text-gray-500 hover:text-gray-300 underline font-medium transition-colors"
+            className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 underline font-medium transition-colors"
           >
             Close & Skip Window
           </button>

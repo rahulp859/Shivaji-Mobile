@@ -375,7 +375,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
   return (
     <section
       id="category-sales-breakdown-section"
-      className="bg-[#171A24] border border-[#202533] rounded-xl p-2.5 sm:p-3 shadow-md space-y-2 mt-2"
+      className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-3 shadow-md space-y-2 mt-2"
     >
       {/* COMPACT HEADER + DATE PRESETS + COLLAPSE */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
@@ -385,14 +385,14 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
             onClick={() => setIsCollapsed((prev) => !prev)}
             className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
           >
-            <div className="w-6 h-6 rounded-lg bg-orange-500/15 border border-orange-500/30 flex items-center justify-center shrink-0">
-              <BarChart3 className="text-orange-400" size={13} />
+            <div className="w-6 h-6 rounded-lg bg-orange-50 dark:bg-orange-500/15 border border-orange-200 dark:border-orange-500/35 flex items-center justify-center shrink-0">
+              <BarChart3 className="text-orange-700 dark:text-orange-400" size={13} />
             </div>
             <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-              <h3 className="font-display font-bold text-white text-xs sm:text-[13px] leading-none group-hover:text-orange-300 transition-colors">
+              <h3 className="font-display font-bold text-slate-900 dark:text-white text-xs sm:text-[13px] leading-none group-hover:text-orange-300 transition-colors">
                 Category-Wise Sales
               </h3>
-              <span className="text-[9.5px] font-mono text-gray-400 bg-[#0F1117] border border-[#202533] px-1.5 py-0.5 rounded">
+              <span className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 px-1.5 py-0.5 rounded">
                 {activePeriodLabel}
               </span>
             </div>
@@ -402,7 +402,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
           <button
             type="button"
             onClick={() => setIsCollapsed((prev) => !prev)}
-            className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0F1117] border border-[#202533] text-[10px] font-mono text-gray-300 cursor-pointer shrink-0"
+            className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-[10px] font-mono text-slate-700 dark:text-slate-300 cursor-pointer shrink-0"
             title={isCollapsed ? 'Expand report' : 'Collapse report'}
           >
             <span>{isCollapsed ? 'Show' : 'Hide'}</span>
@@ -412,7 +412,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
 
         {/* Date Filter Controls + Desktop Collapse */}
         <div className="flex items-center justify-between md:justify-end gap-1.5 flex-wrap">
-          <div className="inline-flex items-center bg-[#0F1117] border border-[#202533] rounded-lg p-0.5">
+          <div className="inline-flex items-center bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg p-0.5">
             {presets.map((p) => {
               const active = datePreset === p.id;
               return (
@@ -423,7 +423,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                   className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold transition-all cursor-pointer ${
                     active
                       ? 'bg-orange-500 text-[#0F1117]'
-                      : 'text-gray-400 hover:text-white'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {p.label}
@@ -433,10 +433,10 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
           </div>
 
           <label
-            className={`inline-flex items-center gap-1 bg-[#0F1117] border rounded-lg px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 bg-slate-100/80 dark:bg-[#090D16] border rounded-lg px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer ${
               datePreset === 'custom'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-[#202533] text-gray-400 hover:text-white'
+                ? 'border-orange-500 text-orange-700 dark:text-orange-400'
+                : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
             title="Koi bhi tarikh chunein"
           >
@@ -449,7 +449,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                 setCustomDate(e.target.value);
                 setDatePreset('custom');
               }}
-              className="bg-transparent text-[10px] font-mono text-white focus:outline-none w-[96px] cursor-pointer [color-scheme:dark]"
+              className="bg-transparent text-[10px] font-mono text-slate-900 dark:text-white focus:outline-none w-[96px] cursor-pointer [color-scheme:dark]"
             />
           </label>
 
@@ -457,7 +457,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
           <button
             type="button"
             onClick={() => setIsCollapsed((prev) => !prev)}
-            className="hidden md:inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-[10px] font-mono text-gray-300 transition-colors cursor-pointer"
+            className="hidden md:inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-[10px] font-mono text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
             title={isCollapsed ? 'Expand report' : 'Collapse report'}
           >
             <span>{isCollapsed ? 'Show' : 'Hide'}</span>
@@ -467,29 +467,29 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
       </div>
 
       {/* SLIM 1-LINE INLINE SUMMARY + CATEGORY PICKER */}
-      <div className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono">
+      <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono">
         <div className="flex items-center flex-wrap gap-x-3 gap-y-1">
-          <span className="text-gray-400">
-            Sold: <strong className="text-white tabular-nums">{totals.qty}</strong>{' '}
-            <span className="text-[9.5px] text-gray-500">({totals.billCount}b)</span>
+          <span className="text-slate-500 dark:text-slate-400">
+            Sold: <strong className="text-slate-900 dark:text-white tabular-nums">{totals.qty}</strong>{' '}
+            <span className="text-[9.5px] text-slate-500 dark:text-slate-400">({totals.billCount}b)</span>
           </span>
-          <span className="text-gray-400">
-            Sale: <strong className="text-emerald-400 tabular-nums">{formatCurrency(totals.revenue)}</strong>
+          <span className="text-slate-500 dark:text-slate-400">
+            Sale: <strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">{formatCurrency(totals.revenue)}</strong>
           </span>
           {isAdmin ? (
-            <span className="text-gray-400">
-              Profit: <strong className="text-orange-400 tabular-nums">{formatCurrency(Math.round(totals.profit))}</strong>{' '}
-              <span className="text-[9.5px] text-gray-500">({profitMarginPct}%)</span>
+            <span className="text-slate-500 dark:text-slate-400">
+              Profit: <strong className="text-orange-700 dark:text-orange-400 tabular-nums">{formatCurrency(Math.round(totals.profit))}</strong>{' '}
+              <span className="text-[9.5px] text-slate-500 dark:text-slate-400">({profitMarginPct}%)</span>
             </span>
           ) : (
             totals.creditAmount > 0 && (
-              <span className="text-gray-400">
-                Udhaar: <strong className="text-amber-400 tabular-nums">{formatCurrency(totals.creditAmount)}</strong>
+              <span className="text-slate-500 dark:text-slate-400">
+                Udhaar: <strong className="text-amber-700 dark:text-amber-400 tabular-nums">{formatCurrency(totals.creditAmount)}</strong>
               </span>
             )
           )}
           {(totals.cashAmount > 0 || totals.upiAmount > 0) && (
-            <span className="hidden sm:inline text-[9.5px] text-gray-500">
+            <span className="hidden sm:inline text-[9.5px] text-slate-500 dark:text-slate-400">
               Cash {formatCurrency(totals.cashAmount)} · UPI {formatCurrency(totals.upiAmount)}
             </span>
           )}
@@ -504,7 +504,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
             setShowBillsList(false);
             if (isCollapsed) setIsCollapsed(false);
           }}
-          className="bg-[#171A24] border border-[#2B344D] rounded-md px-2 py-0.5 text-[10px] font-mono text-gray-200 focus:outline-none focus:border-[#5B8DEF] cursor-pointer max-w-[165px]"
+          className="bg-white dark:bg-[#111827] border border-[#2B344D] rounded-md px-2 py-0.5 text-[10px] font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 cursor-pointer max-w-[165px]"
         >
           <option value="all">All Categories ({periodSales.length})</option>
           {categorySummaries.map((cat) => (
@@ -521,9 +521,9 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
           {!activeCategory ? (
             <div className="space-y-1.5">
               {visibleCategories.length === 0 ? (
-                <div className="bg-[#0F1117] border border-dashed border-[#2B344D] rounded-lg px-3 py-3 text-center">
-                  <p className="text-[11px] font-mono text-gray-400">
-                    {activePeriodLabel} me koi sale nahi hai — upar se <span className="text-gray-200">Kal / 7 Din / Mahina</span> select karein.
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-dashed border-[#2B344D] rounded-lg px-3 py-3 text-center">
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {activePeriodLabel} me koi sale nahi hai — upar se <span className="text-slate-800 dark:text-slate-100">Kal / 7 Din / Mahina</span> select karein.
                   </p>
                 </div>
               ) : (
@@ -539,7 +539,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                           setSelectedCategoryKey(cat.key);
                           setShowBillsList(false);
                         }}
-                        className="w-full text-left bg-[#0F1117] hover:bg-[#141825] border border-[#202533] hover:border-[#3b445e] rounded-lg px-2.5 py-2 transition-all group cursor-pointer flex items-center justify-between gap-2"
+                        className="w-full text-left bg-slate-100/80 dark:bg-[#090D16] hover:bg-[#141825] border border-slate-200 dark:border-slate-800 hover:border-[#3b445e] rounded-lg px-2.5 py-2 transition-all group cursor-pointer flex items-center justify-between gap-2"
                       >
                         {/* Left: Icon + Name + Qty */}
                         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -553,16 +553,16 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[11.5px] font-bold text-white truncate group-hover:text-orange-300 transition-colors">
+                              <span className="text-[11.5px] font-bold text-slate-900 dark:text-white truncate group-hover:text-orange-300 transition-colors">
                                 {cat.name}
                               </span>
-                              <span className="text-[9.5px] font-mono text-gray-400 shrink-0">
+                              <span className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
                                 {cat.qty} {cat.isService ? (cat.qty === 1 ? 'job' : 'jobs') : cat.qty === 1 ? 'pc' : 'pcs'}
                               </span>
                             </div>
                             {/* Compact Share Bar */}
                             <div className="flex items-center gap-1.5 mt-1">
-                              <div className="flex-1 max-w-[110px] h-1 bg-[#1B2030] rounded-full overflow-hidden">
+                              <div className="flex-1 max-w-[110px] h-1 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                                 <div
                                   className="h-full rounded-full"
                                   style={{
@@ -571,7 +571,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                                   }}
                                 />
                               </div>
-                              <span className="text-[9px] font-mono text-gray-500 tabular-nums">
+                              <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                                 {sharePct}%
                               </span>
                             </div>
@@ -581,7 +581,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                         {/* Right: Revenue + Profit + Arrow */}
                         <div className="flex items-center gap-1.5 shrink-0 text-right">
                           <div>
-                            <p className="text-[11.5px] font-mono font-bold text-emerald-400 leading-tight tabular-nums">
+                            <p className="text-[11.5px] font-mono font-bold text-emerald-700 dark:text-emerald-400 leading-tight tabular-nums">
                               {formatCurrency(cat.revenue)}
                             </p>
                             {isAdmin && (
@@ -592,7 +592,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                           </div>
                           <ChevronRight
                             size={13}
-                            className="text-gray-500 group-hover:text-white group-hover:translate-x-0.5 transition-all"
+                            className="text-slate-500 dark:text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all"
                           />
                         </div>
                       </button>
@@ -606,7 +606,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowZeroCategories((prev) => !prev)}
-                    className="text-[9.5px] font-mono text-gray-500 hover:text-gray-200 underline cursor-pointer"
+                    className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 underline cursor-pointer"
                   >
                     {showZeroCategories
                       ? 'Zero-sale chhupayein'
@@ -618,7 +618,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
           ) : (
             /* COMPACT DRILL-DOWN VIEW */
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5">
+              <div className="flex items-center justify-between gap-2 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
@@ -626,7 +626,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                       setSelectedCategoryKey('all');
                       setShowBillsList(false);
                     }}
-                    className="px-1.5 py-0.5 rounded bg-[#171A24] border border-[#2B344D] text-[10px] font-mono text-gray-300 hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
+                    className="px-1.5 py-0.5 rounded bg-white dark:bg-[#111827] border border-[#2B344D] text-[10px] font-mono text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
                   >
                     <ArrowLeft size={10} /> All
                   </button>
@@ -638,16 +638,16 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                   >
                     <CategoryIcon name={activeCategory.icon} className="text-white" size={11} />
                   </div>
-                  <span className="text-xs font-bold text-white truncate">{activeCategory.name}</span>
+                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate">{activeCategory.name}</span>
                 </div>
 
                 {activeCategory.transactions.length > 0 && (
-                  <div className="inline-flex items-center bg-[#171A24] border border-[#202533] rounded-md p-0.5 shrink-0">
+                  <div className="inline-flex items-center bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md p-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => setShowBillsList(false)}
                       className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-semibold cursor-pointer ${
-                        !showBillsList ? 'bg-[#5B8DEF] text-[#0F1117]' : 'text-gray-400 hover:text-white'
+                        !showBillsList ? 'bg-blue-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       Items ({itemBreakdown.length})
@@ -656,7 +656,7 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                       type="button"
                       onClick={() => setShowBillsList(true)}
                       className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-semibold cursor-pointer ${
-                        showBillsList ? 'bg-[#5B8DEF] text-[#0F1117]' : 'text-gray-400 hover:text-white'
+                        showBillsList ? 'bg-blue-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       Bills ({activeCategory.billCount})
@@ -666,8 +666,8 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
               </div>
 
               {activeCategory.transactions.length === 0 ? (
-                <div className="bg-[#0F1117] border border-dashed border-[#2B344D] rounded-lg p-3 text-center">
-                  <p className="text-[11px] font-mono text-gray-400">
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-dashed border-[#2B344D] rounded-lg p-3 text-center">
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                     {activePeriodLabel} me "{activeCategory.name}" me koi sale nahi hui.
                   </p>
                 </div>
@@ -676,20 +676,20 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                   {itemBreakdown.map((item, idx) => (
                     <div
                       key={`${item.name}_${idx}`}
-                      className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
+                      className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-white truncate">{item.name}</p>
-                        <p className="text-[9.5px] font-mono text-gray-400">
+                        <p className="text-[11px] font-semibold text-slate-900 dark:text-white truncate">{item.name}</p>
+                        <p className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400">
                           {item.qty} {activeCategory.isService ? (item.qty === 1 ? 'job' : 'jobs') : item.qty === 1 ? 'pc' : 'pcs'} · Avg {formatCurrency(item.avgRate)}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="text-[11px] font-mono font-bold text-emerald-400 tabular-nums">
+                        <p className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                           {formatCurrency(item.revenue)}
                         </p>
                         {isAdmin && (
-                          <p className="text-[9px] font-mono text-orange-400 tabular-nums">
+                          <p className="text-[9px] font-mono text-orange-700 dark:text-orange-400 tabular-nums">
                             +{formatCurrency(Math.round(item.profit))}
                           </p>
                         )}
@@ -708,11 +708,11 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                       return (
                         <div
                           key={tx.id}
-                          className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
+                          className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <p className="text-[11px] font-semibold text-white truncate">{tx.productName}</p>
-                            <p className="text-[9.5px] font-mono text-gray-400 truncate">
+                            <p className="text-[11px] font-semibold text-slate-900 dark:text-white truncate">{tx.productName}</p>
+                            <p className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
                               {new Date(tx.date).toLocaleString('en-IN', {
                                 day: 'numeric',
                                 month: 'short',
@@ -724,10 +724,10 @@ export const CategorySalesBreakdown: React.FC<CategorySalesBreakdownProps> = ({
                             </p>
                           </div>
                           <div className="text-right shrink-0">
-                            <p className="text-[11px] font-mono font-bold text-emerald-400 tabular-nums">
+                            <p className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                               {formatCurrency(total)}
                             </p>
-                            <p className="text-[9px] font-mono text-gray-500 tabular-nums">
+                            <p className="text-[9px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                               {qty} × ₹{tx.unitPrice}
                             </p>
                           </div>

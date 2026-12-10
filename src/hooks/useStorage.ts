@@ -18,7 +18,7 @@ import {
 import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import { db, auth, cleanFirestoreData, handleFirestoreError, OperationType } from '../lib/firebase';
-import { SHARED_SHOP_ID, resolveActorEmail } from './useFirebase';
+import { SHARED_SHOP_ID, LEGACY_OWNER_UID, resolveActorEmail } from './useFirebase';
 import {
   createLocalSnapshot,
   getLocalSnapshots,
@@ -221,13 +221,21 @@ export function useStorage(
     if (isStaffRestricted) return null;
     const cloudUser = getActiveCloudUser();
     if (!db || !cloudUser || !authRole) return null;
-    const fullDocId = docId.startsWith(`${SHARED_SHOP_ID}_`)
-      ? docId
-      : `${SHARED_SHOP_ID}_${docId}`;
+    const rawId = docId.startsWith(`${SHARED_SHOP_ID}_`)
+      ? docId.slice(`${SHARED_SHOP_ID}_`.length)
+      : docId.startsWith(`${LEGACY_OWNER_UID}_`)
+        ? docId.slice(`${LEGACY_OWNER_UID}_`.length)
+        : docId;
+    const fullDocId = `${SHARED_SHOP_ID}_${rawId}`;
+    const legacyDocId = `${LEGACY_OWNER_UID}_${rawId}`;
     const deletePromise = deleteDoc(doc(db, collectionName, fullDocId));
     deletePromise.catch((err) => {
       handleFirestoreError(err, OperationType.DELETE, `${collectionName}/${fullDocId}`);
     });
+    // Also clean up any legacy Owner-UID copy so deleted legacy items do not reappear on reload
+    if (legacyDocId !== fullDocId) {
+      deleteDoc(doc(db, collectionName, legacyDocId)).catch(() => {});
+    }
     return deletePromise;
   };
 

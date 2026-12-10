@@ -12,14 +12,15 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.png'],
         manifest: {
           id: '/',
           name: 'Shivaji Mobile Stock Manager & POS',
           short_name: 'Shivaji POS',
           description:
             'Offline-ready mobile shop POS, inventory, Khata Book, Daily Galla, Repair Job Cards, and FRP register.',
-          theme_color: '#0F1117',
-          background_color: '#07080B',
+          theme_color: '#2563EB',
+          background_color: '#F8FAFC',
           display: 'standalone',
           orientation: 'portrait-primary',
           scope: '/',
@@ -27,19 +28,19 @@ export default defineConfig(() => {
           categories: ['business', 'finance', 'productivity'],
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: './pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any'
             },
             {
-              src: '/pwa-512x512.png',
+              src: './pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any'
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: './pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable'
@@ -47,43 +48,14 @@ export default defineConfig(() => {
           ]
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm}'],
-          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm,gz}'],
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api\//],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-stylesheets',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365
-                },
-                cacheableResponse: {
-                  statuses: [0, 200]
-                }
-              }
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-webfonts',
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24 * 365
-                },
-                cacheableResponse: {
-                  statuses: [0, 200]
-                }
-              }
-            }
-          ]
+          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//, /^\/tesseract\//, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/workbox-/, /\.[^/?]+$/],
+          runtimeCaching: []
         },
         devOptions: {
           enabled: true,
@@ -103,8 +75,12 @@ export default defineConfig(() => {
       target: 'es2020',
       rollupOptions: {
         output: {
+          entryFileNames: 'assets/[name]-[hash].js',
+          chunkFileNames: 'assets/[name]-[hash].js',
+          assetFileNames: 'assets/[name]-[hash][extname]',
           manualChunks(id) {
             if (!id.includes('node_modules')) return;
+            if (id.includes('tesseract.js')) return 'vendor-ocr';
             if (id.includes('firebase')) return 'vendor-firebase';
             if (id.includes('sql.js')) return 'vendor-sqlite';
             if (id.includes('html2canvas')) return 'vendor-html2canvas';

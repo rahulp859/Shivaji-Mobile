@@ -1,28 +1,33 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
-/* Custom Scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* =========================================================================
+   SHIVAJI MOBILE DUAL DARK ENGINE: OBSIDIAN (DEFAULT) & SLATE NAVY
+   ========================================================================= */
+:root, .theme-obsidian {
+  --hud-bg-canvas: #090D16;
+  --hud-bg-header: #111827;
+  --hud-bg-surface: #0D121F;
+  --hud-bg-card: #111827;
+  --hud-border: #1E293B;
+  --hud-accent: #3B82F6;
+  color-scheme: dark;
 }
 
-::-webkit-scrollbar-track {
-  background: #0F1117;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #1F2433;
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #2D344D;
+.theme-slate {
+  --hud-bg-canvas: #0B1120;
+  --hud-bg-header: #0F172A;
+  --hud-bg-surface: #131C31;
+  --hud-bg-card: #1E293B;
+  --hud-border: #334155;
+  --hud-accent: #38BDF8;
+  color-scheme: dark;
 }
 
 /* Base Body Style */
@@ -32,33 +37,31 @@ html, body {
 }
 
 body {
-  background-color: #07080B;
+  background-color: var(--hud-bg-canvas);
   color: #E2E8F0;
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* =========================================================================
-   BENTO HUD: OBSIDIAN & SLATE DUAL THEME ENGINE
-   ========================================================================= */
-
-:root, .theme-obsidian {
-  --hud-bg-canvas: #07080B;
-  --hud-bg-header: #0F1117;
-  --hud-bg-surface: #12151F;
-  --hud-bg-card: #171A24;
-  --hud-border: #202533;
-  --hud-border-subtle: #191E2B;
-  --hud-accent: #5B8DEF;
+/* Custom Dark Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
 
-.theme-slate {
-  --hud-bg-canvas: #0B1120;
-  --hud-bg-header: #0F172A;
-  --hud-bg-surface: #1E293B;
-  --hud-bg-card: #1E293B;
-  --hud-border: #334155;
-  --hud-border-subtle: #243042;
-  --hud-accent: #38BDF8;
+::-webkit-scrollbar-track {
+  background: #090D16;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1E293B;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
 }
 
 /* Smooth Transitions for theme switching */
@@ -68,46 +71,41 @@ body {
   transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
-/* Slate Theme specific overrides */
-.theme-slate .bg-\[\#07080B\] {
+/* Slate Navy Theme Surface Overrides (applies cleanly over dark-mode classes) */
+.theme-slate .dark\:bg-\[\#090D16\] {
   background-color: #0B1120 !important;
 }
-.theme-slate .bg-\[\#0F1117\] {
-  background-color: #0F172A !important;
+.theme-slate .dark\:bg-\[\#090D16\]\/95,
+.theme-slate .dark\:bg-\[\#090D16\]\/90 {
+  background-color: rgba(15, 23, 42, 0.94) !important;
 }
-.theme-slate .bg-\[\#0F1117\]\/80,
-.theme-slate .bg-\[\#0F1117\]\/90,
-.theme-slate .bg-\[\#0F1117\]\/95 {
-  background-color: rgba(15, 23, 42, 0.9) !important;
+.theme-slate .dark\:bg-\[\#0D121F\] {
+  background-color: #131C31 !important;
 }
-.theme-slate .bg-\[\#171A24\] {
+.theme-slate .dark\:bg-\[\#111827\] {
   background-color: #1E293B !important;
 }
-.theme-slate .bg-\[\#171A24\]\/60 {
-  background-color: rgba(30, 41, 59, 0.7) !important;
+.theme-slate .dark\:bg-\[\#111827\]\/95,
+.theme-slate .dark\:bg-\[\#111827\]\/90 {
+  background-color: rgba(15, 23, 42, 0.95) !important;
 }
-.theme-slate .bg-\[\#11131a\] {
-  background-color: #162032 !important;
-}
-.theme-slate .border-\[\#202533\],
-.theme-slate .border-\[\#202533\]\/50,
-.theme-slate .border-\[\#202533\]\/80 {
+.theme-slate .dark\:border-slate-800 {
   border-color: #334155 !important;
 }
-.theme-slate .border-\[\#3A4566\] {
+.theme-slate .dark\:border-slate-700 {
   border-color: #475569 !important;
 }
-.theme-slate .hover\:bg-\[\#202533\]:hover {
-  background-color: #2D3B52 !important;
+.theme-slate .dark\:divide-slate-800 > :not(:last-child) {
+  border-color: #334155 !important;
 }
 
-/* 📱 HIGH-PERFORMANCE MOBILE SCROLLING & INERTIA */
+/* High-performance mobile scrolling & inertia */
 .overflow-y-auto {
-  -webkit-overflow-scrolling: touch; 
+  -webkit-overflow-scrolling: touch;
   scroll-behavior: smooth;
 }
 
-/* Hide scrollbars for a cleaner app-like experience */
+/* Hide scrollbars for horizontal carousels */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

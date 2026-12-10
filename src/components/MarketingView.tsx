@@ -64,13 +64,13 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
   if (!canAccess) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] bg-[#171A24] border border-[#202533] rounded-3xl p-8 text-center space-y-4">
-        <div className="w-16 h-16 bg-rose-500/10 rounded-2xl flex items-center justify-center text-rose-500 border border-rose-500/20">
+      <div className="flex flex-col items-center justify-center min-h-[400px] bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-4">
+        <div className="w-16 h-16 bg-rose-50 dark:bg-rose-500/15 rounded-2xl flex items-center justify-center text-rose-500 border border-rose-200 dark:border-rose-500/35">
           <AlertCircle size={32} />
         </div>
         <div className="space-y-2">
-          <h2 className="text-xl font-bold text-white">Permission Denied</h2>
-          <p className="text-gray-500 text-sm max-w-xs mx-auto leading-relaxed">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">Permission Denied</h2>
+          <p className="text-slate-500 dark:text-slate-400 text-sm max-w-xs mx-auto leading-relaxed">
             You do not have administrative clearance to access the Marketing Cockpit. 
             Contact your supervisor to request permission.
           </p>
@@ -563,8 +563,8 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
             <Megaphone className="text-[#818CF8]" size={20} />
           </div>
           <div>
-            <h2 className="text-sm font-display font-bold text-white tracking-wide uppercase">WhatsApp Marketing Engine</h2>
-            <p className="text-[10px] text-gray-400 font-mono">Convert customers into loyal brand ambassadors & drive affiliate sales</p>
+            <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white tracking-wide uppercase">WhatsApp Marketing Engine</h2>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">Convert customers into loyal brand ambassadors & drive affiliate sales</p>
           </div>
         </div>
       </div>
@@ -572,42 +572,42 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
       {/* SEO & MARKETING SPECIALIST INSIGHTS (Hindi/English High-Converting advice) */}
       <div className="bg-[#111827] border border-[#1F2937] rounded-2xl p-4 space-y-3.5">
         <div className="flex items-center gap-2 border-b border-[#1F2937] pb-2">
-          <Sparkles className="text-amber-400" size={16} />
-          <h3 className="text-xs font-bold text-white">Marketing Expert & SEO Secret Tips (कस्टमर को आर्डर के लिए मनाएं)</h3>
+          <Sparkles className="text-amber-700 dark:text-amber-400" size={16} />
+          <h3 className="text-xs font-bold text-slate-900 dark:text-white">Marketing Expert & SEO Secret Tips (कस्टमर को आर्डर के लिए मनाएं)</h3>
         </div>
         
-        <div className="grid grid-cols-1 gap-3 text-[11px] leading-relaxed text-gray-300">
-          <div className="bg-[#1A1F2E] border border-[#2B344D] p-3 rounded-xl flex gap-2.5">
-            <div className="w-5 h-5 bg-[#2DD4BF]/10 rounded-full flex items-center justify-center shrink-0">
-              <span className="text-[#2DD4BF] font-bold text-[9px]">1</span>
+        <div className="grid grid-cols-1 gap-3 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+          <div className="bg-slate-100 dark:bg-slate-800 border border-[#2B344D] p-3 rounded-xl flex gap-2.5">
+            <div className="w-5 h-5 bg-teal-50 dark:bg-teal-500/15 rounded-full flex items-center justify-center shrink-0">
+              <span className="text-teal-700 dark:text-teal-300 font-bold text-[9px]">1</span>
             </div>
             <div>
-              <p className="font-bold text-white">Personalization Conversion Booster (दोगुनी बिक्री का फार्मूला):</p>
-              <p className="text-gray-400 mt-1">
-                बिना नाम के बल्क मैसेज स्पैम लगते हैं। हमारे ऑटो-प्लेसहोलल्डर <code className="bg-[#171A24] text-amber-400 px-1 py-0.5 rounded font-mono text-[9.5px] font-bold">{"{Name}"}</code> का उपयोग करें जिससे प्रत्येक ग्राहक को लगेगा कि यह संदेश केवल उनके लिए लिखा गया है!
+              <p className="font-bold text-slate-900 dark:text-white">Personalization Conversion Booster (दोगुनी बिक्री का फार्मूला):</p>
+              <p className="text-slate-500 dark:text-slate-400 mt-1">
+                बिना नाम के बल्क मैसेज स्पैम लगते हैं। हमारे ऑटो-प्लेसहोलल्डर <code className="bg-white dark:bg-[#111827] text-amber-700 dark:text-amber-400 px-1 py-0.5 rounded font-mono text-[9.5px] font-bold">{"{Name}"}</code> का उपयोग करें जिससे प्रत्येक ग्राहक को लगेगा कि यह संदेश केवल उनके लिए लिखा गया है!
               </p>
             </div>
           </div>
 
-          <div className="bg-[#1A1F2E] border border-[#2B344D] p-3 rounded-xl flex gap-2.5">
-            <div className="w-5 h-5 bg-[#5B8DEF]/10 rounded-full flex items-center justify-center shrink-0">
-              <span className="text-[#5B8DEF] font-bold text-[9px]">2</span>
+          <div className="bg-slate-100 dark:bg-slate-800 border border-[#2B344D] p-3 rounded-xl flex gap-2.5">
+            <div className="w-5 h-5 bg-blue-50 dark:bg-blue-500/15 rounded-full flex items-center justify-center shrink-0">
+              <span className="text-blue-600 dark:text-blue-400 font-bold text-[9px]">2</span>
             </div>
             <div>
-              <p className="font-bold text-white">Safe Sequential Sending (व्हाट्सएप अकाउंट बैन होने से बचाएं):</p>
-              <p className="text-gray-400 mt-1">
+              <p className="font-bold text-slate-900 dark:text-white">Safe Sequential Sending (व्हाट्सएप अकाउंट बैन होने से बचाएं):</p>
+              <p className="text-slate-500 dark:text-slate-400 mt-1">
                 मेटा (WhatsApp) किसी भी बाहरी ऑटो-बल्क स्क्रिप्ट को तुरंत ब्लॉक कर देता है। इसीलिए हमारा **"Sequential Dispatch"** टूल पूरी तरह सुरक्षित (100% Account Safe) है। यह वन-बाय-वन चैट लोड करता है जो रियल मानवीय गतिविधि जैसा व्यवहार करता है।
               </p>
             </div>
           </div>
 
-          <div className="bg-[#1A1F2E] border border-[#2B344D] p-3 rounded-xl flex gap-2.5">
+          <div className="bg-slate-100 dark:bg-slate-800 border border-[#2B344D] p-3 rounded-xl flex gap-2.5">
             <div className="w-5 h-5 bg-[#A855F7]/10 rounded-full flex items-center justify-center shrink-0">
               <span className="text-[#A855F7] font-bold text-[9px]">3</span>
             </div>
             <div>
-              <p className="font-bold text-white">Affiliate URL Optimization (लिंक को आकर्षक और SEO फ्रेंडली बनाएं):</p>
-              <p className="text-gray-400 mt-1">
+              <p className="font-bold text-slate-900 dark:text-white">Affiliate URL Optimization (लिंक को आकर्षक और SEO फ्रेंडली बनाएं):</p>
+              <p className="text-slate-500 dark:text-slate-400 mt-1">
                 लंबे कड़वे एफिलिएट लिंक्स को कस्टम यूआरएल में बदलें (जैसे Amazon Short URL `amzn.to` का उपयोग करें)। हमने इस टूल में **UTM Trackers** जोड़े हैं, जिससे आपको पता चलेगा कि कितने आर्डर आपके व्हाट्सएप अभियान से आए हैं!
               </p>
             </div>
@@ -616,66 +616,66 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
       </div>
 
       {/* COMPOSER PANEL */}
-      <div className="bg-[#0F1117] border border-[#202533] rounded-2xl p-4 space-y-4">
-        <h3 className="text-xs font-bold text-white flex items-center gap-1.5 border-b border-[#202533] pb-2">
-          <Megaphone size={14} className="text-[#5B8DEF]" />
+      <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4">
+        <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-2">
+          <Megaphone size={14} className="text-blue-600 dark:text-blue-400" />
           अभियान और मैसेज बनाएं (Compose Campaign)
         </h3>
 
         <div className="space-y-3.5">
           {/* Campaign Subject */}
           <div>
-            <label className="block text-[10px] uppercase font-mono text-gray-400 font-bold mb-1.5">मैसेज हेडिंग (Offer Headline)*</label>
+            <label className="block text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400 font-bold mb-1.5">मैसेज हेडिंग (Offer Headline)*</label>
             <input 
               type="text" 
               value={offerTitle}
               onChange={(e) => setOfferTitle(e.target.value)}
               placeholder="e.g. 🔥 धमाका ऑफर: Premium Charger पर छूट!" 
-              className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-sans"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-sans"
             />
           </div>
 
           {/* Affiliate URL */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[10px] uppercase font-mono text-gray-400 font-bold mb-1.5">एफिलिएट / प्रोडक्ट लिंक (Affiliate or Store Link)*</label>
+              <label className="block text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400 font-bold mb-1.5">एफिलिएट / प्रोडक्ट लिंक (Affiliate or Store Link)*</label>
               <div className="relative">
-                <Link2 size={12} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" />
+                <Link2 size={12} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
                 <input 
                   type="text" 
                   value={affiliateLink}
                   onChange={(e) => setAffiliateLink(e.target.value)}
                   placeholder="e.g. https://amzn.to/3XyzExample" 
-                  className="w-full bg-[#171A24] border border-[#202533] rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[10px] uppercase font-mono text-gray-400 font-bold mb-1.5">ट्रैकिंग टैग (UTM Source - SEO Best Practice)</label>
+              <label className="block text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400 font-bold mb-1.5">ट्रैकिंग टैग (UTM Source - SEO Best Practice)</label>
               <input 
                 type="text" 
                 value={utmSource}
                 onChange={(e) => setUtmSource(e.target.value)}
                 placeholder="whatsapp_broadcast" 
-                className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-gray-300 focus:outline-none focus:border-[#5B8DEF] font-mono"
+                className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
               />
             </div>
           </div>
 
           {/* DYNAMIC PROMOTIONAL TEMPLATE & ATTACHMENT ASSETS (PNG, JPG, PDF) */}
-          <div className="bg-[#171A24] border border-[#202533] p-3.5 rounded-xl space-y-3">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl space-y-3">
             <div className="flex justify-between items-center">
-              <label className="block text-[10px] uppercase font-mono text-gray-400 font-bold">
+              <label className="block text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400 font-bold">
                 क्रिएटिव टेम्पलेट / ऑफर इमेज / पीडीएफ अटैचमेंट (PNG, JPG, PDF - Max 2MB)*
               </label>
-              <span className="text-[9px] text-gray-500 font-mono">Creative Media Desk</span>
+              <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">Creative Media Desk</span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* Drag and Drop Zone */}
               <div 
-                className="border-2 border-dashed border-[#202533] hover:border-[#5B8DEF]/60 rounded-xl p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all bg-[#0F1117] group"
+                className="border-2 border-dashed border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF]/60 rounded-xl p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all bg-slate-100/80 dark:bg-[#090D16] group"
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
@@ -692,25 +692,25 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                   className="hidden" 
                   onChange={handleFileUpload}
                 />
-                <UploadCloud className="text-gray-500 group-hover:text-[#5B8DEF] transition-colors" size={22} />
+                <UploadCloud className="text-slate-500 dark:text-slate-400 group-hover:text-[#5B8DEF] transition-colors" size={22} />
                 <div className="text-center">
-                  <p className="text-[11px] font-bold text-slate-200">फाइल सेलेक्ट करें या यहाँ ड्रैग करें</p>
-                  <p className="text-[9px] text-gray-400 mt-0.5">JPG, PNG, or PDF format up to 2MB</p>
+                  <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100">फाइल सेलेक्ट करें या यहाँ ड्रैग करें</p>
+                  <p className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5">JPG, PNG, or PDF format up to 2MB</p>
                 </div>
               </div>
 
               {/* Active Attachment Panel */}
-              <div className="bg-[#0F1117] rounded-xl p-3 border border-[#202533] flex flex-col justify-between min-h-[90px]">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] rounded-xl p-3 border border-slate-200 dark:border-slate-800 flex flex-col justify-between min-h-[90px]">
                 {activeAttachment ? (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between border-b border-[#202533] pb-1.5">
+                    <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
                       <div className="flex items-center gap-2 min-w-0">
                         {activeAttachment.type.includes('pdf') ? (
-                          <FileText className="text-red-400 shrink-0" size={15} />
+                          <FileText className="text-red-700 dark:text-red-400 shrink-0" size={15} />
                         ) : (
-                          <Image className="text-[#5B8DEF] shrink-0" size={15} />
+                          <Image className="text-blue-600 dark:text-blue-400 shrink-0" size={15} />
                         )}
-                        <span className="text-[11px] text-white font-medium truncate" title={activeAttachment.name}>
+                        <span className="text-[11px] text-slate-900 dark:text-white font-medium truncate" title={activeAttachment.name}>
                           {activeAttachment.name}
                         </span>
                       </div>
@@ -720,7 +720,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                           setAttachments(attachments.filter(a => a.id !== activeAttachment.id));
                           setActiveAttachmentId(null);
                         }}
-                        className="text-gray-500 hover:text-red-400 transition-colors"
+                        className="text-slate-500 dark:text-slate-400 hover:text-red-400 transition-colors"
                       >
                         <Trash2 size={12} />
                       </button>
@@ -728,7 +728,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
                     <div className="flex items-center gap-2">
                       {!activeAttachment.type.includes('pdf') && (
-                        <div className="w-10 h-10 rounded border border-[#202533] overflow-hidden shrink-0 bg-black/40">
+                        <div className="w-10 h-10 rounded border border-slate-200 dark:border-slate-800 overflow-hidden shrink-0 bg-slate-100/90 dark:bg-slate-900/60">
                           <img 
                             src={activeAttachment.dataUrl} 
                             alt="Promo Thumbnail" 
@@ -736,9 +736,9 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                           />
                         </div>
                       )}
-                      <div className="text-[10px] text-gray-400 leading-tight">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
                         <p className="font-mono">Size: {(activeAttachment.size / 1024).toFixed(1)} KB</p>
-                        <p className="mt-0.5 font-bold text-[#5B8DEF] uppercase">Format: {activeAttachment.type.split('/')[1]}</p>
+                        <p className="mt-0.5 font-bold text-blue-600 dark:text-blue-400 uppercase">Format: {activeAttachment.type.split('/')[1]}</p>
                       </div>
                     </div>
 
@@ -748,7 +748,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                           type="button"
                           disabled={isCopyingAsset}
                           onClick={() => copyImageToClipboard(activeAttachment.dataUrl)}
-                          className="flex-1 bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 border border-[#5B8DEF]/30 text-[#5B8DEF] text-[10px] font-bold py-1 px-2.5 rounded-lg flex items-center justify-center gap-1 transition-all"
+                          className="flex-1 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 text-[10px] font-bold py-1 px-2.5 rounded-lg flex items-center justify-center gap-1 transition-all"
                         >
                           <Copy size={10} />
                           {isCopyingAsset ? 'Copying...' : 'Copy Image to Clipboard'}
@@ -766,7 +766,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col items-center justify-center h-full text-center text-gray-500 py-2">
+                  <div className="flex flex-col items-center justify-center h-full text-center text-slate-500 dark:text-slate-400 py-2">
                     <Paperclip size={16} className="mb-1 text-gray-600" />
                     <p className="text-[10px] font-medium">कोई अटैचमेंट सिलेक्टेड नहीं है</p>
                     <p className="text-[9px] text-gray-600 mt-0.5">ऑफर बैनर या प्राइस लिस्ट यहाँ अपलोड करें</p>
@@ -778,28 +778,28 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
             {/* Notification message */}
             {copyAssetMessage && (
               <div className="bg-indigo-950/40 border border-indigo-900/60 rounded-xl p-2 flex items-center gap-2">
-                <CheckCircle className="text-emerald-400 shrink-0" size={13} />
+                <CheckCircle className="text-emerald-700 dark:text-emerald-400 shrink-0" size={13} />
                 <span className="text-[10px] text-indigo-200 font-medium">{copyAssetMessage}</span>
               </div>
             )}
 
             {/* Instruction hints */}
             {activeAttachment && (
-              <div className="bg-[#1C1F2E]/60 border border-[#2B344D]/50 rounded-xl p-2.5 text-[10px] text-gray-400">
-                <p className="font-bold text-white flex items-center gap-1">
-                  <AlertCircle className="text-amber-400 shrink-0" size={12} />
+              <div className="bg-[#1C1F2E]/60 border border-[#2B344D]/50 rounded-xl p-2.5 text-[10px] text-slate-500 dark:text-slate-400">
+                <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1">
+                  <AlertCircle className="text-amber-700 dark:text-amber-400 shrink-0" size={12} />
                   1-Click Magic (फोटो और संदेश एक साथ भेजने की गाइड):
                 </p>
-                <div className="mt-1 font-sans text-gray-300 pl-4 list-decimal space-y-1">
+                <div className="mt-1 font-sans text-slate-700 dark:text-slate-300 pl-4 list-decimal space-y-1">
                   {activeAttachment.type.includes('pdf') ? (
                     <>
-                      <p>1. जब आप नीचे लिस्ट से <strong className="text-emerald-400">"भेजें (Send)"</strong> पर क्लिक करेंगे, तो PDF फ़ाइल अपने आप डाउनलोड हो जाएगी।</p>
+                      <p>1. जब आप नीचे लिस्ट से <strong className="text-emerald-700 dark:text-emerald-400">"भेजें (Send)"</strong> पर क्लिक करेंगे, तो PDF फ़ाइल अपने आप डाउनलोड हो जाएगी।</p>
                       <p>2. इसके तुरंत बाद ग्राहक का व्हाट्सएप चैट बॉक्स अपने आप खुल जाएगा जिसमें ऑफर का टेक्स्ट पहले से लिखा होगा।</p>
                       <p>3. आपको बस व्हाट्सएप चैट में डाउनलोड की गई PDF को ड्रैग-ड्रॉप करके सेंड कर देना है!</p>
                     </>
                   ) : (
                     <>
-                      <p>1. जब आप नीचे लिस्ट से <strong className="text-emerald-400">"भेजें (Send)"</strong> पर क्लिक करेंगे, तो आपकी अपलोड की गई फोटो (PNG/JPG) **अपने आप** कॉपी हो जाएगी!</p>
+                      <p>1. जब आप नीचे लिस्ट से <strong className="text-emerald-700 dark:text-emerald-400">"भेजें (Send)"</strong> पर क्लिक करेंगे, तो आपकी अपलोड की गई फोटो (PNG/JPG) **अपने आप** कॉपी हो जाएगी!</p>
                       <p>2. इसके तुरंत बाद ग्राहक का व्हाट्सएप चैट बॉक्स अपने आप खुल जाएगा जिसमें ऑफर का टेक्स्ट पहले से भरा होगा।</p>
                       <p>3. आपको बस व्हाट्सएप के मेसेज बॉक्स में जाकर <kbd className="bg-slate-800 text-slate-100 px-1 py-0.5 rounded font-mono text-[9px] font-bold">Ctrl + V</kbd> (या मोबाइल पर Paste) दबाना है और फोटो अपने आप वहां आ जाएगी! फिर सेंड दबा दें।</p>
                     </>
@@ -810,8 +810,8 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
             {/* History asset library */}
             {attachments.length > 1 && (
-              <div className="pt-2 border-t border-[#202533]">
-                <p className="text-[9px] uppercase font-mono text-gray-500 font-bold mb-1.5">Asset Library (पहले अपलोड की गई फाइलें):</p>
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                <p className="text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400 font-bold mb-1.5">Asset Library (पहले अपलोड की गई फाइलें):</p>
                 <div className="flex gap-2 overflow-x-auto pb-1 max-w-full">
                   {attachments.map(att => (
                     <button
@@ -820,8 +820,8 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                       onClick={() => setActiveAttachmentId(att.id)}
                       className={`px-2 py-1 rounded-lg border text-[9px] font-mono shrink-0 flex items-center gap-1 transition-all ${
                         att.id === activeAttachmentId 
-                          ? 'bg-[#5B8DEF]/10 border-[#5B8DEF] text-[#5B8DEF]' 
-                          : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:border-gray-500'
+                          ? 'bg-blue-50 dark:bg-blue-500/15 border-[#5B8DEF] text-blue-600 dark:text-blue-400' 
+                          : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:border-gray-500'
                       }`}
                     >
                       {att.type.includes('pdf') ? <FileText size={8} /> : <Image size={8} />}
@@ -836,25 +836,25 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
           {/* Dynamic Message Body */}
           <div>
             <div className="flex justify-between items-center mb-1.5">
-              <label className="block text-[10px] uppercase font-mono text-gray-400 font-bold">मैसेज की रूपरेखा (Message Body with tags)*</label>
+              <label className="block text-[10px] uppercase font-mono text-slate-500 dark:text-slate-400 font-bold">मैसेज की रूपरेखा (Message Body with tags)*</label>
               <div className="flex gap-2">
-                <span className="text-[8.5px] bg-[#1E293B] text-amber-400 px-1.5 py-0.5 rounded font-mono font-bold">{"{Name}"} = ग्राहक का नाम</span>
-                <span className="text-[8.5px] bg-[#1E293B] text-emerald-400 px-1.5 py-0.5 rounded font-mono font-bold">{"{Product}"} = पिछली खरीदारी</span>
+                <span className="text-[8.5px] bg-[#1E293B] text-amber-700 dark:text-amber-400 px-1.5 py-0.5 rounded font-mono font-bold">{"{Name}"} = ग्राहक का नाम</span>
+                <span className="text-[8.5px] bg-[#1E293B] text-emerald-700 dark:text-emerald-400 px-1.5 py-0.5 rounded font-mono font-bold">{"{Product}"} = पिछली खरीदारी</span>
               </div>
             </div>
             <textarea 
               rows={5}
               value={messageBody}
               onChange={(e) => setMessageBody(e.target.value)}
-              className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-sans leading-relaxed"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-sans leading-relaxed"
             />
           </div>
 
           {/* Real-time Dynamic Live Preview */}
-          <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3.5 relative overflow-hidden">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 relative overflow-hidden">
             <span className="absolute top-2 right-2 text-[8px] font-mono font-bold bg-[#25D366]/20 text-[#25D366] px-1.5 py-0.5 rounded uppercase tracking-wider">LIVE WhatsApp Preview</span>
-            <p className="text-[9px] font-mono text-gray-500 uppercase tracking-widest font-bold mb-2">Message Preview (Rajesh Kumar के लिए):</p>
-            <div className="bg-[#0B141A] rounded-xl p-3 border border-emerald-950/40 text-xs text-slate-200 font-sans whitespace-pre-wrap leading-relaxed shadow-inner max-h-[160px] overflow-y-auto">
+            <p className="text-[9px] font-mono text-slate-500 dark:text-slate-400 uppercase tracking-widest font-bold mb-2">Message Preview (Rajesh Kumar के लिए):</p>
+            <div className="bg-[#0B141A] rounded-xl p-3 border border-emerald-950/40 text-xs text-slate-800 dark:text-slate-100 font-sans whitespace-pre-wrap leading-relaxed shadow-inner max-h-[160px] overflow-y-auto">
               {compileMessage("Rajesh Kumar", "SuperCharge 65W GaN Fast Charger")}
             </div>
           </div>
@@ -863,21 +863,21 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
       {/* DISPATCH QUEUE CONTROL BANNER */}
       {currentDispatchIndex !== null && activeDispatchQueue[currentDispatchIndex] && (
-        <div className="bg-gradient-to-r from-emerald-950 to-[#0F1117] border border-emerald-800 rounded-2xl p-4 space-y-3 shadow-xl animate-pulse">
+        <div className="bg-emerald-50 dark:bg-gradient-to-r dark:from-emerald-950 dark:to-[#090D16] border border-emerald-200 dark:border-emerald-800 rounded-2xl p-4 space-y-3 shadow-xl animate-pulse">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-ping"></div>
-              <span className="text-xs font-bold text-white uppercase font-mono tracking-wider">Active Broadcast Sequence</span>
+              <span className="text-xs font-bold text-slate-900 dark:text-white uppercase font-mono tracking-wider">Active Broadcast Sequence</span>
             </div>
-            <span className="text-[10px] text-emerald-400 font-mono font-bold">
+            <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono font-bold">
               Progress: {currentDispatchIndex + 1} / {activeDispatchQueue.length}
             </span>
           </div>
 
-          <div className="bg-[#07080B]/60 p-3 rounded-xl border border-emerald-900/30 flex justify-between items-center">
+          <div className="bg-white dark:bg-[#090D16]/60 p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/30 flex justify-between items-center">
             <div>
-              <p className="text-xs text-slate-200 font-bold">{activeDispatchQueue[currentDispatchIndex].name}</p>
-              <p className="text-[10px] text-gray-400 font-mono mt-0.5">📞 {activeDispatchQueue[currentDispatchIndex].phone} | Item: {activeDispatchQueue[currentDispatchIndex].lastProduct}</p>
+              <p className="text-xs text-slate-800 dark:text-slate-100 font-bold">{activeDispatchQueue[currentDispatchIndex].name}</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">📞 {activeDispatchQueue[currentDispatchIndex].phone} | Item: {activeDispatchQueue[currentDispatchIndex].lastProduct}</p>
             </div>
             <span className="text-[10px] bg-emerald-950 text-emerald-300 font-mono px-2 py-0.5 rounded-md font-bold">NEXT UP</span>
           </div>
@@ -892,13 +892,13 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
             </button>
             <button
               onClick={handleSkipDispatch}
-              className="bg-[#1A1F2E] border border-[#2B344D] hover:bg-slate-800 text-gray-300 font-semibold text-xs px-4 rounded-xl transition-all"
+              className="bg-slate-100 dark:bg-slate-800 border border-[#2B344D] hover:bg-slate-800 text-gray-300 font-semibold text-xs px-4 rounded-xl transition-all"
             >
               Skip
             </button>
             <button
               onClick={() => setCurrentDispatchIndex(null)}
-              className="bg-red-950/50 hover:bg-red-900/40 text-red-400 border border-red-900/30 font-semibold text-xs px-3 rounded-xl transition-all"
+              className="bg-red-950/50 hover:bg-red-900/40 text-red-700 dark:text-red-400 border border-red-900/30 font-semibold text-xs px-3 rounded-xl transition-all"
             >
               Stop
             </button>
@@ -907,20 +907,20 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
       )}
 
       {/* CRM CLIENT DIRECTORY */}
-      <div className="bg-[#0F1117] border border-[#202533] rounded-2xl p-4 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#202533] pb-3">
+      <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
           <div>
-            <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
               <Users size={14} className="text-[#818CF8]" />
               कस्टमर संपर्क लिस्ट (Customer CRM Directory)
             </h3>
-            <p className="text-[10px] text-gray-400 mt-0.5 font-mono">Total Directory: {allCustomers.length} Customers</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">Total Directory: {allCustomers.length} Customers</p>
           </div>
 
           <div className="flex gap-2">
             <button
               onClick={() => setShowAddForm(!showAddForm)}
-              className="bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 border border-[#5B8DEF]/30 text-[#5B8DEF] text-[10px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1 transition-all"
+              className="bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 text-[10px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1 transition-all"
             >
               {showAddForm ? <X size={12} /> : <Plus size={12} />}
               Add Contact
@@ -930,52 +930,52 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
         {/* Dynamic add form */}
         {showAddForm && (
-          <form onSubmit={handleAddNewContact} className="bg-[#171A24] border border-[#202533] p-3.5 rounded-xl space-y-3">
-            <h4 className="text-[11px] font-bold text-white">नया ग्राहक संपर्क जोड़ें</h4>
+          <form onSubmit={handleAddNewContact} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl space-y-3">
+            <h4 className="text-[11px] font-bold text-slate-900 dark:text-white">नया ग्राहक संपर्क जोड़ें</h4>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[9px] uppercase font-mono text-gray-400 mb-1">Name *</label>
+                <label className="block text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400 mb-1">Name *</label>
                 <input 
                   type="text" 
                   required
                   placeholder="e.g. Ramesh Kumar"
                   value={newContactName}
                   onChange={(e) => setNewContactName(e.target.value)}
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[9px] uppercase font-mono text-gray-400 mb-1">WhatsApp / Phone *</label>
+                <label className="block text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400 mb-1">WhatsApp / Phone *</label>
                 <input 
                   type="tel" 
                   required
                   placeholder="e.g. 9876543210"
                   value={newContactPhone}
                   onChange={(e) => setNewContactPhone(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none font-mono"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none font-mono"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[9px] uppercase font-mono text-gray-400 mb-1">Item Purchased (optional)</label>
+                <label className="block text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400 mb-1">Item Purchased (optional)</label>
                 <input 
                   type="text" 
                   placeholder="e.g. Fast Charger"
                   value={newContactProduct}
                   onChange={(e) => setNewContactProduct(e.target.value)}
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block text-[9px] uppercase font-mono text-gray-400 mb-1">Additional Notes</label>
+                <label className="block text-[9px] uppercase font-mono text-slate-500 dark:text-slate-400 mb-1">Additional Notes</label>
                 <input 
                   type="text" 
                   placeholder="e.g. Regular Client"
                   value={newContactNotes}
                   onChange={(e) => setNewContactNotes(e.target.value)}
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
                 />
               </div>
             </div>
@@ -992,13 +992,13 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
         {/* Search & Bulk Trigger Bar */}
         <div className="flex gap-2">
           <div className="relative flex-1">
-            <Search size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+            <Search size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
             <input 
               type="text"
               placeholder="Search by customer name, phone, item..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-[#171A24] border border-[#202533] rounded-xl pl-8.5 pr-3 py-2 text-xs text-white focus:outline-none"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl pl-8.5 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none"
             />
           </div>
 
@@ -1014,26 +1014,26 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
         {/* Directory List */}
         {filteredCustomers.length === 0 ? (
-          <div className="text-center py-8 bg-[#171A24] border border-dashed border-[#202533] rounded-xl">
+          <div className="text-center py-8 bg-white dark:bg-[#111827] border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
             <Users size={32} className="text-gray-600 mx-auto mb-2" />
-            <p className="text-xs text-gray-400 font-medium">कोई कस्टमर रिकॉर्ड नहीं मिला।</p>
-            <p className="text-[10px] text-gray-500 mt-1">POS टर्मिनल में रसीद बनाते समय नंबर डालने पर वह यहां ऑटो-सेव हो जाएगा।</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">कोई कस्टमर रिकॉर्ड नहीं मिला।</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">POS टर्मिनल में रसीद बनाते समय नंबर डालने पर वह यहां ऑटो-सेव हो जाएगा।</p>
           </div>
         ) : (
           <div className="space-y-2 max-h-[350px] overflow-y-auto pr-1">
             {/* Header select helper & Bulk Remove */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] text-gray-500 font-mono uppercase tracking-wider px-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] text-slate-500 dark:text-slate-400 font-mono uppercase tracking-wider px-2.5">
               <div className="flex items-center gap-2.5">
                 <button 
                   type="button"
                   onClick={toggleSelectAll}
-                  className="flex items-center gap-1.5 text-[#5B8DEF] hover:text-[#7ba5f5] font-bold focus:outline-none cursor-pointer"
+                  className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:text-[#7ba5f5] font-bold focus:outline-none cursor-pointer"
                 >
                   <input 
                     type="checkbox" 
                     checked={selectedPhones.length === filteredCustomers.length && filteredCustomers.length > 0} 
                     onChange={toggleSelectAll}
-                    className="rounded border-[#202533] text-[#5B8DEF] cursor-pointer" 
+                    className="rounded border-slate-200 dark:border-slate-800 text-blue-600 dark:text-blue-400 cursor-pointer" 
                   />
                   <span>{selectedPhones.length === filteredCustomers.length && filteredCustomers.length > 0 ? 'Deselect All' : 'Select All'}</span>
                 </button>
@@ -1045,8 +1045,8 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                   disabled={selectedPhones.length === 0}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[9px] font-bold transition-all cursor-pointer ${
                     selectedPhones.length > 0
-                      ? 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 active:scale-95 shadow-sm'
-                      : 'bg-[#171A24] text-gray-500 border border-[#202533] opacity-50 cursor-not-allowed'
+                      ? 'bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/35 active:scale-95 shadow-sm'
+                      : 'bg-white dark:bg-[#111827] text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800 opacity-50 cursor-not-allowed'
                   }`}
                   title="सेलेक्ट किए गए ग्राहकों को CRM से हटाएं (Remove selected)"
                 >
@@ -1069,7 +1069,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                         setRemovedCustomerPhones([]);
                       }
                     }}
-                    className="text-[9px] text-gray-400 hover:text-amber-400 underline font-mono cursor-pointer transition-colors"
+                    className="text-[9px] text-slate-500 dark:text-slate-400 hover:text-amber-400 underline font-mono cursor-pointer transition-colors"
                     title="हटाए गए कस्टमर को वापस रीस्टोर करें"
                   >
                     Restore ({removedCustomerPhones.length})
@@ -1085,8 +1085,8 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
               return (
                 <div 
                   key={customer.phone}
-                  className={`bg-[#171A24] border rounded-xl p-3 flex items-center justify-between transition-all ${
-                    isSelected ? 'border-[#202533]' : 'border-transparent opacity-60'
+                  className={`bg-white dark:bg-[#111827] border rounded-xl p-3 flex items-center justify-between transition-all ${
+                    isSelected ? 'border-slate-200 dark:border-slate-800' : 'border-transparent opacity-60'
                   }`}
                 >
                   <div className="flex items-center gap-3">
@@ -1094,22 +1094,22 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                       type="checkbox" 
                       checked={isSelected}
                       onChange={() => toggleSelectCustomer(customer.phone)}
-                      className="rounded border-[#202533] text-[#5B8DEF] focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-slate-200 dark:border-slate-800 text-blue-600 dark:text-blue-400 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                     />
 
                     <div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-xs text-white font-bold">{customer.name}</span>
+                        <span className="text-xs text-slate-900 dark:text-white font-bold">{customer.name}</span>
                         {customer.type === 'manual' ? (
                           <span className="text-[8px] bg-indigo-950 text-indigo-400 border border-indigo-900/40 px-1 py-0.2 rounded font-mono font-bold uppercase">Manual</span>
                         ) : (
                           <span className="text-[8px] bg-slate-800 text-gray-400 px-1 py-0.2 rounded font-mono font-bold uppercase">Auto-CRM</span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-gray-400 mt-1 font-mono">
-                        <span className="text-[#5B8DEF]">📞 {customer.phone}</span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+                        <span className="text-blue-600 dark:text-blue-400">📞 {customer.phone}</span>
                         <span className="text-gray-600">•</span>
-                        <span>Item: <strong className="text-gray-300 font-medium">{customer.lastProduct}</strong></span>
+                        <span>Item: <strong className="text-slate-700 dark:text-slate-300 font-medium">{customer.lastProduct}</strong></span>
                         <span className="text-gray-600">•</span>
                         <span>Saved: {customer.date}</span>
                       </div>
@@ -1118,7 +1118,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
                   <div className="flex items-center gap-1.5">
                     {isSent && (
-                      <span className="text-[9px] text-[#2DD4BF] font-mono flex items-center gap-0.5 bg-[#142d2a] border border-[#19403c] px-1.5 py-0.5 rounded-lg">
+                      <span className="text-[9px] text-teal-700 dark:text-teal-300 font-mono flex items-center gap-0.5 bg-[#142d2a] border border-[#19403c] px-1.5 py-0.5 rounded-lg">
                         <UserCheck size={10} />
                         Sent
                       </span>
@@ -1136,7 +1136,7 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
                     <button
                       type="button"
                       onClick={() => handleRemoveSingleCustomer(customer.phone, customer.name)}
-                      className="text-gray-500 hover:text-red-400 hover:bg-rose-500/10 p-1.5 rounded-lg transition-all cursor-pointer"
+                      className="text-slate-500 dark:text-slate-400 hover:text-red-400 hover:bg-rose-100 dark:hover:bg-rose-500/25 p-1.5 rounded-lg transition-all cursor-pointer"
                       title={`"${customer.name}" को CRM से हटाएं (Remove)`}
                     >
                       <Trash2 size={12} />
@@ -1151,26 +1151,26 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
 
       {/* STRATEGY RECOMMENDATIONS BLOCK */}
       <div className="bg-[#111827] border border-[#1F2937] rounded-2xl p-4 space-y-3">
-        <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-          <HelpCircle size={14} className="text-amber-400" />
+        <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+          <HelpCircle size={14} className="text-amber-700 dark:text-amber-400" />
           Frequently Asked Questions & Marketing Guide
         </h3>
         
-        <div className="text-[11px] text-gray-400 space-y-2.5 leading-relaxed">
+        <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-2.5 leading-relaxed">
           <div>
-            <p className="font-bold text-white">Q1: व्हाट्सएप ब्रॉडकास्ट लिस्ट का उपयोग कैसे करें?</p>
+            <p className="font-bold text-slate-900 dark:text-white">Q1: व्हाट्सएप ब्रॉडकास्ट लिस्ट का उपयोग कैसे करें?</p>
             <p className="mt-0.5">
               व्हाट्सएप में एक *New Broadcast* लिस्ट बनाएं और अपने सभी शिवाजी मोबाइल ग्राहकों के नंबर जोड़ें। जब आप वहां एक बार में मैसेज भेजेंगे, तो वह सभी के पास व्यक्तिगत (personal) चैट की तरह डिलीवर होगा। लेकिन ध्यान रहे, मैसेज केवल तभी डिलीवर होगा जब आपका नंबर ग्राहकों के फोन में सेव होगा। इसीलिए ग्राहकों को रसीद भेजते समय शिवाजी मोबाइल का नंबर सेव करने की सलाह दें!
             </p>
           </div>
           <div>
-            <p className="font-bold text-white">Q2: क्या मैं इमेज रसीद को भी मार्केटिंग के साथ भेज सकता हूँ?</p>
+            <p className="font-bold text-slate-900 dark:text-white">Q2: क्या मैं इमेज रसीद को भी मार्केटिंग के साथ भेज सकता हूँ?</p>
             <p className="mt-0.5">
               हाँ! जब आप "Send (भेजें)" पर क्लिक करते हैं, तो व्हाट्सएप डायरेक्ट चैट खुलती है। आप ऑफर का टेक्स्ट वहां पेस्ट करें, और अपनी गैलरी से प्रोडक्ट इमेज या रसीद अटैच कर दें। दोनों को एक साथ भेजना आपके ब्रांड को 100% ऑथेंटिक बनाता है।
             </p>
           </div>
           <div>
-            <p className="font-bold text-white">Q3: एफिलिएट मार्केटिंग और ऑफर्स से कमाई कैसे बढ़ाएं?</p>
+            <p className="font-bold text-slate-900 dark:text-white">Q3: एफिलिएट मार्केटिंग और ऑफर्स से कमाई कैसे बढ़ाएं?</p>
             <p className="mt-0.5">
               दुकान पर आने वाले ग्राहकों को जो प्रोडक्ट्स अभी उपलब्ध नहीं हैं (जैसे हाई-एंड स्मार्टवॉच या ब्लूटूथ स्पीकर), उन्हें अमेज़न एफिलिएट लिंक देकर कहें कि "सर, ये आइटम ऑनलाइन बेस्ट है, इसे मेरे रेकमेंडेशन लिंक से मंगवाएं, बेस्ट वारंटी मिलेगी।" ग्राहक के लिंक से ख़रीदने पर आपको भारी कमीशन मिलेगा!
             </p>

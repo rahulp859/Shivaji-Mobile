@@ -37,8 +37,9 @@ import {
 } from '../types';
 
 export const SHARED_SHOP_ID = 'shivaji_mobile_main';
+export const LEGACY_OWNER_UID = 'V55Zh0P1LyWE9UZ8Majo1RtACze2';
 export const OWNER_EMAILS = ['shivajitechsolutions@gmail.com', 'nrahul.pawar@gmail.com'] as const;
-export const OWNER_UIDS = ['V55Zh0P1LyWE9UZ8Majo1RtACze2'] as const;
+export const OWNER_UIDS = [LEGACY_OWNER_UID] as const;
 export const ACCESS_DENIED_MESSAGE = 'Access Denied: Your Gmail is not registered by the Shivaji Mobile Owner.';
 
 const OWNER_EMAIL_SET = new Set<string>(OWNER_EMAILS);
@@ -96,6 +97,7 @@ function isFirestorePermissionError(err: any): boolean {
 
 function stripDocPrefix(docId: string, activeUserId: string): string {
   if (docId.startsWith(`${SHARED_SHOP_ID}_`)) return docId.substring(`${SHARED_SHOP_ID}_`.length);
+  if (docId.startsWith(`${LEGACY_OWNER_UID}_`)) return docId.substring(`${LEGACY_OWNER_UID}_`.length);
   if (docId.startsWith(`${activeUserId}_`)) return docId.substring(`${activeUserId}_`.length);
   return docId;
 }
@@ -743,18 +745,7 @@ export function useFirebase() {
     const isSessionStillActive = () =>
       !isSigningOutRef.current && !!auth?.currentUser && auth.currentUser.uid === activeUserId;
 
-    // Shared Shop Workspace queries under shopId: 'shivaji_mobile_main'
-    const categoriesQuery = query(collection(db, 'categories'), where('shopId', '==', SHARED_SHOP_ID), limit(200));
-    const productsQuery = query(collection(db, 'products'), where('shopId', '==', SHARED_SHOP_ID), limit(1500));
-    const transactionsQuery = query(collection(db, 'transactions'), where('shopId', '==', SHARED_SHOP_ID), limit(2000));
-    const frpQuery = query(collection(db, 'frp_records'), where('shopId', '==', SHARED_SHOP_ID), limit(1500));
-    const khataPartiesQuery = query(collection(db, 'khata_parties'), where('shopId', '==', SHARED_SHOP_ID), limit(1000));
-    const khataEntriesQuery = query(collection(db, 'khata_entries'), where('shopId', '==', SHARED_SHOP_ID), limit(2500));
-    const shopExpensesQuery = query(collection(db, 'shop_expenses'), where('shopId', '==', SHARED_SHOP_ID), limit(2000));
-    const gallaClosingsQuery = query(collection(db, 'galla_closings'), where('shopId', '==', SHARED_SHOP_ID), limit(750));
-    const repairJobsQuery = query(collection(db, 'repair_jobs'), where('shopId', '==', SHARED_SHOP_ID), limit(1500));
-
-    // Track per-listener metadata across ALL 10 collections
+    // Shared Shop Workspace + Legacy Owner UID backward-compatible merged listeners
     const syncMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }> = {
       categories: { fromCache: false, hasPendingWrites: false },
       products: { fromCache: false, hasPendingWrites: false },
@@ -788,23 +779,100 @@ export function useFirebase() {
       }
     };
 
-    // 1. Sync Categories
-    const unsubCategories = onSnapshot(
-      categoriesQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.categories.fromCache = snapshot.metadata.fromCache;
-        syncMeta.categories.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
+    const listeners: (() => void)[] = [];
 
-        const items: Category[] = [];
-        const existingKeys = new Set<string>();
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Category;
-          const rawKey = stripDocPrefix(docSnap.id, activeUserId);
-          const resolvedKey = (data.key || rawKey).trim();
-          existingKeys.add(resolvedKey);
-          items.push({
+    // Helper: subscribe to both `shopId == 'shivaji_mobile_main'` AND legacy `userId == LEGACY_OWNER_UID`
+    // Shared workspace docs always take precedence over legacy copies with the same logical ID.
+    const subscribeMergedCollection = <T,>(
+      colName: string,
+      maxDocs: number,
+      metaKey: keyof typeof syncMeta,
+      loadedKey: keyof typeof NONE_LOADED,
+      mapDoc: (rawId: string, data: any) => { logicalId: string; item: T } | null,
+      onMerged: (items: T[], meta: { fromCache: boolean; hasPendingWrites: boolean }) => void
+    ) => {
+      const sharedMap = new Map<string, T>();
+      const legacyMap = new Map<string, T>();
+      let sharedFromCache = false;
+      let legacyFromCache = false;
+      let sharedPending = false;
+      let legacyPending = false;
+
+      const emitMerged = () => {
+        const merged = new Map<string, T>();
+        legacyMap.forEach((val, key) => merged.set(key, val));
+        sharedMap.forEach((val, key) => merged.set(key, val));
+
+        const fromCache = sharedFromCache && legacyFromCache;
+        const hasPendingWrites = sharedPending || legacyPending;
+        syncMeta[metaKey].fromCache = fromCache;
+        syncMeta[metaKey].hasPendingWrites = hasPendingWrites;
+        updateAggregatedSyncMeta();
+        onMerged(Array.from(merged.values()), { fromCache, hasPendingWrites });
+      };
+
+      const sharedQuery = query(collection(db, colName), where('shopId', '==', SHARED_SHOP_ID), limit(maxDocs));
+      const legacyQuery = query(collection(db, colName), where('userId', '==', LEGACY_OWNER_UID), limit(maxDocs));
+
+      const unsubShared = onSnapshot(
+        sharedQuery,
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          sharedFromCache = snapshot.metadata.fromCache;
+          sharedPending = snapshot.metadata.hasPendingWrites;
+          sharedMap.clear();
+          snapshot.forEach((docSnap) => {
+            const rawId = stripDocPrefix(docSnap.id, activeUserId);
+            const mapped = mapDoc(rawId, docSnap.data());
+            if (mapped) sharedMap.set(mapped.logicalId, mapped.item);
+          });
+          emitMerged();
+          setLoadedQueries((prev) => ({ ...prev, [loadedKey]: true }));
+        },
+        (error) => {
+          reportListenerError(colName, OperationType.LIST, error);
+          setLoadedQueries((prev) => ({ ...prev, [loadedKey]: true }));
+        }
+      );
+
+      const unsubLegacy = onSnapshot(
+        legacyQuery,
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          legacyFromCache = snapshot.metadata.fromCache;
+          legacyPending = snapshot.metadata.hasPendingWrites;
+          legacyMap.clear();
+          snapshot.forEach((docSnap) => {
+            const rawData = docSnap.data() as Record<string, any>;
+            // Skip docs already carrying another shopId; include docs with no shopId or our shared shopId
+            if (rawData?.shopId && rawData.shopId !== SHARED_SHOP_ID) return;
+            const rawId = stripDocPrefix(docSnap.id, activeUserId);
+            const mapped = mapDoc(rawId, rawData);
+            if (mapped) legacyMap.set(mapped.logicalId, mapped.item);
+          });
+          emitMerged();
+        },
+        (error) => {
+          // Legacy fallback query should never break primary shared workspace sync if rules haven't been re-published yet
+          console.warn(`Legacy Owner query skipped for ${colName}:`, error?.code || error?.message);
+        }
+      );
+
+      listeners.push(unsubShared, unsubLegacy);
+    };
+
+    // 1. Sync Categories
+    subscribeMergedCollection<Category>(
+      'categories',
+      200,
+      'categories',
+      'categories',
+      (rawKey, data) => {
+        const resolvedKey = String(data?.key || rawKey || '').trim();
+        if (!resolvedKey) return null;
+        return {
+          logicalId: resolvedKey,
+          item: {
             key: resolvedKey,
             name: data.name || resolvedKey,
             icon: data.icon || 'Layers',
@@ -813,15 +881,16 @@ export function useFirebase() {
             userId: data.userId || activeUserId,
             shopId: SHARED_SHOP_ID,
             createdBy: data.createdBy
-          });
-        });
-
+          }
+        };
+      },
+      (items, meta) => {
         setFbCategories(items);
-        setLoadedQueries((prev) => ({ ...prev, categories: true }));
+        const existingKeys = new Set(items.map((c) => c.key));
 
         // Only Owner seeds default categories into the shared workspace
         const canSeedDefaults =
-          currentRole === 'owner' && (!snapshot.metadata.fromCache || (typeof navigator !== 'undefined' && !navigator.onLine));
+          currentRole === 'owner' && (!meta.fromCache || (typeof navigator !== 'undefined' && !navigator.onLine));
         if (canSeedDefaults && isSessionStillActive() && db) {
           let deletedKeys = new Set<string>();
           try {
@@ -858,240 +927,173 @@ export function useFirebase() {
             }
           });
         }
-      },
-      (error) => {
-        reportListenerError('categories', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, categories: true }));
       }
     );
 
     // 2. Sync Products
-    const unsubProducts = onSnapshot(
-      productsQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.products.fromCache = snapshot.metadata.fromCache;
-        syncMeta.products.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: Product[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Product;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
-        setFbProducts(items);
-        setLoadedQueries((prev) => ({ ...prev, products: true }));
+    subscribeMergedCollection<Product>(
+      'products',
+      1500,
+      'products',
+      'products',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as Product), id, shopId: SHARED_SHOP_ID } };
       },
-      (error) => {
-        reportListenerError('products', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, products: true }));
-      }
+      (items) => setFbProducts(items)
     );
 
     // 3. Sync Transactions
-    const unsubTransactions = onSnapshot(
-      transactionsQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.transactions.fromCache = snapshot.metadata.fromCache;
-        syncMeta.transactions.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: Transaction[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Transaction;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
+    subscribeMergedCollection<Transaction>(
+      'transactions',
+      2000,
+      'transactions',
+      'transactions',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as Transaction), id, shopId: SHARED_SHOP_ID } };
+      },
+      (items) => {
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbTransactions(items);
-        setLoadedQueries((prev) => ({ ...prev, transactions: true }));
-      },
-      (error) => {
-        reportListenerError('transactions', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, transactions: true }));
       }
     );
 
     // 4. Sync FRP Records
-    const unsubFrp = onSnapshot(
-      frpQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.frp_records.fromCache = snapshot.metadata.fromCache;
-        syncMeta.frp_records.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: FrpRecord[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as FrpRecord;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
+    subscribeMergedCollection<FrpRecord>(
+      'frp_records',
+      1500,
+      'frp_records',
+      'frpRecords',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as FrpRecord), id, shopId: SHARED_SHOP_ID } };
+      },
+      (items) => {
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbFrpRecords(items);
-        setLoadedQueries((prev) => ({ ...prev, frpRecords: true }));
-      },
-      (error) => {
-        reportListenerError('frp_records', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, frpRecords: true }));
       }
     );
 
     // 5. Sync Khata Parties
-    const unsubKhataParties = onSnapshot(
-      khataPartiesQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.khata_parties.fromCache = snapshot.metadata.fromCache;
-        syncMeta.khata_parties.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: KhataParty[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as KhataParty;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
+    subscribeMergedCollection<KhataParty>(
+      'khata_parties',
+      1000,
+      'khata_parties',
+      'khataParties',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as KhataParty), id, shopId: SHARED_SHOP_ID } };
+      },
+      (items) => {
         items.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
         setFbKhataParties(items);
-        setLoadedQueries((prev) => ({ ...prev, khataParties: true }));
-      },
-      (error) => {
-        reportListenerError('khata_parties', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, khataParties: true }));
       }
     );
 
     // 6. Sync Khata Entries
-    const unsubKhataEntries = onSnapshot(
-      khataEntriesQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.khata_entries.fromCache = snapshot.metadata.fromCache;
-        syncMeta.khata_entries.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: KhataEntry[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as KhataEntry;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
+    subscribeMergedCollection<KhataEntry>(
+      'khata_entries',
+      2500,
+      'khata_entries',
+      'khataEntries',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as KhataEntry), id, shopId: SHARED_SHOP_ID } };
+      },
+      (items) => {
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbKhataEntries(items);
-        setLoadedQueries((prev) => ({ ...prev, khataEntries: true }));
-      },
-      (error) => {
-        reportListenerError('khata_entries', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, khataEntries: true }));
       }
     );
 
     // 7. Sync Shop Expenses
-    const unsubShopExpenses = onSnapshot(
-      shopExpensesQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.shop_expenses.fromCache = snapshot.metadata.fromCache;
-        syncMeta.shop_expenses.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: ShopExpense[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as ShopExpense;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
+    subscribeMergedCollection<ShopExpense>(
+      'shop_expenses',
+      2000,
+      'shop_expenses',
+      'shopExpenses',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as ShopExpense), id, shopId: SHARED_SHOP_ID } };
+      },
+      (items) => {
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbShopExpenses(items);
-        setLoadedQueries((prev) => ({ ...prev, shopExpenses: true }));
-      },
-      (error) => {
-        reportListenerError('shop_expenses', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, shopExpenses: true }));
       }
     );
 
     // 8. Sync Galla Closings
-    const unsubGallaClosings = onSnapshot(
-      gallaClosingsQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.galla_closings.fromCache = snapshot.metadata.fromCache;
-        syncMeta.galla_closings.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: GallaClosing[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as GallaClosing;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
+    subscribeMergedCollection<GallaClosing>(
+      'galla_closings',
+      750,
+      'galla_closings',
+      'gallaClosings',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as GallaClosing), id, shopId: SHARED_SHOP_ID } };
+      },
+      (items) => {
         items.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
         setFbGallaClosings(items);
-        setLoadedQueries((prev) => ({ ...prev, gallaClosings: true }));
-      },
-      (error) => {
-        reportListenerError('galla_closings', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, gallaClosings: true }));
       }
     );
 
     // 9. Sync Repair Jobs
-    const unsubRepairJobs = onSnapshot(
-      repairJobsQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        syncMeta.repair_jobs.fromCache = snapshot.metadata.fromCache;
-        syncMeta.repair_jobs.hasPendingWrites = snapshot.metadata.hasPendingWrites;
-        updateAggregatedSyncMeta();
-
-        const items: RepairJob[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as RepairJob;
-          const rawId = stripDocPrefix(docSnap.id, activeUserId);
-          items.push({ ...data, id: data.id || rawId, shopId: SHARED_SHOP_ID });
-        });
+    subscribeMergedCollection<RepairJob>(
+      'repair_jobs',
+      1500,
+      'repair_jobs',
+      'repairJobs',
+      (rawId, data) => {
+        const id = String(data?.id || rawId || '').trim();
+        if (!id) return null;
+        return { logicalId: id, item: { ...(data as RepairJob), id, shopId: SHARED_SHOP_ID } };
+      },
+      (items) => {
         items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setFbRepairJobs(items);
-        setLoadedQueries((prev) => ({ ...prev, repairJobs: true }));
-      },
-      (error) => {
-        reportListenerError('repair_jobs', OperationType.LIST, error);
-        setLoadedQueries((prev) => ({ ...prev, repairJobs: true }));
       }
     );
 
-    // 10. Sync Shared Shop Profile
-    const shopProfileRef = doc(db, 'shop_profiles', SHARED_SHOP_ID);
-    const unsubShopProfile = onSnapshot(
-      shopProfileRef,
+    // 10. Sync Shared Shop Profile (with legacy Owner UID document fallback)
+    let sharedProfileData: ShopProfile | null = null;
+    let legacyProfileData: ShopProfile | null = null;
+
+    const toShopProfile = (data: any): ShopProfile => ({
+      shopName: data.shopName || '',
+      tagline: data.tagline || '',
+      address: data.address || '',
+      phone: data.phone || '',
+      gstin: data.gstin || '',
+      upiId: data.upiId || '',
+      receiptFooter: data.receiptFooter || '',
+      instagramHandle: data.instagramHandle || '',
+      instagramUrl: data.instagramUrl || '',
+      shopId: SHARED_SHOP_ID,
+      createdBy: data.createdBy
+    });
+
+    const emitShopProfile = () => {
+      setFbShopProfile(sharedProfileData || legacyProfileData || null);
+    };
+
+    const unsubSharedProfile = onSnapshot(
+      doc(db, 'shop_profiles', SHARED_SHOP_ID),
       { includeMetadataChanges: true },
       (docSnap) => {
         syncMeta.shop_profiles.fromCache = docSnap.metadata.fromCache;
         syncMeta.shop_profiles.hasPendingWrites = docSnap.metadata.hasPendingWrites;
         updateAggregatedSyncMeta();
-
-        if (docSnap.exists()) {
-          const data = docSnap.data() as ShopProfile & { userId?: string; updatedAt?: string };
-          setFbShopProfile({
-            shopName: data.shopName || '',
-            tagline: data.tagline || '',
-            address: data.address || '',
-            phone: data.phone || '',
-            gstin: data.gstin || '',
-            upiId: data.upiId || '',
-            receiptFooter: data.receiptFooter || '',
-            instagramHandle: data.instagramHandle || '',
-            instagramUrl: data.instagramUrl || '',
-            shopId: SHARED_SHOP_ID,
-            createdBy: data.createdBy
-          });
-        } else {
-          setFbShopProfile(null);
-        }
+        sharedProfileData = docSnap.exists() ? toShopProfile(docSnap.data()) : null;
+        emitShopProfile();
         setLoadedQueries((prev) => ({ ...prev, shopProfile: true }));
       },
       (error) => {
@@ -1100,18 +1102,18 @@ export function useFirebase() {
       }
     );
 
-    const listeners: (() => void)[] = [
-      unsubCategories,
-      unsubProducts,
-      unsubTransactions,
-      unsubFrp,
-      unsubKhataParties,
-      unsubKhataEntries,
-      unsubShopExpenses,
-      unsubGallaClosings,
-      unsubRepairJobs,
-      unsubShopProfile
-    ];
+    const unsubLegacyProfile = onSnapshot(
+      doc(db, 'shop_profiles', LEGACY_OWNER_UID),
+      (docSnap) => {
+        legacyProfileData = docSnap.exists() ? toShopProfile(docSnap.data()) : null;
+        emitShopProfile();
+      },
+      (error) => {
+        console.warn('Legacy shop_profiles fallback skipped:', error?.code || error?.message);
+      }
+    );
+
+    listeners.push(unsubSharedProfile, unsubLegacyProfile);
 
     // 11. Role-Specific Zero-Trust Staff Watchers
     if (currentRole === 'owner') {
@@ -1225,7 +1227,12 @@ export function useFirebase() {
         return { success: false, error: errorMsg };
       }
 
-      if (errorCode === 'auth/popup-blocked') {
+      if (
+        errorCode === 'auth/popup-blocked' ||
+        errorCode === 'auth/operation-not-supported-in-this-environment' ||
+        errorCode === 'auth/web-storage-unsupported' ||
+        errorCode === 'auth/internal-error'
+      ) {
         try {
           await signInWithRedirect(auth, googleProvider);
           return { success: true };

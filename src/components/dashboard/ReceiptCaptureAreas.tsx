@@ -20,7 +20,7 @@ export const ReceiptCaptureAreas: React.FC<ReceiptCaptureAreasProps> = ({ receip
           <div className="flex flex-col items-center text-center space-y-3 mb-10 border-b-4 border-emerald-500 pb-8">
             <div className="w-24 h-24 bg-gray-900 rounded-[28px] p-2 flex items-center justify-center shadow-xl border-2 border-orange-500/40">
               <img 
-                src="/logo.png" 
+                src="./logo.png" 
                 alt="Shivaji Mobile Logo" 
                 className="w-full h-full object-contain filter drop-shadow" 
                 referrerPolicy="no-referrer" 
@@ -107,7 +107,7 @@ export const ReceiptCaptureAreas: React.FC<ReceiptCaptureAreasProps> = ({ receip
           <div className="flex flex-col items-center text-center space-y-3 mb-10 border-b-4 border-amber-500 pb-8">
             <div className="w-24 h-24 bg-gray-900 rounded-[28px] p-2 flex items-center justify-center shadow-xl border-2 border-amber-500/40">
               <img 
-                src="/logo.png" 
+                src="./logo.png" 
                 alt="Shivaji Mobile Logo" 
                 className="w-full h-full object-contain filter drop-shadow" 
                 referrerPolicy="no-referrer" 

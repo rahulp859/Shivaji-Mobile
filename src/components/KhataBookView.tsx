@@ -484,15 +484,15 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
         <div
           className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-medium ${
             feedback.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
           }`}
         >
           <div className="flex items-center gap-2">
             {feedback.type === 'success' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
             <span>{feedback.text}</span>
           </div>
-          <button type="button" onClick={() => setFeedback(null)} className="text-gray-400 hover:text-white cursor-pointer">
+          <button type="button" onClick={() => setFeedback(null)} className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer">
             <X size={14} />
           </button>
         </div>
@@ -500,43 +500,43 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
 
       {/* Top KPI Summary Strip (Flat Single-Elevation Bento Grid) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3">
-          <div className="text-[11px] text-gray-400 font-medium">Total Market Udhaar</div>
-          <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-rose-400">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Total Market Udhaar</div>
+          <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400">
             ₹{kpiStats.totalPending.toLocaleString('en-IN')}
           </div>
-          <div className="mt-0.5 text-[11px] text-gray-500">
+          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {kpiStats.pendingPartiesCount} pending accounts
             {kpiStats.overdueCount > 0 ? ` · ${kpiStats.overdueCount} overdue` : ''}
           </div>
         </div>
 
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3">
-          <div className="text-[11px] text-gray-400 font-medium">Today Wasooli (Collected)</div>
-          <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-400">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Today Wasooli (Collected)</div>
+          <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
             ₹{kpiStats.todayCollected.toLocaleString('en-IN')}
           </div>
-          <div className="mt-0.5 text-[11px] text-gray-500">Auto-added to Daily Galla</div>
+          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Auto-added to Daily Galla</div>
         </div>
 
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3">
-          <div className="text-[11px] text-gray-400 font-medium">Today New Udhaar</div>
-          <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-amber-300">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Today New Udhaar</div>
+          <div className="mt-1 text-lg sm:text-xl font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
             ₹{kpiStats.todayUdhaar.toLocaleString('en-IN')}
           </div>
-          <div className="mt-0.5 text-[11px] text-gray-500">Direct + POS credit bills</div>
+          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Direct + POS credit bills</div>
         </div>
 
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-gray-400 font-medium">Shop UPI for Reminders</span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Shop UPI for Reminders</span>
             <button
               type="button"
               onClick={() => {
                 setUpiDraft(shopUpiId);
                 setShowUpiEditor((v) => !v);
               }}
-              className="text-[11px] text-[#5B8DEF] hover:text-white flex items-center gap-1 cursor-pointer"
+              className="text-[11px] text-blue-600 dark:text-blue-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer"
             >
               <Settings2 size={12} />
               <span>{shopUpiId ? 'Edit' : 'Set UPI'}</span>
@@ -549,7 +549,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                 value={upiDraft}
                 onChange={(e) => setUpiDraft(e.target.value)}
                 placeholder="yourshop@upi"
-                className="w-full min-w-0 bg-[#0F1117] border border-[#202533] rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-[#5B8DEF]"
+                className="w-full min-w-0 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
               <button
                 type="button"
@@ -558,17 +558,17 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                   setShowUpiEditor(false);
                   showFeedback('Shop UPI ID saved for WhatsApp reminders.');
                 }}
-                className="px-2.5 py-1 bg-[#5B8DEF] text-[#0F1117] font-bold text-xs rounded-lg cursor-pointer shrink-0"
+                className="px-2.5 py-1 bg-blue-600 text-white font-bold text-xs rounded-lg cursor-pointer shrink-0"
               >
                 Save
               </button>
             </div>
           ) : (
-            <div className="mt-1 text-xs font-mono text-gray-200 truncate">
+            <div className="mt-1 text-xs font-mono text-slate-800 dark:text-slate-100 truncate">
               {shopUpiId || 'Not configured yet'}
             </div>
           )}
-          <div className="mt-0.5 text-[11px] text-gray-500">Included in WhatsApp messages</div>
+          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Included in WhatsApp messages</div>
         </div>
       </div>
 
@@ -576,18 +576,18 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* LEFT COLUMN: Parties List */}
         <div
-          className={`lg:col-span-5 bg-[#171A24] border border-[#202533] rounded-xl overflow-hidden flex flex-col ${
+          className={`lg:col-span-5 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col ${
             selectedPartyId ? 'hidden lg:flex' : 'flex'
           }`}
         >
           {/* Toolbar */}
-          <div className="p-3 border-b border-[#202533] space-y-2.5">
+          <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-white">Khata Accounts ({filteredParties.length})</h3>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Khata Accounts ({filteredParties.length})</h3>
               <button
                 type="button"
                 onClick={openNewPartyModal}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#5B8DEF] hover:bg-[#4A7CE0] text-[#0F1117] text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <UserPlus size={14} />
                 <span>Add Party</span>
@@ -595,26 +595,26 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
             </div>
 
             <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search customer, dealer, mobile or shop..."
-                className="w-full bg-[#0F1117] border border-[#202533] rounded-lg pl-8 pr-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#5B8DEF]"
+                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
             </div>
 
             <div className="flex items-center justify-between gap-2 flex-wrap">
               {/* Status segmented filter */}
-              <div className="flex items-center bg-[#0F1117] border border-[#202533] p-0.5 rounded-lg">
+              <div className="flex items-center bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-0.5 rounded-lg">
                 {(['all', 'pending', 'settled'] as const).map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setStatusFilter(st)}
                     className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer capitalize ${
-                      statusFilter === st ? 'bg-[#202533] text-white' : 'text-gray-400 hover:text-gray-200'
+                      statusFilter === st ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
                     {st === 'all' ? 'All' : st === 'pending' ? 'Pending' : 'Settled'}
@@ -626,7 +626,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
               <select
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value as any)}
-                className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1 text-[11px] text-gray-300 focus:outline-none focus:border-[#5B8DEF]"
+                className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
               >
                 <option value="all">All Types</option>
                 <option value="customer">Customers</option>
@@ -637,18 +637,18 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
           </div>
 
           {/* Parties Rows */}
-          <div className="divide-y divide-[#202533] max-h-[540px] overflow-y-auto">
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[540px] overflow-y-auto">
             {filteredParties.length === 0 ? (
               <div className="p-8 text-center space-y-2">
                 <Wallet size={28} className="mx-auto text-gray-600" />
-                <p className="text-xs font-medium text-gray-300">No Khata accounts found</p>
-                <p className="text-[11px] text-gray-500">
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">No Khata accounts found</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Add a customer or dealer account to track udhaar and partial payments.
                 </p>
                 <button
                   type="button"
                   onClick={openNewPartyModal}
-                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#5B8DEF] text-[#0F1117] text-xs font-bold rounded-lg cursor-pointer"
+                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-lg cursor-pointer"
                 >
                   <Plus size={14} />
                   <span>Add First Account</span>
@@ -667,19 +667,19 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                       setConfirmDeleteEntryId(null);
                     }}
                     className={`w-full text-left px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                      isSelected ? 'bg-[#5B8DEF]/12' : 'hover:bg-[#202533]/50'
+                      isSelected ? 'bg-blue-50 dark:bg-blue-500/15' : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-white truncate">{party.name}</span>
+                        <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">{party.name}</span>
                         {isOverdue && (
-                          <span className="text-[10px] font-mono font-bold text-rose-400 shrink-0">
+                          <span className="text-[10px] font-mono font-bold text-rose-700 dark:text-rose-400 shrink-0">
                             Overdue
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-gray-400 truncate">
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
                         <span>{party.phone || 'No phone'}</span>
                         <span aria-hidden="true"> · </span>
                         <span className="capitalize">{party.partyType}</span>
@@ -695,12 +695,12 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                     <div className="text-right shrink-0">
                       <div
                         className={`text-sm font-bold font-mono tabular-nums ${
-                          balance > 0 ? 'text-rose-400' : balance < 0 ? 'text-[#2DD4BF]' : 'text-emerald-400'
+                          balance > 0 ? 'text-rose-700 dark:text-rose-400' : balance < 0 ? 'text-teal-700 dark:text-teal-300' : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
                         ₹{Math.abs(balance).toLocaleString('en-IN')}
                       </div>
-                      <div className="text-[10px] text-gray-500">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
                         {balance > 0 ? 'Baaki (Due)' : balance < 0 ? 'Advance' : 'Settled'} · {entryCount}
                       </div>
                     </div>
@@ -713,53 +713,53 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
 
         {/* RIGHT COLUMN: Selected Party Ledger Detail */}
         <div
-          className={`lg:col-span-7 bg-[#171A24] border border-[#202533] rounded-xl overflow-hidden flex flex-col min-h-[420px] ${
+          className={`lg:col-span-7 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col min-h-[420px] ${
             selectedPartyId ? 'flex' : 'hidden lg:flex'
           }`}
         >
           {!activePartySummary ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center space-y-2">
               <Wallet size={32} className="text-gray-600" />
-              <p className="text-sm font-medium text-gray-300">Select a party to view ledger</p>
-              <p className="text-xs text-gray-500 max-w-sm">
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Select a party to view ledger</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm">
                 Choose any customer, shopkeeper, or dealer on the left to add udhaar, receive partial payments, or send a WhatsApp reminder.
               </p>
             </div>
           ) : (
             <>
               {/* Party Header */}
-              <div className="p-3.5 border-b border-[#202533] space-y-3">
+              <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() => setSelectedPartyId(null)}
-                      className="lg:hidden mt-0.5 p-1.5 bg-[#0F1117] border border-[#202533] rounded-lg text-gray-300 hover:text-white cursor-pointer shrink-0"
+                      className="lg:hidden mt-0.5 p-1.5 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer shrink-0"
                       aria-label="Back to party list"
                     >
                       <ChevronLeft size={16} />
                     </button>
                     <div className="min-w-0">
-                      <h3 className="text-base font-bold text-white truncate">
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white truncate">
                         {activePartySummary.party.name}
                       </h3>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                         {activePartySummary.party.phone && (
                           <span className="inline-flex items-center gap-1 font-mono">
-                            <Phone size={11} className="text-gray-500" />
+                            <Phone size={11} className="text-slate-500 dark:text-slate-400" />
                             {activePartySummary.party.phone}
                           </span>
                         )}
                         {activePartySummary.party.shopName && (
                           <span className="inline-flex items-center gap-1">
-                            <Building2 size={11} className="text-gray-500" />
+                            <Building2 size={11} className="text-slate-500 dark:text-slate-400" />
                             {activePartySummary.party.shopName}
                           </span>
                         )}
                         {activePartySummary.party.dueDate && (
                           <span
                             className={`inline-flex items-center gap-1 font-mono ${
-                              activePartySummary.isOverdue ? 'text-rose-400 font-semibold' : 'text-gray-400'
+                              activePartySummary.isOverdue ? 'text-rose-700 dark:text-rose-400 font-semibold' : 'text-slate-500 dark:text-slate-400'
                             }`}
                           >
                             <Calendar size={11} />
@@ -775,7 +775,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openEditPartyModal(activePartySummary.party)}
-                      className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-lg text-gray-300 hover:text-white transition-colors cursor-pointer"
+                      className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                       title="Edit party details"
                     >
                       <Edit3 size={14} />
@@ -783,7 +783,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                     <button
                       type="button"
                       onClick={handlePrintStatement}
-                      className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-lg text-gray-300 hover:text-white transition-colors cursor-pointer"
+                      className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                       title="Print Khata statement"
                     >
                       <Printer size={14} />
@@ -792,7 +792,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmDeletePartyId(activePartySummary.party.id)}
-                        className="p-2 bg-[#0F1117] hover:bg-rose-500/15 border border-[#202533] rounded-lg text-gray-400 hover:text-rose-400 transition-colors cursor-pointer"
+                        className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
                         title="Delete account (Owner only)"
                       >
                         <Trash2 size={14} />
@@ -803,7 +803,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
 
                 {/* Inline Confirm Delete Party */}
                 {isAdmin && confirmDeletePartyId === activePartySummary.party.id && (
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs">
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 rounded-lg text-xs">
                     <span className="text-rose-200">
                       Delete {activePartySummary.party.name} and all {activePartySummary.entryCount} entries?
                     </span>
@@ -811,7 +811,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmDeletePartyId(null)}
-                        className="px-2.5 py-1 bg-[#0F1117] text-gray-300 rounded-md cursor-pointer"
+                        className="px-2.5 py-1 bg-slate-100/80 dark:bg-[#090D16] text-slate-700 dark:text-slate-300 rounded-md cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -835,14 +835,14 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                   <div className="flex items-center gap-4 text-xs">
                     <div>
-                      <div className="text-gray-400">Net Balance</div>
+                      <div className="text-slate-500 dark:text-slate-400">Net Balance</div>
                       <div
                         className={`text-xl font-bold font-mono tabular-nums ${
                           activePartySummary.balance > 0
-                            ? 'text-rose-400'
+                            ? 'text-rose-700 dark:text-rose-400'
                             : activePartySummary.balance < 0
-                            ? 'text-[#2DD4BF]'
-                            : 'text-emerald-400'
+                            ? 'text-teal-700 dark:text-teal-300'
+                            : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
                         ₹{Math.abs(activePartySummary.balance).toLocaleString('en-IN')}{' '}
@@ -855,8 +855,8 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="h-8 w-px bg-[#202533]" />
-                    <div className="text-[11px] text-gray-400 space-y-0.5 font-mono tabular-nums">
+                    <div className="h-8 w-px bg-slate-100 dark:bg-slate-800" />
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5 font-mono tabular-nums">
                       <div>Udhaar: ₹{activePartySummary.totalUdhaar.toLocaleString('en-IN')}</div>
                       <div>Paid: ₹{activePartySummary.totalPaid.toLocaleString('en-IN')}</div>
                     </div>
@@ -866,7 +866,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openEntryModal('udhaar')}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <ArrowUpRight size={14} />
                       <span>Give Udhaar</span>
@@ -874,7 +874,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openEntryModal('payment')}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <ArrowDownLeft size={14} />
                       <span>Receive Payment</span>
@@ -894,12 +894,12 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
               {/* Statement Table */}
               <div className="flex-1 overflow-x-auto max-h-[430px] overflow-y-auto">
                 {activePartyStatement.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-gray-500">
+                  <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
                     No udhaar or payment entries yet. Use "Give Udhaar" or "Receive Payment" above.
                   </div>
                 ) : (
                   <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 bg-[#0F1117] border-b border-[#202533] text-[11px] text-gray-400">
+                    <thead className="sticky top-0 bg-slate-100/80 dark:bg-[#090D16] border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
                       <tr>
                         <th className="py-2.5 px-3 font-medium">Date & Details</th>
                         <th className="py-2.5 px-3 font-medium text-right">Udhaar</th>
@@ -908,24 +908,24 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                         {isAdmin && <th className="py-2.5 px-2 w-9"></th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#202533]/80 text-xs">
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
                       {activePartyStatement.map((entry) => (
-                        <tr key={entry.id} className="hover:bg-[#202533]/30">
+                        <tr key={entry.id} className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                           <td className="py-2.5 px-3">
-                            <div className="font-medium text-gray-200">{entry.description}</div>
-                            <div className="text-[11px] text-gray-500 font-mono">
+                            <div className="font-medium text-slate-800 dark:text-slate-100">{entry.description}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
                               {formatDateTime(entry.date)}
                               {entry.paymentMode ? ` · ${entry.paymentMode}` : ''}
                               {entry.recordedBy ? ` · ${entry.recordedBy}` : ''}
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-rose-400">
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-rose-700 dark:text-rose-400">
                             {entry.entryType === 'udhaar' ? `₹${entry.amount.toLocaleString('en-IN')}` : '—'}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-emerald-400">
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                             {entry.entryType === 'payment' ? `₹${entry.amount.toLocaleString('en-IN')}` : '—'}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-gray-300">
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                             ₹{entry.runningBalance.toLocaleString('en-IN')}
                           </td>
                           {isAdmin && (
@@ -946,7 +946,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteEntryId(entry.id)}
-                                  className="p-1 text-gray-500 hover:text-rose-400 cursor-pointer"
+                                  className="p-1 text-slate-500 dark:text-slate-400 hover:text-rose-400 cursor-pointer"
                                   title="Delete entry"
                                 >
                                   <Trash2 size={13} />
@@ -968,15 +968,15 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
       {/* ADD / EDIT PARTY MODAL */}
       {showPartyModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="bg-[#0F1117] border border-[#202533] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl">
-            <div className="px-4 py-3 border-b border-[#202533] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
+          <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {editingParty ? 'Edit Khata Account' : 'New Khata Party'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowPartyModal(false)}
-                className="p-1 text-gray-400 hover:text-white cursor-pointer"
+                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <X size={16} />
               </button>
@@ -984,34 +984,34 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
 
             <form onSubmit={handleSaveParty} className="p-4 space-y-3 text-xs">
               <div>
-                <label className="block text-gray-400 mb-1">Full Name *</label>
+                <label className="block text-slate-500 dark:text-slate-400 mb-1">Full Name *</label>
                 <input
                   type="text"
                   required
                   value={partyName}
                   onChange={(e) => setPartyName(e.target.value)}
                   placeholder="e.g. Suresh Verma"
-                  className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-gray-400 mb-1">Mobile / WhatsApp</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Mobile / WhatsApp</label>
                   <input
                     type="tel"
                     value={partyPhone}
                     onChange={(e) => setPartyPhone(e.target.value)}
                     placeholder="10-digit number"
-                    className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-gray-400 mb-1">Account Type</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Account Type</label>
                   <select
                     value={partyType}
                     onChange={(e) => setPartyType(e.target.value as KhataPartyType)}
-                    className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   >
                     <option value="customer">Customer</option>
                     <option value="shopkeeper">Other Shopkeeper</option>
@@ -1022,45 +1022,45 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-gray-400 mb-1">Shop / Business Name</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Shop / Business Name</label>
                   <input
                     type="text"
                     value={partyShopName}
                     onChange={(e) => setPartyShopName(e.target.value)}
                     placeholder="Optional"
-                    className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-gray-400 mb-1">Promised Due Date</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Promised Due Date</label>
                   <input
                     type="date"
                     value={partyDueDate}
                     onChange={(e) => setPartyDueDate(e.target.value)}
-                    className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-gray-400 mb-1">Address / Notes</label>
+                <label className="block text-slate-500 dark:text-slate-400 mb-1">Address / Notes</label>
                 <input
                   type="text"
                   value={partyAddress}
                   onChange={(e) => setPartyAddress(e.target.value)}
                   placeholder="Area, landmark, or remark"
-                  className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                 />
               </div>
 
               {!editingParty && (
-                <div className="pt-2 border-t border-[#202533] space-y-2.5">
-                  <div className="text-[11px] font-semibold text-gray-300">
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                     Opening Udhaar (Optional)
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-gray-400 mb-1">Amount (₹)</label>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">Amount (₹)</label>
                       <input
                         type="number"
                         min="0"
@@ -1068,17 +1068,17 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                         value={openingAmount}
                         onChange={(e) => setOpeningAmount(e.target.value)}
                         placeholder="0"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-[#5B8DEF]"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                       />
                     </div>
                     <div>
-                      <label className="block text-gray-400 mb-1">Item / Reason</label>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">Item / Reason</label>
                       <input
                         type="text"
                         value={openingDesc}
                         onChange={(e) => setOpeningDesc(e.target.value)}
                         placeholder="e.g. Folder + Charger"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                       />
                     </div>
                   </div>
@@ -1089,13 +1089,13 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowPartyModal(false)}
-                  className="px-4 py-2 bg-[#171A24] border border-[#202533] text-gray-300 rounded-lg cursor-pointer"
+                  className="px-4 py-2 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#5B8DEF] hover:bg-[#4A7CE0] text-[#0F1117] font-bold rounded-lg cursor-pointer"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg cursor-pointer"
                 >
                   {editingParty ? 'Save Changes' : 'Create Account'}
                 </button>
@@ -1108,9 +1108,9 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
       {/* GIVE UDHAAR / RECEIVE PAYMENT MODAL */}
       {entryModalMode && activePartySummary && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="bg-[#0F1117] border border-[#202533] rounded-2xl w-full max-w-md shadow-2xl">
-            <div className="px-4 py-3 border-b border-[#202533] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
+          <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {entryModalMode === 'payment'
                   ? `Receive Payment — ${activePartySummary.party.name}`
                   : `Give Udhaar — ${activePartySummary.party.name}`}
@@ -1118,22 +1118,22 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
               <button
                 type="button"
                 onClick={() => setEntryModalMode(null)}
-                className="p-1 text-gray-400 hover:text-white cursor-pointer"
+                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
             <form onSubmit={handleSaveEntry} className="p-4 space-y-3.5 text-xs">
-              <div className="flex items-center justify-between px-3 py-2 bg-[#171A24] border border-[#202533] rounded-lg">
-                <span className="text-gray-400">Current Pending Balance</span>
-                <span className="font-mono font-bold tabular-nums text-white">
+              <div className="flex items-center justify-between px-3 py-2 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg">
+                <span className="text-slate-500 dark:text-slate-400">Current Pending Balance</span>
+                <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                   ₹{activePartySummary.balance.toLocaleString('en-IN')}
                 </span>
               </div>
 
               <div>
-                <label className="block text-gray-400 mb-1">
+                <label className="block text-slate-500 dark:text-slate-400 mb-1">
                   {entryModalMode === 'payment' ? 'Amount Received (Partial or Full) *' : 'Udhaar Amount (₹) *'}
                 </label>
                 <input
@@ -1145,7 +1145,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                   value={entryAmount}
                   onChange={(e) => setEntryAmount(e.target.value)}
                   placeholder="Enter amount in ₹"
-                  className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2.5 text-base font-mono font-bold text-white focus:outline-none focus:border-[#5B8DEF]"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2.5 text-base font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                 />
                 {entryModalMode === 'payment' && activePartySummary.balance > 0 && (
                   <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
@@ -1159,7 +1159,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                         key={preset.label}
                         type="button"
                         onClick={() => setEntryAmount(String(preset.val))}
-                        className="px-2 py-1 bg-[#171A24] hover:bg-[#202533] border border-[#202533] rounded text-[11px] font-mono text-gray-300 cursor-pointer"
+                        className="px-2 py-1 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded text-[11px] font-mono text-slate-700 dark:text-slate-300 cursor-pointer"
                       >
                         {preset.label}
                       </button>
@@ -1170,7 +1170,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
 
               {entryModalMode === 'payment' && (
                 <div>
-                  <label className="block text-gray-400 mb-1">Payment Mode</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Payment Mode</label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                     {(['Cash', 'UPI', 'Bank Transfer', 'Card'] as KhataPaymentMode[]).map((mode) => (
                       <button
@@ -1179,15 +1179,15 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                         onClick={() => setEntryMode(mode)}
                         className={`py-2 px-2 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
                           entryMode === mode
-                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                            : 'bg-[#171A24] border-[#202533] text-gray-400 hover:text-white'
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         {mode}
                       </button>
                     ))}
                   </div>
-                  <p className="mt-1 text-[11px] text-gray-500">
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                     Cash payments automatically add to Today's Daily Galla drawer balance.
                   </p>
                 </div>
@@ -1195,7 +1195,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-gray-400 mb-1">Details / Item Note</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Details / Item Note</label>
                   <input
                     type="text"
                     value={entryDesc}
@@ -1203,16 +1203,16 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                     placeholder={
                       entryModalMode === 'payment' ? 'e.g. Part cash received' : 'e.g. Vivo Y20 Display'
                     }
-                    className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-gray-400 mb-1">Entry Date</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Entry Date</label>
                   <input
                     type="date"
                     value={entryDate}
                     onChange={(e) => setEntryDate(e.target.value)}
-                    className="w-full bg-[#171A24] border border-[#202533] rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
               </div>
@@ -1221,7 +1221,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setEntryModalMode(null)}
-                  className="px-4 py-2 bg-[#171A24] border border-[#202533] text-gray-300 rounded-lg cursor-pointer"
+                  className="px-4 py-2 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -1244,28 +1244,28 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
       {/* WHATSAPP REMINDER MODAL */}
       {showReminderModal && activePartySummary && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="bg-[#0F1117] border border-[#202533] rounded-2xl w-full max-w-md shadow-2xl">
-            <div className="px-4 py-3 border-b border-[#202533] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+          <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <MessageCircle size={15} className="text-[#25D366]" />
                 <span>WhatsApp Payment Reminder</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setShowReminderModal(false)}
-                className="p-1 text-gray-400 hover:text-white cursor-pointer"
+                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
             <div className="p-4 space-y-3 text-xs">
-              <div className="text-gray-400">
-                Sending to <span className="text-white font-semibold">{activePartySummary.party.name}</span>
+              <div className="text-slate-500 dark:text-slate-400">
+                Sending to <span className="text-slate-900 dark:text-white font-semibold">{activePartySummary.party.name}</span>
                 {activePartySummary.party.phone ? (
-                  <span className="font-mono text-gray-300"> ({activePartySummary.party.phone})</span>
+                  <span className="font-mono text-slate-700 dark:text-slate-300"> ({activePartySummary.party.phone})</span>
                 ) : (
-                  <span className="text-amber-400"> (No mobile saved — WhatsApp will ask to pick contact)</span>
+                  <span className="text-amber-700 dark:text-amber-400"> (No mobile saved — WhatsApp will ask to pick contact)</span>
                 )}
               </div>
 
@@ -1273,16 +1273,16 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                 rows={7}
                 value={reminderText}
                 onChange={(e) => setReminderText(e.target.value)}
-                className="w-full bg-[#171A24] border border-[#202533] rounded-xl p-3 text-xs text-gray-100 leading-relaxed focus:outline-none focus:border-[#25D366]"
+                className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs text-slate-800 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-[#25D366]"
               />
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <button
                   type="button"
                   onClick={handleCopyReminder}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-[#171A24] hover:bg-[#202533] border border-[#202533] text-gray-200 rounded-lg cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 rounded-lg cursor-pointer"
                 >
-                  {copiedReminder ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  {copiedReminder ? <Check size={14} className="text-emerald-700 dark:text-emerald-400" /> : <Copy size={14} />}
                   <span>{copiedReminder ? 'Copied' : 'Copy Text'}</span>
                 </button>
 

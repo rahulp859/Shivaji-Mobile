@@ -1120,25 +1120,25 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {/* TOP HERO & POLICE REGISTER HEADER BANNER */}
       {/* ========================================================================= */}
-      <div className="bg-gradient-to-r from-[#171A24] via-[#1C2230] to-[#171A24] border border-[#2DD4BF]/30 p-5 rounded-3xl shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-[#2DD4BF]/5 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
+      <div className="bg-white dark:bg-gradient-to-r dark:from-[#111827] dark:via-[#162033] dark:to-[#111827] shadow-xs dark:shadow-xl border border-teal-200 dark:border-teal-500/40 p-5 rounded-3xl shadow-xl relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-96 h-96 bg-teal-50 dark:bg-teal-500/15 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20"></div>
 
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 relative z-10">
           <div>
             <div className="flex items-center gap-2.5 mb-1.5">
-              <div className="p-2 bg-[#2DD4BF]/15 border border-[#2DD4BF]/40 rounded-xl text-[#2DD4BF] shadow-sm">
+              <div className="p-2 bg-teal-50 dark:bg-teal-500/15 border border-teal-200 dark:border-teal-500/40 rounded-xl text-teal-700 dark:text-teal-300 shadow-sm">
                 <ShieldCheck size={24} />
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h1 className="text-xl font-extrabold text-white tracking-wide">
+                  <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-wide">
                     Software & FRP Register
                   </h1>
-                  <span className="bg-[#2DD4BF]/15 border border-[#2DD4BF]/40 text-[#2DD4BF] text-[10px] font-mono px-2 py-0.5 rounded-full font-bold uppercase">
+                  <span className="bg-teal-50 dark:bg-teal-500/15 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold uppercase">
                     POLICE RECORD READY
                   </span>
                 </div>
-                <p className="text-xs text-gray-400 font-medium">
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                   सॉफ्टवेयर अनलॉकिंग, IMEI रिकॉर्ड, आधार सत्यापन एवं ग्राहक सुरक्षा शपथ-पत्र रजिस्टर
                 </p>
               </div>
@@ -1149,34 +1149,34 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               onClick={() => setIsLegalHelpOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
               title="Police rules and legal guidelines"
             >
-              <HelpCircle size={14} className="text-[#5B8DEF]" />
+              <HelpCircle size={14} className="text-blue-600 dark:text-blue-400" />
               <span>LEGAL RULES</span>
             </button>
 
             <button
               onClick={() => setIsExportModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
               title="Export complete register to CSV/Excel"
             >
-              <Download size={14} className="text-emerald-400" />
+              <Download size={14} className="text-emerald-700 dark:text-emerald-400" />
               <span>EXCEL EXPORT</span>
             </button>
 
             <button
               onClick={() => setIsPrintAllOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
               title="Print register book"
             >
-              <Printer size={14} className="text-[#5B8DEF]" />
+              <Printer size={14} className="text-blue-600 dark:text-blue-400" />
               <span>PRINT REGISTER</span>
             </button>
 
             <button
               onClick={handleOpenNewEntry}
-              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] hover:from-[#2DD4BF]/90 hover:to-[#0ea5e9]/90 text-[#0F1117] font-bold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/20 transition-all active:scale-95 cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-bold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/20 transition-all active:scale-95 cursor-pointer"
             >
               <Plus size={16} className="stroke-[3]" />
               <span>+ NEW FRP / UNLOCK ENTRY</span>
@@ -1185,19 +1185,19 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
         </div>
 
         {/* 3-LAYER SECURITY CONTROLS BAR */}
-        <div className="mt-4 pt-3 border-t border-[#202533] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-[#0B0E17]/80 p-3 rounded-2xl border">
+        <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-[#0B0E17]/80 p-3 rounded-2xl border">
           <div className="flex flex-wrap items-center gap-3">
             {/* Active User Role Selector */}
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono uppercase text-gray-400 font-bold flex items-center gap-1">
-                <Key size={12} className="text-[#2DD4BF]" />
+              <span className="text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 font-bold flex items-center gap-1">
+                <Key size={12} className="text-teal-700 dark:text-teal-300" />
                 Role:
               </span>
               {isAdmin ? (
                 <select
                   value={currentUserRole}
                   onChange={(e) => handleRoleChange(e.target.value as AppUserRole)}
-                  className="bg-[#171A24] border border-[#2DD4BF]/40 text-xs font-mono text-white px-2.5 py-1 rounded-lg focus:outline-none focus:border-[#2DD4BF] cursor-pointer"
+                  className="bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 text-xs font-mono text-slate-900 dark:text-white px-2.5 py-1 rounded-lg focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 cursor-pointer"
                 >
                   <option value="ADMIN">👑 Owner / Admin (Full Access)</option>
                   <option value="MANAGER">👔 Manager (Show on Click)</option>
@@ -1205,14 +1205,14 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   <option value="VIEWER">👁️ Viewer (Read Only Masked)</option>
                 </select>
               ) : (
-                <span className="bg-[#171A24] border border-[#202533] text-xs font-mono text-sky-300 px-2.5 py-1 rounded-lg">
+                <span className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-xs font-mono text-sky-700 dark:text-sky-300 px-2.5 py-1 rounded-lg">
                   👷 Staff (Masked Only • Owner PIN Required to Elevate)
                 </span>
               )}
             </div>
 
             {/* Privacy Protection Badge */}
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-lg text-[10px] font-mono">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 rounded-lg text-[10px] font-mono">
               <Lock size={11} />
               <span>Layer 1: Visual Masking Active (Aadhaar & IMEI Protected)</span>
             </div>
@@ -1223,7 +1223,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             {isMasterRevealed ? (
               <button
                 onClick={toggleMasterReveal}
-                className="flex items-center gap-2 px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-xs font-mono font-bold rounded-lg transition-all cursor-pointer shadow-sm animate-pulse"
+                className="flex items-center gap-2 px-3 py-1 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-mono font-bold rounded-lg transition-all cursor-pointer shadow-sm animate-pulse"
                 title="Click to re-lock sensitive numbers immediately"
               >
                 <Timer size={13} />
@@ -1232,10 +1232,10 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             ) : (
               <button
                 onClick={toggleMasterReveal}
-                className="flex items-center gap-1.5 px-3 py-1 bg-[#171A24] hover:bg-[#202533] border border-[#202533] hover:border-[#2DD4BF]/50 text-gray-300 hover:text-white text-xs font-mono rounded-lg transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 hover:border-[#2DD4BF]/50 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-mono rounded-lg transition-all cursor-pointer"
                 title="Temporarily show full Aadhaar and IMEI for 10 seconds"
               >
-                <Eye size={13} className="text-[#2DD4BF]" />
+                <Eye size={13} className="text-teal-700 dark:text-teal-300" />
                 <span>👁 Reveal All (10s Auto-Lock)</span>
               </button>
             )}
@@ -1244,39 +1244,39 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
         {/* 4 Highlight Metric Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">
-          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
-            <span className="text-[10px] font-mono text-gray-500 uppercase">Total Unlocks (कुल कार्य)</span>
+          <div className="bg-slate-50/95 dark:bg-[#090D16]/90 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase">Total Unlocks (कुल कार्य)</span>
             <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-lg font-black text-white font-mono">{stats.totalCount}</span>
-              <span className="text-[10px] font-mono text-[#2DD4BF] font-semibold">({stats.todayCount} Today)</span>
+              <span className="text-lg font-black text-slate-900 dark:text-white font-mono">{stats.totalCount}</span>
+              <span className="text-[10px] font-mono text-teal-700 dark:text-teal-300 font-semibold">({stats.todayCount} Today)</span>
             </div>
           </div>
 
-          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
-            <span className="text-[10px] font-mono text-gray-500 uppercase">Direct Customers / Shops</span>
+          <div className="bg-slate-50/95 dark:bg-[#090D16]/90 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase">Direct Customers / Shops</span>
             <div className="flex items-baseline gap-1.5 mt-0.5">
-              <span className="text-lg font-black text-[#5B8DEF] font-mono">{stats.directCount}</span>
-              <span className="text-xs text-gray-500">cust</span>
+              <span className="text-lg font-black text-blue-600 dark:text-blue-400 font-mono">{stats.directCount}</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">cust</span>
               <span className="text-gray-600">/</span>
-              <span className="text-lg font-black text-purple-400 font-mono">{stats.shopCount}</span>
-              <span className="text-xs text-gray-500">shops</span>
+              <span className="text-lg font-black text-purple-700 dark:text-purple-400 font-mono">{stats.shopCount}</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">shops</span>
             </div>
           </div>
 
-          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
-            <span className="text-[10px] font-mono text-gray-500 uppercase">Total Software Rev (कमाई)</span>
+          <div className="bg-slate-50/95 dark:bg-[#090D16]/90 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase">Total Software Rev (कमाई)</span>
             <div className="mt-0.5">
-              <span className="text-lg font-black text-emerald-400 font-mono">{formatCurrency(stats.totalRev)}</span>
+              <span className="text-lg font-black text-emerald-700 dark:text-emerald-400 font-mono">{formatCurrency(stats.totalRev)}</span>
             </div>
           </div>
 
-          <div className="bg-[#0F1117]/80 border border-[#202533] p-3 rounded-2xl">
-            <span className="text-[10px] font-mono text-gray-500 uppercase">Suspicious / Flagged</span>
+          <div className="bg-slate-50/95 dark:bg-[#090D16]/90 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl">
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase">Suspicious / Flagged</span>
             <div className="mt-0.5 flex items-center gap-1.5">
-              <span className={`text-lg font-black font-mono ${stats.suspiciousCount > 0 ? 'text-rose-400' : 'text-gray-400'}`}>
+              <span className={`text-lg font-black font-mono ${stats.suspiciousCount > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
                 {stats.suspiciousCount}
               </span>
-              <span className="text-[10px] font-mono text-gray-500">({stats.suspiciousCount === 0 ? 'All Safe' : 'Alert'})</span>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">({stats.suspiciousCount === 0 ? 'All Safe' : 'Alert'})</span>
             </div>
           </div>
         </div>
@@ -1284,16 +1284,16 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
       {/* STATUS & FEEDBACK NOTIFICATION BANNER */}
       {statusMessage && (
-        <div className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 shadow-lg animate-in fade-in duration-150">
+        <div className="bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 shadow-lg animate-in fade-in duration-150">
           <div className="flex items-center gap-2.5 text-xs font-mono font-semibold">
-            <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
+            <CheckCircle2 size={18} className="text-emerald-700 dark:text-emerald-400 shrink-0" />
             <span>{statusMessage}</span>
           </div>
           <div className="flex items-center gap-2">
             {justSavedRecord && (
               <button
                 onClick={() => setSelectedRecordForPrint(justSavedRecord)}
-                className="px-3 py-1 bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-500/50 text-emerald-200 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
+                className="px-3 py-1 bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-200 dark:border-emerald-500/35 text-emerald-200 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer"
               >
                 <Printer size={13} />
                 <span>Print Slip</span>
@@ -1304,7 +1304,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 setStatusMessage(null);
                 setJustSavedRecord(null);
               }}
-              className="p-1 hover:bg-emerald-500/20 text-emerald-400 rounded-lg"
+              className="p-1 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400 rounded-lg"
             >
               <X size={15} />
             </button>
@@ -1315,22 +1315,22 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {/* SEARCH & FILTER BAR */}
       {/* ========================================================================= */}
-      <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl space-y-3">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-3">
         <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
           {/* Main Police Query Search Input */}
           <div className="relative flex-1">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#2DD4BF]" />
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-teal-700 dark:text-teal-300" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="🔍 Search by full/last-4 IMEI, Customer Name, Mobile, Aadhaar, Model, Shop Name, Token..."
-              className="w-full bg-[#0F1117] border border-[#2DD4BF]/40 rounded-xl pl-10 pr-10 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#2DD4BF] focus:ring-1 focus:ring-[#2DD4BF]/50"
+              className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-teal-200 dark:border-teal-500/40 rounded-xl pl-10 pr-10 py-2.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 focus:ring-1 focus:ring-[#2DD4BF]/50"
             />
             {searchTerm && (
               <button
                 onClick={() => setSearchTerm('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white text-xs cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs cursor-pointer"
               >
                 ✕
               </button>
@@ -1343,7 +1343,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             <select
               value={selectedSource}
               onChange={(e) => setSelectedSource(e.target.value)}
-              className="bg-[#0F1117] border border-[#202533] text-gray-300 text-xs px-3 py-2.5 rounded-xl font-mono focus:outline-none focus:border-[#5B8DEF]"
+              className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs px-3 py-2.5 rounded-xl font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
             >
               <option value="all">All Sources (सभी ग्राहक/दुकानदार)</option>
               <option value="direct_customer">Direct Customer (सीधा ग्राहक)</option>
@@ -1354,7 +1354,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             <select
               value={selectedBrand}
               onChange={(e) => setSelectedBrand(e.target.value)}
-              className="bg-[#0F1117] border border-[#202533] text-gray-300 text-xs px-3 py-2.5 rounded-xl font-mono focus:outline-none focus:border-[#5B8DEF]"
+              className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs px-3 py-2.5 rounded-xl font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
             >
               <option value="all">All Brands (सभी ब्रांड)</option>
               {COMMON_BRANDS.map(b => (
@@ -1363,13 +1363,13 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             </select>
 
             {/* Date filter */}
-            <div className="flex bg-[#0F1117] border border-[#202533] p-1 rounded-xl">
+            <div className="flex bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-1 rounded-xl">
               {(['all', 'today', 'week', 'month'] as const).map((d) => (
                 <button
                   key={d}
                   onClick={() => setDateFilter(d)}
                   className={`px-2.5 py-1 text-[10px] font-mono uppercase rounded-lg transition-colors cursor-pointer ${
-                    dateFilter === d ? 'bg-[#2DD4BF] text-[#0F1117] font-bold' : 'text-gray-400 hover:text-white'
+                    dateFilter === d ? 'bg-teal-600 text-white font-bold' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {d}
@@ -1380,12 +1380,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
         </div>
 
         {/* Quick Result Counter */}
-        <div className="flex items-center justify-between text-[11px] text-gray-400 font-mono px-1">
+        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono px-1">
           <span>
-            Showing <strong className="text-white">{filteredRecords.length}</strong> of {frpRecords.length} Police Verification Records
+            Showing <strong className="text-slate-900 dark:text-white">{filteredRecords.length}</strong> of {frpRecords.length} Police Verification Records
           </span>
           {searchTerm && (
-            <span className="text-[#2DD4BF]">
+            <span className="text-teal-700 dark:text-teal-300">
               Filter active: "{searchTerm}" (Matches raw database and masked values)
             </span>
           )}
@@ -1396,18 +1396,18 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* RECORD LIST & POLICE TABLE */}
       {/* ========================================================================= */}
       {filteredRecords.length === 0 ? (
-        <div className="bg-[#171A24] border border-[#202533] p-12 rounded-2xl text-center space-y-3">
-          <div className="w-14 h-14 mx-auto bg-[#2DD4BF]/10 text-[#2DD4BF] rounded-full flex items-center justify-center">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-12 rounded-2xl text-center space-y-3">
+          <div className="w-14 h-14 mx-auto bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 rounded-full flex items-center justify-center">
             <ShieldCheck size={28} />
           </div>
-          <h3 className="text-base font-bold text-white">No FRP / Unlocking Records Found</h3>
-          <p className="text-xs text-gray-400 max-w-md mx-auto">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">No FRP / Unlocking Records Found</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {searchTerm ? `No matching records found for "${searchTerm}". Try searching by customer name, last 4 IMEI digits, or phone.` : 'Click "+ NEW FRP / UNLOCK ENTRY" above to create your first secure unlocking record!'}
           </p>
           {!searchTerm && (
             <button
               onClick={handleOpenNewEntry}
-              className="mt-2 px-4 py-2 bg-[#2DD4BF] text-[#0F1117] text-xs font-mono font-bold rounded-xl hover:bg-[#2DD4BF]/90 cursor-pointer"
+              className="mt-2 px-4 py-2 bg-teal-600 text-white text-xs font-mono font-bold rounded-xl hover:bg-[#2DD4BF]/90 cursor-pointer"
             >
               + Create First Entry
             </button>
@@ -1443,15 +1443,15 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             return (
               <div
                 key={record.id}
-                className="bg-[#171A24] hover:bg-[#1A1E2B] border border-[#202533] hover:border-[#2DD4BF]/40 p-4 rounded-2xl transition-all shadow-md group"
+                className="bg-white dark:bg-[#111827] hover:bg-[#1A1E2B] border border-slate-200 dark:border-slate-800 hover:border-[#2DD4BF]/40 p-4 rounded-2xl transition-all shadow-md group"
               >
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   {/* Left Identity Details */}
                   <div className="flex items-start gap-3.5 min-w-0 flex-1">
                     {/* Token Badge */}
-                    <div className="shrink-0 flex flex-col items-center justify-center w-16 bg-[#0F1117] border border-[#202533] p-2 rounded-xl text-center">
-                      <span className="text-[9px] font-mono text-gray-500 uppercase">TOKEN</span>
-                      <span className="text-xs font-black font-mono text-[#2DD4BF]">{record.tokenNo}</span>
+                    <div className="shrink-0 flex flex-col items-center justify-center w-16 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-2 rounded-xl text-center">
+                      <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 uppercase">TOKEN</span>
+                      <span className="text-xs font-black font-mono text-teal-700 dark:text-teal-300">{record.tokenNo}</span>
                       <span className="text-[8px] font-mono text-gray-600 mt-1">
                         {new Date(record.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
                       </span>
@@ -1461,15 +1461,15 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     <div className="space-y-1.5 min-w-0 flex-1">
                       {/* Line 1: Customer Name & Source */}
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-white truncate">{record.customerName}</span>
+                        <span className="text-sm font-bold text-slate-900 dark:text-white truncate">{record.customerName}</span>
                         
                         {record.customerType === 'other_shop' ? (
-                          <span className="flex items-center gap-1 bg-purple-500/15 border border-purple-500/40 text-purple-300 text-[9px] font-mono px-2 py-0.5 rounded-md font-bold">
+                          <span className="flex items-center gap-1 bg-purple-50 dark:bg-purple-500/15 border border-purple-200 dark:border-purple-500/35 text-purple-700 dark:text-purple-300 text-[9px] font-mono px-2 py-0.5 rounded-md font-bold">
                             <Building2 size={10} />
                             {record.shopName || 'Shop / Dealer'}
                           </span>
                         ) : (
-                          <span className="flex items-center gap-1 bg-[#5B8DEF]/15 border border-[#5B8DEF]/40 text-[#5B8DEF] text-[9px] font-mono px-2 py-0.5 rounded-md font-bold">
+                          <span className="flex items-center gap-1 bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 text-[9px] font-mono px-2 py-0.5 rounded-md font-bold">
                             <UserCheck size={10} />
                             Direct Customer
                           </span>
@@ -1477,16 +1477,16 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                         {/* Customer / Dealer Mobile with Show/Hide Control */}
                         {(record.customerMobile || record.shopkeeperMobile) && (
-                          <div className="flex items-center gap-1 bg-[#0F1117] px-2 py-0.5 rounded border border-[#202533] text-xs font-mono">
-                            <Phone size={11} className="text-gray-500" />
-                            <span className="text-gray-300">
+                          <div className="flex items-center gap-1 bg-slate-100/80 dark:bg-[#090D16] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 text-xs font-mono">
+                            <Phone size={11} className="text-slate-500 dark:text-slate-400" />
+                            <span className="text-slate-700 dark:text-slate-300">
                               {isMobileRevealed
                                 ? record.customerMobile || record.shopkeeperMobile
                                 : maskMobile(record.customerMobile || record.shopkeeperMobile || '')}
                             </span>
                             <button
                               onClick={() => toggleFieldReveal(mobileKey, 'mobile')}
-                              className="text-gray-500 hover:text-[#2DD4BF] ml-1 cursor-pointer"
+                              className="text-slate-500 dark:text-slate-400 hover:text-[#2DD4BF] ml-1 cursor-pointer"
                               title={isMobileRevealed ? 'Hide mobile' : 'Show full mobile (10s)'}
                             >
                               {isMobileRevealed ? <EyeOff size={11} /> : <Eye size={11} />}
@@ -1498,20 +1498,20 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         {displayedAadhar && (
                           <div className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono transition-all ${
                             isAadharRevealed 
-                              ? 'bg-blue-500/20 border-blue-500/50 text-blue-200' 
-                              : 'bg-[#0F1117] border-[#202533] text-gray-400'
+                              ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/35 text-blue-200' 
+                              : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
                           }`}>
                             <span>🆔 Aadhaar:</span>
-                            <strong className="text-gray-200 tracking-wider">{displayedAadhar}</strong>
+                            <strong className="text-slate-800 dark:text-slate-100 tracking-wider">{displayedAadhar}</strong>
                             <button
                               onClick={() => toggleFieldReveal(aadharKey, 'aadhaar')}
-                              className="text-gray-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
+                              className="text-slate-500 dark:text-slate-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
                               title={isAadharRevealed ? 'Hide Aadhaar' : 'Show full Aadhaar (10s)'}
                             >
                               {isAadharRevealed ? (
                                 <>
                                   <EyeOff size={11} />
-                                  <span className="text-[8px] text-amber-400 font-bold">{aadharRemaining}s</span>
+                                  <span className="text-[8px] text-amber-700 dark:text-amber-400 font-bold">{aadharRemaining}s</span>
                                 </>
                               ) : (
                                 <Eye size={11} />
@@ -1523,17 +1523,17 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                       {/* Line 2: Device Model, Baseband & Work Type */}
                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-bold text-[#2DD4BF] flex items-center gap-1">
+                        <span className="font-bold text-teal-700 dark:text-teal-300 flex items-center gap-1">
                           <Smartphone size={13} />
                           {record.mobileBrand} {record.modelName}
                         </span>
 
-                        <span className="bg-[#0F1117] text-gray-300 font-mono text-[10px] px-2 py-0.5 rounded border border-[#202533]">
+                        <span className="bg-slate-100/80 dark:bg-[#090D16] text-slate-700 dark:text-slate-300 font-mono text-[10px] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800">
                           🔧 {record.workType}
                         </span>
 
                         {record.basebandVersion && (
-                          <span className="text-[10px] font-mono text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                          <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-500/35">
                             Baseband: {record.basebandVersion}
                           </span>
                         )}
@@ -1554,7 +1554,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                         {/* Attached Document Photo Badge */}
                         {record.customerPhotoUrl && (
-                          <span className="text-[9px] font-mono px-2 py-0.5 rounded border bg-cyan-500/15 border-cyan-500/35 text-cyan-300 flex items-center gap-1">
+                          <span className="text-[9px] font-mono px-2 py-0.5 rounded border bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200 dark:border-cyan-500/35 text-cyan-700 dark:text-cyan-300 flex items-center gap-1">
                             <ImageIcon size={10} />
                             <span>Doc JPEG Attached</span>
                           </span>
@@ -1565,21 +1565,21 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono pt-0.5">
                         <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded border transition-all ${
                           isImei1Revealed 
-                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold' 
-                            : 'bg-[#0F1117] text-gray-300 border-[#202533]'
+                            ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/60 font-bold' 
+                            : 'bg-slate-100/80 dark:bg-[#090D16] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
                         }`}>
-                          <Hash size={10} className="text-gray-500" />
+                          <Hash size={10} className="text-slate-500 dark:text-slate-400" />
                           <span>IMEI 1:</span>
-                          <strong className="text-white tracking-wider">{displayedImei1}</strong>
+                          <strong className="text-slate-900 dark:text-white tracking-wider">{displayedImei1}</strong>
                           <button
                             onClick={() => toggleFieldReveal(imei1Key, 'imei')}
-                            className="text-gray-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
+                            className="text-slate-500 dark:text-slate-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
                             title={isImei1Revealed ? 'Hide IMEI' : 'Show full 15-digit IMEI (10s)'}
                           >
                             {isImei1Revealed ? (
                               <>
                                 <EyeOff size={11} />
-                                <span className="text-[8px] text-amber-400 font-bold">{imei1Remaining}s</span>
+                                <span className="text-[8px] text-amber-700 dark:text-amber-400 font-bold">{imei1Remaining}s</span>
                               </>
                             ) : (
                               <Eye size={11} />
@@ -1590,21 +1590,21 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         {displayedImei2 && (
                           <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded border transition-all ${
                             isImei2Revealed 
-                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold' 
-                              : 'bg-[#0F1117] text-gray-300 border-[#202533]'
+                              ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/60 font-bold' 
+                              : 'bg-slate-100/80 dark:bg-[#090D16] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
                           }`}>
-                            <Hash size={10} className="text-gray-500" />
+                            <Hash size={10} className="text-slate-500 dark:text-slate-400" />
                             <span>IMEI 2:</span>
-                            <strong className="text-white tracking-wider">{displayedImei2}</strong>
+                            <strong className="text-slate-900 dark:text-white tracking-wider">{displayedImei2}</strong>
                             <button
                               onClick={() => toggleFieldReveal(imei2Key, 'imei')}
-                              className="text-gray-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
+                              className="text-slate-500 dark:text-slate-400 hover:text-[#2DD4BF] ml-1 cursor-pointer flex items-center gap-0.5"
                               title={isImei2Revealed ? 'Hide IMEI 2' : 'Show full IMEI 2 (10s)'}
                             >
                               {isImei2Revealed ? (
                                 <>
                                   <EyeOff size={11} />
-                                  <span className="text-[8px] text-amber-400 font-bold">{imei2Remaining}s</span>
+                                  <span className="text-[8px] text-amber-700 dark:text-amber-400 font-bold">{imei2Remaining}s</span>
                                 </>
                               ) : (
                                 <Eye size={11} />
@@ -1614,7 +1614,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         )}
 
                         {record.declarationAccepted && (
-                          <span className="text-[9px] text-emerald-400 flex items-center gap-1">
+                          <span className="text-[9px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
                             <CheckCircle2 size={11} /> Declaration Signed
                           </span>
                         )}
@@ -1623,12 +1623,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   </div>
 
                   {/* Right Actions & Amount */}
-                  <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#202533]">
+                  <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-200 dark:border-slate-800">
                     <div className="text-right">
-                      <span className="text-sm font-black font-mono text-emerald-400">
+                      <span className="text-sm font-black font-mono text-emerald-700 dark:text-emerald-400">
                         {formatCurrency(record.charge)}
                       </span>
-                      <span className="block text-[9px] font-mono text-gray-500 uppercase">
+                      <span className="block text-[9px] font-mono text-slate-500 dark:text-slate-400 uppercase">
                         {record.paymentMode} • {record.status}
                       </span>
                     </div>
@@ -1639,8 +1639,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         onClick={() => copyPoliceText(record)}
                         className={`p-2 rounded-xl border transition-all cursor-pointer ${
                           copiedId === record.id
-                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
-                            : 'bg-[#0F1117] hover:bg-[#202533] border-[#202533] text-gray-400 hover:text-white'
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                         title="Copy formatted police/customer text"
                       >
@@ -1650,7 +1650,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       {/* View Dossier Details */}
                       <button
                         onClick={() => setSelectedRecordForView(record)}
-                        className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-xl text-gray-400 hover:text-white transition-all cursor-pointer"
+                        className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-all cursor-pointer"
                         title="View Full Police Dossier"
                       >
                         <Eye size={14} />
@@ -1659,7 +1659,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       {/* Print Service & Ownership Undertaking Slip */}
                       <button
                         onClick={() => setSelectedRecordForPrint(record)}
-                        className="flex items-center gap-1 px-3 py-2 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 rounded-xl text-[#2DD4BF] text-xs font-mono font-bold transition-all cursor-pointer"
+                        className="flex items-center gap-1 px-3 py-2 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-xl text-teal-700 dark:text-teal-300 text-xs font-mono font-bold transition-all cursor-pointer"
                         title="Print Service & Ownership Undertaking Slip"
                       >
                         <Printer size={14} />
@@ -1670,7 +1670,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       {ROLE_PERMISSIONS[currentUserRole].canEditFrp && (
                         <button
                           onClick={() => handleEditRecord(record)}
-                          className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-xl text-gray-400 hover:text-white transition-all cursor-pointer"
+                          className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-all cursor-pointer"
                           title="Edit record"
                         >
                           <Edit3 size={14} />
@@ -1681,7 +1681,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       {ROLE_PERMISSIONS[currentUserRole].canDeleteFrp && (
                         <button
                           onClick={() => setRecordToDelete(record)}
-                          className="p-2 bg-[#0F1117] hover:bg-rose-500/20 border border-[#202533] hover:border-rose-500/50 rounded-xl text-gray-400 hover:text-rose-400 transition-all cursor-pointer"
+                          className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-slate-200 dark:border-slate-800 hover:border-rose-500/50 rounded-xl text-slate-500 dark:text-slate-400 hover:text-rose-400 transition-all cursor-pointer"
                           title="Delete record"
                         >
                           <Trash2 size={14} />
@@ -1701,25 +1701,25 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {isNewEntryOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/85 backdrop-blur-md">
-          <div className="bg-[#171A24] border border-[#2DD4BF]/40 rounded-2xl sm:rounded-3xl w-full max-w-6xl h-full max-h-[96vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 rounded-2xl sm:rounded-3xl w-full max-w-6xl h-full max-h-[96vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             {/* Modal Header */}
-            <div className="flex-shrink-0 flex items-center justify-between border-b border-[#202533] px-5 sm:px-7 py-4 bg-[#171A24]">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 sm:px-7 py-4 bg-white dark:bg-[#111827]">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-[#2DD4BF]/15 text-[#2DD4BF] rounded-xl border border-[#2DD4BF]/30">
+                <div className="p-2 bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 rounded-xl border border-teal-200 dark:border-teal-500/40">
                   <ShieldCheck size={20} />
                 </div>
                 <div>
-                  <h3 className="text-base sm:text-lg font-bold text-white font-mono">
+                  <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white font-mono">
                     {editingRecordId ? `Edit Software Record: ${formData.modelName}` : '🛡️ New Software & FRP Service Entry'}
                   </h3>
-                  <p className="text-[11px] sm:text-xs text-gray-400">
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                     पुलिस दिशानिर्देशानुसार ग्राहक पहचान, बिल/डिब्बा प्रमाण एवं IMEI विवरण भरें
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setIsNewEntryOpen(false)}
-                className="p-2 bg-[#0F1117] text-gray-400 hover:text-white rounded-xl border border-[#202533] hover:border-gray-500 transition-colors cursor-pointer"
+                className="p-2 bg-slate-100/80 dark:bg-[#090D16] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl border border-slate-200 dark:border-slate-800 hover:border-gray-500 transition-colors cursor-pointer"
                 title="Close"
               >
                 <X size={20} />
@@ -1729,8 +1729,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             {/* Form Scroll Body */}
             <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-6">
               {formError && (
-                <div className="bg-rose-500/15 border border-rose-500/40 text-rose-300 p-3.5 rounded-xl text-xs font-mono flex items-center gap-2.5 shadow-md animate-shake">
-                  <AlertTriangle size={18} className="text-rose-400 shrink-0" />
+                <div className="bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 p-3.5 rounded-xl text-xs font-mono flex items-center gap-2.5 shadow-md animate-shake">
+                  <AlertTriangle size={18} className="text-rose-700 dark:text-rose-400 shrink-0" />
                   <span className="font-semibold">{formError}</span>
                 </div>
               )}
@@ -1738,9 +1738,9 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <form id="frp-entry-form" onSubmit={handleSaveEntry} className="space-y-6">
                 
                 {/* SECTION 1: CUSTOMER & SOURCE TYPE (Unified with Software Tab) */}
-                <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#202533] pb-2">
-                    <span className="text-xs font-bold font-mono text-[#5B8DEF] uppercase flex items-center gap-1.5">
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                    <span className="text-xs font-bold font-mono text-blue-600 dark:text-blue-400 uppercase flex items-center gap-1.5">
                       <UserCheck size={14} /> 1. Customer &amp; Bringer Identity (ग्राहक / दुकानदार पहचान)
                     </span>
                     <div className="grid grid-cols-2 gap-1.5">
@@ -1749,8 +1749,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         onClick={() => handleCustomerTypeSwitch('direct_customer')}
                         className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
                           formData.customerType === 'direct_customer'
-                            ? 'bg-[#5B8DEF] text-[#0F1117] font-bold border-[#5B8DEF]'
-                            : 'bg-[#171A24] text-gray-400 border-[#202533] hover:text-white'
+                            ? 'bg-blue-600 text-white font-bold border-[#5B8DEF]'
+                            : 'bg-white dark:bg-[#111827] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         <UserCheck size={13} />
@@ -1761,8 +1761,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         onClick={() => handleCustomerTypeSwitch('other_shop')}
                         className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
                           formData.customerType === 'other_shop'
-                            ? 'bg-[#2DD4BF] text-[#0F1117] font-bold border-[#2DD4BF]'
-                            : 'bg-[#171A24] text-gray-400 border-[#202533] hover:text-white'
+                            ? 'bg-teal-600 text-white font-bold border-[#2DD4BF]'
+                            : 'bg-white dark:bg-[#111827] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         <Building2 size={13} />
@@ -1773,43 +1773,43 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                   {/* Dealer fields + Customer Details Yes/No Toggle */}
                   {isDealerMode && (
-                    <div className="space-y-3 bg-[#171A24] border border-[#2DD4BF]/35 p-3.5 rounded-xl">
+                    <div className="space-y-3 bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 p-3.5 rounded-xl">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                          <label className="block text-[11px] font-mono text-[#2DD4BF] font-bold mb-1">Dealer Shop Name *</label>
+                          <label className="block text-[11px] font-mono text-teal-700 dark:text-teal-300 font-bold mb-1">Dealer Shop Name *</label>
                           <input
                             type="text"
                             value={formData.shopName}
                             onChange={(e) => setFormData(prev => ({ ...prev, shopName: e.target.value }))}
                             placeholder="e.g. Balaji Telecom"
-                            className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                            className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-mono text-[#2DD4BF] font-bold mb-1">Shopkeeper / Dealer Name</label>
+                          <label className="block text-[11px] font-mono text-teal-700 dark:text-teal-300 font-bold mb-1">Shopkeeper / Dealer Name</label>
                           <input
                             type="text"
                             value={formData.shopkeeperName}
                             onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperName: e.target.value }))}
                             placeholder="e.g. Mukesh Bhai"
-                            className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                            className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-mono text-[#2DD4BF] font-bold mb-1">Dealer Mobile (10-digit)</label>
+                          <label className="block text-[11px] font-mono text-teal-700 dark:text-teal-300 font-bold mb-1">Dealer Mobile (10-digit)</label>
                           <input
                             type="tel"
                             value={formData.shopkeeperMobile}
                             onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperMobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
                             placeholder="10-digit mobile"
-                            className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                            className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                           />
                         </div>
                       </div>
 
                       {/* Yes / No Option for Customer Details */}
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t border-[#202533]">
-                        <span className="text-xs font-mono text-gray-300">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t border-slate-200 dark:border-slate-800">
+                        <span className="text-xs font-mono text-slate-700 dark:text-slate-300">
                           Customer Details (Name / Mobile / ID) diya hai?
                         </span>
                         <div className="grid grid-cols-2 gap-2 shrink-0">
@@ -1818,8 +1818,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                             onClick={() => handleDealerCustomerToggle(false)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
                               !dealerProvidedCustomerDetails
-                                ? 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117]'
-                                : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                                ? 'bg-teal-600 border-teal-600 text-white'
+                                : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                             }`}
                           >
                             No (Dealer Only)
@@ -1829,8 +1829,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                             onClick={() => handleDealerCustomerToggle(true)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
                               dealerProvidedCustomerDetails
-                                ? 'bg-[#5B8DEF] border-[#5B8DEF] text-[#0F1117]'
-                                : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                             }`}
                           >
                             Yes (Fill Customer)
@@ -1845,7 +1845,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     <>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                          <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                             Customer / Owner Full Name *
                           </label>
                           <input
@@ -1853,12 +1853,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                             value={formData.customerName}
                             onChange={(e) => setFormData(prev => ({ ...prev, customerName: e.target.value }))}
                             placeholder="e.g. Ramesh Kumar"
-                            className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                            className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                          <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                             Mobile Number (10 Digits) {isDealerMode ? '(Optional)' : '*'}
                           </label>
                           <input
@@ -1866,14 +1866,14 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                             value={formData.customerMobile}
                             onChange={(e) => setFormData(prev => ({ ...prev, customerMobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
                             placeholder="98XXXXXXXX"
-                            className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                            className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                           />
                         </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                          <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                             ID Proof Type
                           </label>
                           <select
@@ -1888,7 +1888,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                   : {})
                               }));
                             }}
-                            className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                            className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                           >
                             {availableIdProofTypes.map((t) => (
                               <option key={t} value={t}>
@@ -1900,13 +1900,13 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                         {isNoIdSelected ? (
                           <div className="flex items-end">
-                            <div className="w-full bg-[#171A24] border border-[#2DD4BF]/35 rounded-xl px-3 py-2 text-xs font-mono text-[#2DD4BF]">
+                            <div className="w-full bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 rounded-xl px-3 py-2 text-xs font-mono text-teal-700 dark:text-teal-300">
                               Shop Dealer — No Aadhaar / Document Required
                             </div>
                           </div>
                         ) : (
                           <div>
-                            <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                            <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                               {formData.idProofType === 'Aadhaar Card'
                                 ? '12-Digit Aadhaar Card Number'
                                 : `${formData.idProofType} Number`}
@@ -1926,14 +1926,14 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                 }));
                               }}
                               placeholder={formData.idProofType === 'Aadhaar Card' ? '1234 5678 9012' : 'Enter ID number'}
-                              className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                             />
                           </div>
                         )}
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                        <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                           Customer Residential Address (पता - Optional)
                         </label>
                         <input
@@ -1941,20 +1941,20 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                           value={formData.customerAddress}
                           onChange={(e) => setFormData(prev => ({ ...prev, customerAddress: e.target.value }))}
                           placeholder="e.g. Ward No. 4, Shivaji Chowk, City"
-                          className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                          className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                         />
                       </div>
 
                       {/* DOCUMENT PHOTO CAPTURE / JPEG UPLOAD (Hidden when No ID Shop Dealer) */}
                       {!isNoIdSelected && (
-                        <div className="pt-3 border-t border-[#202533]/80 space-y-2.5">
+                        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <label className="text-[11px] font-mono text-[#2DD4BF] font-bold flex items-center gap-1.5">
+                              <label className="text-[11px] font-mono text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1.5">
                                 <Camera size={13} />
                                 <span>Customer Document / ID Proof Photo (दस्तावेज़ की फोटो या JPEG अपलोड करें)</span>
                               </label>
-                              <p className="text-[10px] text-gray-400 mt-0.5">
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                                 Capture Aadhaar / Govt ID / Purchase Bill directly with camera or upload JPEG (auto-compressed &amp; encrypted).
                               </p>
                             </div>
@@ -1964,7 +1964,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                 type="button"
                                 onClick={handleOpenCamera}
                                 disabled={photoProcessing}
-                                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
                               >
                                 <Camera size={13} />
                                 <span>Take Photo</span>
@@ -1974,7 +1974,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                 type="button"
                                 onClick={() => uploadInputRef.current?.click()}
                                 disabled={photoProcessing}
-                                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 text-[#5B8DEF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
                               >
                                 <Upload size={13} />
                                 <span>Upload JPEG</span>
@@ -1999,42 +1999,42 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                           </div>
 
                           {photoProcessing && (
-                            <div className="text-[11px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">
+                            <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/35 px-3 py-2 rounded-xl">
                               Compressing &amp; optimizing JPEG photo...
                             </div>
                           )}
 
                           {photoError && (
-                            <div className="text-[11px] font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-3 py-2 rounded-xl">
+                            <div className="text-[11px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 px-3 py-2 rounded-xl">
                               {photoError}
                             </div>
                           )}
 
                           {formData.customerPhotoUrl && (
-                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-[#171A24] border border-[#2DD4BF]/35 p-3 rounded-xl">
+                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 p-3 rounded-xl">
                               <img
                                 src={formData.customerPhotoUrl}
                                 alt="Attached Document Proof"
-                                className="w-full sm:w-36 h-24 object-cover rounded-lg border border-[#202533] bg-black"
+                                className="w-full sm:w-36 h-24 object-cover rounded-lg border border-slate-200 dark:border-slate-800 bg-black"
                               />
                               <div className="flex-1 min-w-0 space-y-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-xs font-bold text-white flex items-center gap-1">
-                                    <CheckCircle2 size={13} className="text-emerald-400" />
+                                  <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
+                                    <CheckCircle2 size={13} className="text-emerald-700 dark:text-emerald-400" />
                                     Document Photo Ready
                                   </span>
-                                  <span className="text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">
+                                  <span className="text-[10px] font-mono bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/35 px-2 py-0.5 rounded">
                                     {getEstimatedKb(formData.customerPhotoUrl)} KB JPEG
                                   </span>
                                 </div>
-                                <p className="text-[10px] text-gray-400">
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
                                   Stored encrypted in local database and synced securely with this FRP token.
                                 </p>
                                 <div className="flex items-center gap-2 pt-1">
                                   <button
                                     type="button"
                                     onClick={handleOpenCamera}
-                                    className="text-[10px] font-mono text-[#2DD4BF] hover:underline cursor-pointer"
+                                    className="text-[10px] font-mono text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
                                   >
                                     Retake Photo
                                   </button>
@@ -2042,7 +2042,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                   <button
                                     type="button"
                                     onClick={() => uploadInputRef.current?.click()}
-                                    className="text-[10px] font-mono text-[#5B8DEF] hover:underline cursor-pointer"
+                                    className="text-[10px] font-mono text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                                   >
                                     Replace JPEG
                                   </button>
@@ -2050,7 +2050,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                   <button
                                     type="button"
                                     onClick={() => setFormData((prev) => ({ ...prev, customerPhotoUrl: '' }))}
-                                    className="text-[10px] font-mono text-rose-400 hover:underline cursor-pointer"
+                                    className="text-[10px] font-mono text-rose-700 dark:text-rose-400 hover:underline cursor-pointer"
                                   >
                                     Remove Photo
                                   </button>
@@ -2065,20 +2065,20 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 </div>
 
                 {/* SECTION 2: DEVICE & HARDWARE TECHNICAL DETAILS */}
-                <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
-                  <div className="border-b border-[#202533] pb-2">
-                    <span className="text-xs font-bold font-mono text-[#2DD4BF] uppercase flex items-center gap-1.5">
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-4">
+                  <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+                    <span className="text-xs font-bold font-mono text-teal-700 dark:text-teal-300 uppercase flex items-center gap-1.5">
                       <Smartphone size={14} /> 2. Device Technical &amp; Hardware Identity (मोबाइल विवरण)
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Brand *</label>
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">Brand *</label>
                       <select
                         value={formData.mobileBrand}
                         onChange={(e) => setFormData(prev => ({ ...prev, mobileBrand: e.target.value }))}
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                       >
                         {COMMON_BRANDS.map(b => (
                           <option key={b} value={b}>{b}</option>
@@ -2087,31 +2087,31 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Model Name / Number *</label>
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">Model Name / Number *</label>
                       <input
                         type="text"
                         value={formData.modelName}
                         onChange={(e) => setFormData(prev => ({ ...prev, modelName: e.target.value }))}
                         placeholder="e.g. Galaxy A52 (SM-A525F)"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Baseband / Android Ver</label>
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">Baseband / Android Ver</label>
                       <input
                         type="text"
                         value={formData.basebandVersion}
                         onChange={(e) => setFormData(prev => ({ ...prev, basebandVersion: e.target.value }))}
                         placeholder="e.g. A525FXXU4DVI3 / Android 13"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-mono text-amber-300 font-bold mb-1">
+                      <label className="block text-[11px] font-mono text-amber-700 dark:text-amber-300 font-bold mb-1">
                         15-Digit Primary IMEI 1 *
                       </label>
                       <div className="flex items-center gap-2">
@@ -2121,13 +2121,13 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                           onChange={(e) => setFormData(prev => ({ ...prev, imei1: e.target.value.replace(/[^0-9]/g, '') }))}
                           placeholder="Enter or scan IMEI 1"
                           maxLength={15}
-                          className="flex-1 min-w-0 bg-[#171A24] border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white font-mono font-bold tracking-wider focus:outline-none focus:border-amber-400"
+                          className="flex-1 min-w-0 bg-white dark:bg-[#111827] border border-amber-200 dark:border-amber-500/35 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono font-bold tracking-wider focus:outline-none focus:border-amber-400"
                         />
                         <button
                           type="button"
                           onClick={() => setIsImeiScannerOpen(true)}
                           title="Scan IMEI Barcode"
-                          className="px-2.5 py-2 rounded-xl bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 text-[#8AB4FF] cursor-pointer shrink-0 flex items-center gap-1 text-[11px] font-mono font-bold"
+                          className="px-2.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] cursor-pointer shrink-0 flex items-center gap-1 text-[11px] font-mono font-bold"
                         >
                           <ScanBarcode size={14} />
                           <span className="hidden sm:inline">Scan</span>
@@ -2136,7 +2136,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                         IMEI 2 (Optional)
                       </label>
                       <input
@@ -2145,28 +2145,28 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         onChange={(e) => setFormData(prev => ({ ...prev, imei2: e.target.value.replace(/[^0-9]/g, '') }))}
                         placeholder="86542105XXXXXXXX"
                         maxLength={15}
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono tracking-wider focus:outline-none focus:border-[#2DD4BF]"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white font-mono tracking-wider focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* SECTION 3: OWNERSHIP PROOF & SERVICE TYPE */}
-                <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
-                  <div className="border-b border-[#202533] pb-2">
-                    <span className="text-xs font-bold font-mono text-emerald-400 uppercase flex items-center gap-1.5">
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-4">
+                  <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
+                    <span className="text-xs font-bold font-mono text-emerald-700 dark:text-emerald-400 uppercase flex items-center gap-1.5">
                       <FileCheck size={14} /> 3. Ownership Proof &amp; Service Details (स्वामित्व प्रमाण एवं कार्य)
                     </span>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                    <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                       Device Ownership Proof Status *
                     </label>
                     <select
                       value={formData.billStatus}
                       onChange={(e) => setFormData(prev => ({ ...prev, billStatus: e.target.value as BillStatus }))}
-                      className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
                     >
                       {BILL_STATUS_OPTIONS.map(opt => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -2176,7 +2176,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                   {/* Work Type 1-tap chips (Matching Software Tab) */}
                   <div>
-                    <span className="block text-[11px] font-mono text-gray-300 font-bold mb-1.5">
+                    <span className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1.5">
                       Software / Unlock Work Type *
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -2187,8 +2187,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                           onClick={() => setFormData(prev => ({ ...prev, workType: wt }))}
                           className={`px-2.5 py-1.5 text-[11px] rounded-xl border transition-colors cursor-pointer ${
                             formData.workType === wt
-                              ? 'bg-[#2DD4BF]/15 border-[#2DD4BF] text-[#2DD4BF] font-bold'
-                              : 'bg-[#171A24] border-[#202533] text-gray-400 hover:text-white'
+                              ? 'bg-teal-50 dark:bg-teal-500/15 border-[#2DD4BF] text-teal-700 dark:text-teal-300 font-bold'
+                              : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                           }`}
                         >
                           {wt}
@@ -2199,7 +2199,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                         Service Charge (₹) *
                       </label>
                       <input
@@ -2207,16 +2207,16 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         min={0}
                         value={formData.charge}
                         onChange={(e) => setFormData(prev => ({ ...prev, charge: Number(e.target.value) }))}
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-emerald-400 font-mono font-bold focus:outline-none focus:border-emerald-400"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400 font-mono font-bold focus:outline-none focus:border-emerald-400"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Payment Mode</label>
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">Payment Mode</label>
                       <select
                         value={formData.paymentMode}
                         onChange={(e) => setFormData(prev => ({ ...prev, paymentMode: e.target.value as any }))}
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
                       >
                         <option value="Cash">Cash (नकद)</option>
                         <option value="UPI">UPI / GPay / PhonePe</option>
@@ -2226,11 +2226,11 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Job Status</label>
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">Job Status</label>
                       <select
                         value={formData.status}
                         onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value as any }))}
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
                       >
                         <option value="Completed">Completed (सफल)</option>
                         <option value="In-Progress">In-Progress (प्रक्रिया में)</option>
@@ -2240,7 +2240,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                    <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
                       Technician Notes / Phone Physical Condition (Optional)
                     </label>
                     <input
@@ -2248,42 +2248,42 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       value={formData.technicianNotes}
                       onChange={(e) => setFormData(prev => ({ ...prev, technicianNotes: e.target.value }))}
                       placeholder="e.g. Screen cracked, FRP successfully bypassed via test point"
-                      className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
                     />
                   </div>
                 </div>
 
                 {/* STATUTORY POLICE UNDERTAKING CLAUSE */}
-                <div className="bg-[#121622] border border-[#2DD4BF]/40 p-4 rounded-2xl space-y-3 shadow-lg">
-                  <div className="flex items-center gap-2 text-amber-400 border-b border-[#202533] pb-2">
+                <div className="bg-[#121622] border border-teal-200 dark:border-teal-500/40 p-4 rounded-2xl space-y-3 shadow-lg">
+                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 border-b border-slate-200 dark:border-slate-800 pb-2">
                     <AlertTriangle size={16} />
                     <span className="text-xs font-bold font-mono uppercase">
                       Customer Ownership Declaration & Police Undertaking (ग्राहक कानूनी घोषणा-पत्र)
                     </span>
                   </div>
 
-                  <p className="text-[11px] text-gray-300 bg-[#0B0E17] p-3 rounded-xl border border-[#202533] leading-relaxed">
+                  <p className="text-[11px] text-slate-700 dark:text-slate-300 bg-[#0B0E17] p-3 rounded-xl border border-slate-200 dark:border-slate-800 leading-relaxed">
                     "मैं प्रमाणित करता हूँ कि मैं इस मोबाइल का वास्तविक एवं वैध स्वामी हूँ। यह फोन किसी भी प्रकार की चोरी, डकैती, या गैरकानूनी गतिविधि का नहीं है। मैंने अपना पैटर्न/पासवर्ड भूल जाने के कारण इसे अनलॉकिंग हेतु दिया है। इस संबंध में भविष्य में किसी भी पुलिस या कानूनी विवाद की पूरी जिम्मेदारी मेरी स्वयं की होगी।"
                   </p>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                    <label className="flex items-center gap-2 text-xs text-emerald-400 font-semibold cursor-pointer">
+                    <label className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer">
                       <input
                         type="checkbox"
                         checked={formData.declarationAccepted}
                         onChange={(e) => setFormData(prev => ({ ...prev, declarationAccepted: e.target.checked }))}
-                        className="rounded border-[#202533] text-emerald-500 focus:ring-emerald-500"
+                        className="rounded border-slate-200 dark:border-slate-800 text-emerald-500 focus:ring-emerald-500"
                       />
                       <span>Customer ID verified & Declaration signed (स्वीकृत)</span>
                     </label>
 
-                    <div className="flex items-center gap-2 text-xs font-mono text-gray-400">
+                    <div className="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
                       <span>Verified By:</span>
                       <input
                         type="text"
                         value={formData.verifiedBy}
                         onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
-                        className="bg-[#0B0E17] border border-[#202533] rounded-lg px-2.5 py-1 text-xs text-white w-36 focus:outline-none focus:border-[#2DD4BF]"
+                        className="bg-[#0B0E17] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-white w-36 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                       />
                     </div>
                   </div>
@@ -2293,12 +2293,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             </div>
 
             {/* Bottom Modal Actions */}
-            <div className="flex-shrink-0 bg-[#121622] border-t border-[#202533] px-5 sm:px-7 py-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xl">
+            <div className="flex-shrink-0 bg-[#121622] border-t border-slate-200 dark:border-slate-800 px-5 sm:px-7 py-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xl">
               <div className="flex items-center gap-3 text-xs font-mono">
-                <span className="text-gray-400">Total Charge:</span>
-                <span className="text-emerald-400 font-bold text-base">₹{formData.charge || 0}</span>
+                <span className="text-slate-500 dark:text-slate-400">Total Charge:</span>
+                <span className="text-emerald-700 dark:text-emerald-400 font-bold text-base">₹{formData.charge || 0}</span>
                 {formData.mobileBrand && (
-                  <span className="text-amber-300 font-bold border-l border-[#202533] pl-3">
+                  <span className="text-amber-700 dark:text-amber-300 font-bold border-l border-slate-200 dark:border-slate-800 pl-3">
                     {formData.mobileBrand} {formData.modelName}
                   </span>
                 )}
@@ -2308,14 +2308,14 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 <button
                   type="button"
                   onClick={() => setIsNewEntryOpen(false)}
-                  className="px-4 py-2 bg-[#171A24] hover:bg-[#202533] border border-[#202533] text-gray-300 rounded-xl text-xs font-mono cursor-pointer"
+                  className="px-4 py-2 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-mono cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   form="frp-entry-form"
-                  className="px-6 py-2.5 bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer flex items-center gap-2"
+                  className="px-6 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer flex items-center gap-2"
                 >
                   <ShieldCheck size={16} />
                   <span>{editingRecordId ? '💾 UPDATE RECORD' : '🛡️ SAVE & PRINT SLIP'}</span>
@@ -2331,63 +2331,63 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {selectedRecordForView && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
-          <div className="bg-[#171A24] border border-[#202533] rounded-2xl sm:rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex-shrink-0 flex items-center justify-between border-b border-[#202533] px-5 py-4 bg-[#171A24]">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4 bg-white dark:bg-[#111827]">
               <div className="flex items-center gap-2.5">
-                <ShieldCheck size={20} className="text-[#2DD4BF]" />
-                <h3 className="text-base font-bold text-white font-mono">
+                <ShieldCheck size={20} className="text-teal-700 dark:text-teal-300" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-white font-mono">
                   Verification Dossier: {selectedRecordForView.tokenNo}
                 </h3>
               </div>
               <button
                 onClick={() => setSelectedRecordForView(null)}
-                className="p-1.5 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 bg-slate-100/80 dark:bg-[#090D16] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0F1117] p-3.5 rounded-2xl border border-[#202533]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
                 <div>
-                  <span className="text-gray-500 font-mono text-[10px] uppercase block">Customer / Brought By</span>
-                  <span className="font-bold text-white text-sm">{selectedRecordForView.customerName}</span>
-                  <p className="text-gray-400 font-mono mt-0.5">
+                  <span className="text-slate-500 dark:text-slate-400 font-mono text-[10px] uppercase block">Customer / Brought By</span>
+                  <span className="font-bold text-slate-900 dark:text-white text-sm">{selectedRecordForView.customerName}</span>
+                  <p className="text-slate-500 dark:text-slate-400 font-mono mt-0.5">
                     Mob: {isMasterRevealed ? selectedRecordForView.customerMobile : maskMobile(selectedRecordForView.customerMobile)}
                   </p>
                   {selectedRecordForView.customerAadhar && (
-                    <p className="text-gray-400 font-mono">
+                    <p className="text-slate-500 dark:text-slate-400 font-mono">
                       Aadhaar: {isMasterRevealed ? selectedRecordForView.customerAadhar : maskAadhaar(selectedRecordForView.customerAadhar)}
                     </p>
                   )}
                   {selectedRecordForView.customerAddress && (
-                    <p className="text-gray-400 mt-1">Address: {selectedRecordForView.customerAddress}</p>
+                    <p className="text-slate-500 dark:text-slate-400 mt-1">Address: {selectedRecordForView.customerAddress}</p>
                   )}
                 </div>
 
                 <div>
-                  <span className="text-gray-500 font-mono text-[10px] uppercase block">Device Information</span>
-                  <span className="font-bold text-[#2DD4BF] text-sm">
+                  <span className="text-slate-500 dark:text-slate-400 font-mono text-[10px] uppercase block">Device Information</span>
+                  <span className="font-bold text-teal-700 dark:text-teal-300 text-sm">
                     {selectedRecordForView.mobileBrand} {selectedRecordForView.modelName}
                   </span>
-                  <p className="text-gray-300 font-mono mt-0.5 font-semibold">
+                  <p className="text-slate-700 dark:text-slate-300 font-mono mt-0.5 font-semibold">
                     IMEI 1: {isMasterRevealed ? selectedRecordForView.imei1 : maskImei(selectedRecordForView.imei1)}
                   </p>
                   {selectedRecordForView.imei2 && (
-                    <p className="text-gray-300 font-mono">
+                    <p className="text-slate-700 dark:text-slate-300 font-mono">
                       IMEI 2: {isMasterRevealed ? selectedRecordForView.imei2 : maskImei(selectedRecordForView.imei2)}
                     </p>
                   )}
                   {selectedRecordForView.basebandVersion && (
-                    <p className="text-amber-400 font-mono">Baseband: {selectedRecordForView.basebandVersion}</p>
+                    <p className="text-amber-700 dark:text-amber-400 font-mono">Baseband: {selectedRecordForView.basebandVersion}</p>
                   )}
                 </div>
               </div>
 
               {selectedRecordForView.customerType === 'other_shop' && (
-                <div className="bg-purple-500/10 border border-purple-500/30 p-3 rounded-2xl text-purple-200">
-                  <span className="text-[10px] font-mono uppercase font-bold text-purple-300 block">Dealer / Shop Details</span>
-                  <p className="font-bold text-white">{selectedRecordForView.shopName || 'Shop Dealer'}</p>
+                <div className="bg-purple-50 dark:bg-purple-500/15 border border-purple-200 dark:border-purple-500/35 p-3 rounded-2xl text-purple-200">
+                  <span className="text-[10px] font-mono uppercase font-bold text-purple-700 dark:text-purple-300 block">Dealer / Shop Details</span>
+                  <p className="font-bold text-slate-900 dark:text-white">{selectedRecordForView.shopName || 'Shop Dealer'}</p>
                   <p className="text-xs">
                     Shopkeeper / Tech: {selectedRecordForView.shopkeeperName || 'N/A'}
                     {selectedRecordForView.shopkeeperMobile ? ` • Mob: ${isMasterRevealed ? selectedRecordForView.shopkeeperMobile : maskMobile(selectedRecordForView.shopkeeperMobile)}` : ''}
@@ -2396,23 +2396,23 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-center">
-                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
-                  <span className="text-[10px] text-gray-500 font-mono block uppercase">Work Done</span>
-                  <span className="font-bold text-white text-xs">{selectedRecordForView.workType}</span>
+                <div className="bg-slate-100/80 dark:bg-[#090D16] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono block uppercase">Work Done</span>
+                  <span className="font-bold text-slate-900 dark:text-white text-xs">{selectedRecordForView.workType}</span>
                 </div>
-                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
-                  <span className="text-[10px] text-gray-500 font-mono block uppercase">Service Charge</span>
-                  <span className="font-bold text-emerald-400 font-mono text-sm">{formatCurrency(selectedRecordForView.charge)}</span>
-                  <span className="text-[9px] text-gray-400 font-mono block">({selectedRecordForView.paymentMode})</span>
+                <div className="bg-slate-100/80 dark:bg-[#090D16] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono block uppercase">Service Charge</span>
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono text-sm">{formatCurrency(selectedRecordForView.charge)}</span>
+                  <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono block">({selectedRecordForView.paymentMode})</span>
                 </div>
-                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
-                  <span className="text-[10px] text-gray-500 font-mono block uppercase">Ownership Proof</span>
+                <div className="bg-slate-100/80 dark:bg-[#090D16] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono block uppercase">Ownership Proof</span>
                   <span className={`font-bold font-mono text-[11px] px-2 py-0.5 rounded inline-block mt-0.5 border ${getProofSummary(selectedRecordForView).ownershipBadgeColor}`}>
                     {getProofSummary(selectedRecordForView).ownershipProofName} — {getProofSummary(selectedRecordForView).ownershipStatus}
                   </span>
                 </div>
-                <div className="bg-[#0F1117] p-2.5 rounded-xl border border-[#202533]">
-                  <span className="text-[10px] text-gray-500 font-mono block uppercase">ID Proof Status</span>
+                <div className="bg-slate-100/80 dark:bg-[#090D16] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono block uppercase">ID Proof Status</span>
                   <span className={`font-bold font-mono text-[11px] px-2 py-0.5 rounded inline-block mt-0.5 border ${getProofSummary(selectedRecordForView).idBadgeColor}`}>
                     {getProofSummary(selectedRecordForView).isIdProvided 
                       ? `${getProofSummary(selectedRecordForView).idProofName} — Verified` 
@@ -2424,9 +2424,9 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               </div>
 
               {selectedRecordForView.technicianNotes && (
-                <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
-                  <span className="text-[10px] text-gray-500 font-mono uppercase block">Technician Notes & Phone Condition</span>
-                  <p className="text-gray-300 mt-0.5">{selectedRecordForView.technicianNotes}</p>
+                <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono uppercase block">Technician Notes & Phone Condition</span>
+                  <p className="text-slate-700 dark:text-slate-300 mt-0.5">{selectedRecordForView.technicianNotes}</p>
                 </div>
               )}
 
@@ -2438,9 +2438,9 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 const photoSecLeft = getFieldRemainingSec(photoRevealKey);
 
                 return (
-                  <div className="bg-[#0F1117] p-3.5 rounded-2xl border border-[#2DD4BF]/30 space-y-2.5">
+                  <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-2xl border border-teal-200 dark:border-teal-500/40 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10px] text-[#2DD4BF] font-mono uppercase font-bold flex items-center gap-1.5">
+                      <span className="text-[10px] text-teal-700 dark:text-teal-300 font-mono uppercase font-bold flex items-center gap-1.5">
                         <ImageIcon size={13} />
                         Attached Document / ID Proof Photo ({getEstimatedKb(selectedRecordForView.customerPhotoUrl)} KB JPEG)
                       </span>
@@ -2450,7 +2450,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                             <button
                               type="button"
                               onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
-                              className="px-2.5 py-1 bg-[#171A24] hover:bg-[#202533] border border-[#202533] rounded-lg text-[10px] font-mono text-gray-200 flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-[10px] font-mono text-slate-800 dark:text-slate-100 flex items-center gap-1 cursor-pointer"
                             >
                               {isPhotoVisible ? <EyeOff size={11} /> : <Eye size={11} />}
                               <span>{isPhotoVisible ? `Hide (${photoSecLeft}s)` : 'Reveal Photo (10s)'}</span>
@@ -2458,7 +2458,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                             <button
                               type="button"
                               onClick={() => handleDownloadDocumentPhoto(selectedRecordForView)}
-                              className="px-2.5 py-1 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 rounded-lg text-[10px] font-mono text-[#2DD4BF] font-bold flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-lg text-[10px] font-mono text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1 cursor-pointer"
                             >
                               <Download size={11} />
                               <span>Save JPEG</span>
@@ -2468,7 +2468,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       </div>
                     </div>
 
-                    <div className="relative rounded-xl overflow-hidden border border-[#202533] bg-black flex items-center justify-center min-h-[160px]">
+                    <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-black flex items-center justify-center min-h-[160px]">
                       <img
                         src={selectedRecordForView.customerPhotoUrl}
                         alt="Customer Document Proof"
@@ -2478,8 +2478,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       />
                       {!isPhotoVisible && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 p-4 text-center">
-                          <Lock size={20} className="text-amber-400" />
-                          <p className="text-xs font-mono text-gray-200 font-semibold">
+                          <Lock size={20} className="text-amber-700 dark:text-amber-400" />
+                          <p className="text-xs font-mono text-slate-800 dark:text-slate-100 font-semibold">
                             {canSeePhoto
                               ? 'Document Photo Masked for Privacy'
                               : 'Restricted to Owner / Manager Role'}
@@ -2488,7 +2488,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                             <button
                               type="button"
                               onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
-                              className="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 rounded-lg text-[11px] font-mono font-bold cursor-pointer"
+                              className="px-3 py-1 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-500/35 text-amber-700 dark:text-amber-300 rounded-lg text-[11px] font-mono font-bold cursor-pointer"
                             >
                               Click to Reveal (10s Auto-Hide)
                             </button>
@@ -2501,11 +2501,11 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               })()}
             </div>
 
-            <div className="flex-shrink-0 flex items-center justify-between gap-2.5 px-5 py-3.5 border-t border-[#202533] bg-[#12151E]">
+            <div className="flex-shrink-0 flex items-center justify-between gap-2.5 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-[#12151E]">
               <div>
                 <button
                   onClick={toggleMasterReveal}
-                  className="px-3 py-1.5 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-xl text-xs font-mono text-gray-300 cursor-pointer flex items-center gap-1.5"
+                  className="px-3 py-1.5 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono text-slate-700 dark:text-slate-300 cursor-pointer flex items-center gap-1.5"
                 >
                   {isMasterRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
                   <span>{isMasterRevealed ? 'Re-Mask Details' : 'Reveal Full Details (10s)'}</span>
@@ -2515,7 +2515,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => copyPoliceText(selectedRecordForView)}
-                  className="px-3 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 rounded-xl font-mono text-xs cursor-pointer flex items-center gap-1.5"
+                  className="px-3 py-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-mono text-xs cursor-pointer flex items-center gap-1.5"
                 >
                   <Copy size={13} /> <span>Copy Text</span>
                 </button>
@@ -2525,7 +2525,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     setSelectedRecordForView(null);
                     setSelectedRecordForPrint(r);
                   }}
-                  className="px-4 py-2 bg-[#2DD4BF] text-[#0F1117] font-bold rounded-xl font-mono text-xs cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-2 bg-teal-600 text-white font-bold rounded-xl font-mono text-xs cursor-pointer flex items-center gap-1.5"
                 >
                   <Printer size={13} /> <span>Print Undertaking Slip</span>
                 </button>
@@ -2554,7 +2554,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     onClick={() => setPrintSlipMode('safe_masked')}
                     className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
                       printSlipMode === 'safe_masked'
-                        ? 'bg-[#0F1117] text-white font-bold'
+                        ? 'bg-slate-100/80 dark:bg-[#090D16] text-slate-900 dark:text-white font-bold'
                         : 'text-gray-600 hover:text-black'
                     }`}
                   >
@@ -2564,7 +2564,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     onClick={() => setPrintSlipMode('full_audit')}
                     className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
                       printSlipMode === 'full_audit'
-                        ? 'bg-[#0F1117] text-white font-bold'
+                        ? 'bg-slate-100/80 dark:bg-[#090D16] text-slate-900 dark:text-white font-bold'
                         : 'text-gray-600 hover:text-black'
                     }`}
                   >
@@ -2576,7 +2576,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => window.print()}
-                  className="px-4 py-1.5 bg-[#0F1117] text-white hover:bg-black rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-1.5 bg-slate-100/80 dark:bg-[#090D16] text-white hover:bg-black rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer size={14} /> <span>PRINT SLIP</span>
                 </button>
@@ -2595,7 +2595,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <div className="flex items-center gap-4 border-b-2 border-black pb-3">
                 <div className="w-16 h-16 shrink-0 flex items-center justify-center p-0.5">
                   <img 
-                    src="/logo.png" 
+                    src="./logo.png" 
                     alt="Shivaji Mobile Logo" 
                     className="w-full h-full object-contain" 
                     referrerPolicy="no-referrer"
@@ -2656,7 +2656,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         {selectedRecordForPrint.idProofType || 'Govt ID'}: {printSlipMode === 'safe_masked' ? maskIdNumber(selectedRecordForPrint.idProofNumber) : selectedRecordForPrint.idProofNumber}
                       </span>
                     ) : (
-                      <span className="text-gray-500 italic">Not Provided (Declaration Undertaking Only)</span>
+                      <span className="text-slate-500 dark:text-slate-400 italic">Not Provided (Declaration Undertaking Only)</span>
                     )}
                   </p>
                   <p><strong>Address:</strong> {selectedRecordForPrint.customerAddress || 'Local Resident'}</p>
@@ -2700,7 +2700,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         No ID (Shop Dealer)
                       </span>
                     ) : (
-                      <span className="text-gray-500 italic">
+                      <span className="text-slate-500 dark:text-slate-400 italic">
                         Not Provided (Self Undertaking Only)
                       </span>
                     )}
@@ -2777,34 +2777,34 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {isExportModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/85 backdrop-blur-md">
-          <div className="bg-[#171A24] border border-[#202533] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between border-b border-[#202533] pb-3">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <Download size={18} className="text-emerald-400" />
-                <h3 className="text-sm font-bold text-white font-mono">Export Register to CSV / Excel</h3>
+                <Download size={18} className="text-emerald-700 dark:text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white font-mono">Export Register to CSV / Excel</h3>
               </div>
               <button
                 onClick={() => setIsExportModalOpen(false)}
-                className="p-1 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 bg-slate-100/80 dark:bg-[#090D16] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
-            <p className="text-xs text-gray-300">
+            <p className="text-xs text-slate-700 dark:text-slate-300">
               Select the privacy level for this export. Masked CSV hides sensitive Aadhaar and IMEI numbers to prevent data leakage.
             </p>
 
             <div className="space-y-2.5">
               <button
                 onClick={() => handleExportCSV(true)}
-                className="w-full p-3 bg-[#0F1117] hover:bg-[#202533] border border-emerald-500/40 rounded-xl text-left transition-all cursor-pointer flex items-center justify-between group"
+                className="w-full p-3 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-emerald-200 dark:border-emerald-500/35 rounded-xl text-left transition-all cursor-pointer flex items-center justify-between group"
               >
                 <div>
-                  <span className="font-bold text-emerald-400 text-xs block">🛡️ Masked CSV (Safe Copy)</span>
-                  <span className="text-[10px] text-gray-400">Aadhaar (XXXX XXXX 1234), IMEI masked. Suitable for staff & accounting.</span>
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400 text-xs block">🛡️ Masked CSV (Safe Copy)</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Aadhaar (XXXX XXXX 1234), IMEI masked. Suitable for staff & accounting.</span>
                 </div>
-                <Download size={16} className="text-emerald-400 group-hover:translate-y-0.5 transition-transform" />
+                <Download size={16} className="text-emerald-700 dark:text-emerald-400 group-hover:translate-y-0.5 transition-transform" />
               </button>
 
               <button
@@ -2812,22 +2812,22 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 disabled={!ROLE_PERMISSIONS[currentUserRole].canExportFullCsv}
                 className={`w-full p-3 border rounded-xl text-left transition-all flex items-center justify-between group ${
                   ROLE_PERMISSIONS[currentUserRole].canExportFullCsv
-                    ? 'bg-[#0F1117] hover:bg-[#202533] border-amber-500/40 cursor-pointer'
-                    : 'bg-[#0F1117]/50 border-gray-700/50 opacity-50 cursor-not-allowed'
+                    ? 'bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border-amber-200 dark:border-amber-500/35 cursor-pointer'
+                    : 'bg-slate-50/95 dark:bg-[#090D16]/90 border-gray-700/50 opacity-50 cursor-not-allowed'
                 }`}
               >
                 <div>
-                  <span className="font-bold text-amber-400 text-xs block">👑 Master Full CSV (Admin Only)</span>
-                  <span className="text-[10px] text-gray-400">Includes raw 12-digit Aadhaar and full 15-digit IMEI for legal / police audits.</span>
+                  <span className="font-bold text-amber-700 dark:text-amber-400 text-xs block">👑 Master Full CSV (Admin Only)</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Includes raw 12-digit Aadhaar and full 15-digit IMEI for legal / police audits.</span>
                 </div>
-                <Key size={16} className="text-amber-400" />
+                <Key size={16} className="text-amber-700 dark:text-amber-400" />
               </button>
             </div>
 
             <div className="flex justify-end pt-2">
               <button
                 onClick={() => setIsExportModalOpen(false)}
-                className="px-4 py-1.5 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg text-xs font-mono cursor-pointer"
+                className="px-4 py-1.5 bg-slate-100/80 dark:bg-[#090D16] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg text-xs font-mono cursor-pointer"
               >
                 Cancel
               </button>
@@ -2861,7 +2861,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => window.print()}
-                  className="px-4 py-1.5 bg-[#0F1117] text-white hover:bg-black rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-1.5 bg-slate-100/80 dark:bg-[#090D16] text-white hover:bg-black rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer size={14} /> <span>PRINT REGISTER</span>
                 </button>
@@ -2938,28 +2938,28 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {isLegalHelpOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
-          <div className="bg-[#171A24] border border-[#202533] rounded-2xl sm:rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex-shrink-0 flex items-center justify-between border-b border-[#202533] px-5 py-4 bg-[#171A24]">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4 bg-white dark:bg-[#111827]">
               <div className="flex items-center gap-2">
-                <ShieldCheck size={20} className="text-[#2DD4BF]" />
-                <h3 className="text-base font-bold text-white font-mono">
+                <ShieldCheck size={20} className="text-teal-700 dark:text-teal-300" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-white font-mono">
                   दुकानदार कानूनी सुरक्षा एवं पुलिस दिशानिर्देश
                 </h3>
               </div>
               <button
                 onClick={() => setIsLegalHelpOpen(false)}
-                className="p-1.5 bg-[#0F1117] text-gray-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 bg-slate-100/80 dark:bg-[#090D16] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs text-gray-300 leading-relaxed">
-              <div className="p-3.5 bg-[#0F1117] rounded-xl border border-[#202533] space-y-2">
-                <h4 className="font-bold text-[#2DD4BF] uppercase font-mono">
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+              <div className="p-3.5 bg-slate-100/80 dark:bg-[#090D16] rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <h4 className="font-bold text-teal-700 dark:text-teal-300 uppercase font-mono">
                   1. अनलॉकिंग करते समय इन 4 बातों का हमेशा ध्यान रखें:
                 </h4>
-                <ul className="list-disc list-inside space-y-1 text-gray-400">
+                <ul className="list-disc list-inside space-y-1 text-slate-500 dark:text-slate-400">
                   <li><strong>ग्राहक का 12-अंकों का आधार कार्ड</strong> और चालू मोबाइल नंबर हमेशा दर्ज करें।</li>
                   <li><strong>फोन का 15-अंकों का IMEI 1 और IMEI 2</strong> सही-सही भरें।</li>
                   <li>ग्राहक से शपथ-पत्र (Self-Declaration) पर हस्ताक्षर लें।</li>
@@ -2967,29 +2967,29 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 </ul>
               </div>
 
-              <div className="p-3.5 bg-[#0F1117] rounded-xl border border-[#202533] space-y-2">
-                <h4 className="font-bold text-amber-400 uppercase font-mono">
+              <div className="p-3.5 bg-slate-100/80 dark:bg-[#090D16] rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <h4 className="font-bold text-amber-700 dark:text-amber-400 uppercase font-mono">
                   2. अगर कभी पुलिस जांच के लिए दुकान पर आए तो क्या करें?
                 </h4>
-                <p className="text-gray-400">
+                <p className="text-slate-500 dark:text-slate-400">
                   आप बेफिक्र रहें! ऐप के सर्च बार में पुलिस द्वारा दिया गया <strong>IMEI नंबर</strong> डालें। 1 सेकंड में उस फोन को लाने वाले ग्राहक का नाम, आधार, मोबाइल नंबर और तारीख सामने आ जाएगी। आप तुरंत उसका प्रिंट निकाल कर पुलिस को दे सकते हैं। इससे आप (दुकानदार) पूरी तरह सुरक्षित रहेंगे।
                 </p>
               </div>
 
-              <div className="p-3.5 bg-[#0F1117] rounded-xl border border-[#202533] space-y-2">
-                <h4 className="font-bold text-emerald-400 uppercase font-mono">
+              <div className="p-3.5 bg-slate-100/80 dark:bg-[#090D16] rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <h4 className="font-bold text-emerald-700 dark:text-emerald-400 uppercase font-mono">
                   3. 3-लेयर डेटा प्राइवेसी एवं सुरक्षा:
                 </h4>
-                <p className="text-gray-400">
+                <p className="text-slate-500 dark:text-slate-400">
                   स्क्रीन पर आधार नंबर (`XXXX XXXX 1234`) और IMEI नंबर (`XXXXXXXXXXXX1234`) हमेशा मास्क रहता है। किसी भी ग्राहक का निजी डेटा सामने खुली स्क्रीन पर नहीं दिखेगा। आवश्यकता पड़ने पर ऑथराइज्ड ऑपरेटर 👁 बटन दबाकर 10 सेकंड के लिए देख सकते हैं।
                 </p>
               </div>
             </div>
 
-            <div className="flex-shrink-0 flex justify-end px-5 py-3.5 border-t border-[#202533] bg-[#12151E]">
+            <div className="flex-shrink-0 flex justify-end px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-[#12151E]">
               <button
                 onClick={() => setIsLegalHelpOpen(false)}
-                className="px-4 py-2 bg-[#2DD4BF] text-[#0F1117] font-bold rounded-xl text-xs font-mono cursor-pointer"
+                className="px-4 py-2 bg-teal-600 text-white font-bold rounded-xl text-xs font-mono cursor-pointer"
               >
                 समझ गया (OK)
               </button>
@@ -3003,40 +3003,40 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {recordToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#171A24] border border-rose-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3 text-rose-400">
-              <div className="p-3 bg-rose-500/15 rounded-xl border border-rose-500/30">
+          <div className="bg-white dark:bg-[#111827] border border-rose-200 dark:border-rose-500/35 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-700 dark:text-rose-400">
+              <div className="p-3 bg-rose-50 dark:bg-rose-500/15 rounded-xl border border-rose-200 dark:border-rose-500/35">
                 <Trash2 size={24} />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white font-mono">Delete Software Record?</h3>
-                <p className="text-xs text-gray-400">यह रिकॉर्ड हमेशा के लिए हटा दिया जाएगा।</p>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white font-mono">Delete Software Record?</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">यह रिकॉर्ड हमेशा के लिए हटा दिया जाएगा।</p>
               </div>
             </div>
 
-            <div className="bg-[#0F1117] border border-[#202533] p-3.5 rounded-xl text-xs font-mono space-y-1.5">
-              <div className="flex justify-between text-gray-400">
+            <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl text-xs font-mono space-y-1.5">
+              <div className="flex justify-between text-slate-500 dark:text-slate-400">
                 <span>Token No:</span>
-                <span className="text-[#2DD4BF] font-bold">{recordToDelete.tokenNo}</span>
+                <span className="text-teal-700 dark:text-teal-300 font-bold">{recordToDelete.tokenNo}</span>
               </div>
-              <div className="flex justify-between text-gray-400">
+              <div className="flex justify-between text-slate-500 dark:text-slate-400">
                 <span>Customer:</span>
-                <span className="text-white font-semibold">{recordToDelete.customerName}</span>
+                <span className="text-slate-900 dark:text-white font-semibold">{recordToDelete.customerName}</span>
               </div>
-              <div className="flex justify-between text-gray-400">
+              <div className="flex justify-between text-slate-500 dark:text-slate-400">
                 <span>Device Model:</span>
-                <span className="text-gray-300">{recordToDelete.mobileBrand} {recordToDelete.modelName}</span>
+                <span className="text-slate-700 dark:text-slate-300">{recordToDelete.mobileBrand} {recordToDelete.modelName}</span>
               </div>
-              <div className="flex justify-between text-gray-400">
+              <div className="flex justify-between text-slate-500 dark:text-slate-400">
                 <span>Work Type:</span>
-                <span className="text-purple-400">{recordToDelete.workType}</span>
+                <span className="text-purple-700 dark:text-purple-400">{recordToDelete.workType}</span>
               </div>
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 onClick={() => setRecordToDelete(null)}
-                className="px-4 py-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
+                className="px-4 py-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
               >
                 Cancel (रद्द करें)
               </button>
@@ -3061,23 +3061,23 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {isCameraOpen && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md">
-          <div className="bg-[#171A24] border border-[#2DD4BF]/40 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533]">
-              <div className="flex items-center gap-2 text-[#2DD4BF]">
+          <div className="bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2 text-teal-700 dark:text-teal-300">
                 <Camera size={18} />
                 <h4 className="text-sm font-bold font-mono uppercase">Capture Document Photo</h4>
               </div>
               <button
                 type="button"
                 onClick={handleCloseCamera}
-                className="p-1.5 text-gray-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
 
             <div className="p-4 space-y-3">
-              <div className="relative rounded-2xl overflow-hidden bg-black border border-[#202533] aspect-[4/3] flex items-center justify-center">
+              <div className="relative rounded-2xl overflow-hidden bg-black border border-slate-200 dark:border-slate-800 aspect-[4/3] flex items-center justify-center">
                 <video
                   ref={videoRef}
                   autoPlay
@@ -3085,15 +3085,15 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   muted
                   className="w-full h-full object-cover"
                 />
-                <div className="pointer-events-none absolute inset-4 border-2 border-dashed border-[#2DD4BF]/50 rounded-xl" />
+                <div className="pointer-events-none absolute inset-4 border-2 border-dashed border-teal-200 dark:border-teal-500/40 rounded-xl" />
               </div>
 
-              <p className="text-[11px] text-gray-400 text-center">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
                 Align the Aadhaar Card / ID Proof / Purchase Bill clearly inside the frame and click Capture.
               </p>
 
               {cameraError && (
-                <div className="text-xs font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-xl text-center">
+                <div className="text-xs font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 p-2.5 rounded-xl text-center">
                   {cameraError}
                 </div>
               )}
@@ -3102,7 +3102,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 <button
                   type="button"
                   onClick={handleCloseCamera}
-                  className="flex-1 py-2.5 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] text-gray-300 rounded-xl text-xs font-mono cursor-pointer"
+                  className="flex-1 py-2.5 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-mono cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -3110,7 +3110,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   type="button"
                   onClick={handleCaptureCameraFrame}
                   disabled={photoProcessing}
-                  className="flex-1 py-2.5 bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-bold rounded-xl text-xs font-mono flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="flex-1 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-bold rounded-xl text-xs font-mono flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Camera size={14} />
                   <span>{photoProcessing ? 'Saving...' : 'Capture Photo'}</span>

@@ -25,7 +25,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
       <button
         type="button"
         onClick={handleClick}
-        className={`flex items-center gap-1.5 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] font-mono font-bold transition-colors active:scale-95 cursor-pointer shrink-0 ${
+        className={`flex items-center gap-1.5 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 font-mono font-bold transition-colors active:scale-95 cursor-pointer shrink-0 ${
           compact
             ? 'px-2 py-1 rounded-lg text-[9px] uppercase tracking-wider'
             : 'px-2.5 py-1 rounded-lg text-[10px] uppercase tracking-wider'
@@ -42,40 +42,40 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
           onClick={() => setShowIOSGuide(false)}
         >
           <div
-            className="w-full max-w-sm bg-[#171A24] border border-[#202533] rounded-2xl p-5 shadow-2xl space-y-4 text-[#E2E8F0]"
+            className="w-full max-w-sm bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-2xl space-y-4 text-slate-800 dark:text-slate-100"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#202533] pb-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-[#2DD4BF]/15 border border-[#2DD4BF]/30 flex items-center justify-center text-[#2DD4BF]">
+                <div className="w-8 h-8 rounded-lg bg-teal-50 dark:bg-teal-500/15 border border-teal-200 dark:border-teal-500/40 flex items-center justify-center text-teal-700 dark:text-teal-300">
                   <Smartphone size={16} />
                 </div>
                 <div>
-                  <h3 className="text-sm font-display font-bold text-white">Install on iPhone / iPad</h3>
-                  <p className="text-[10px] text-gray-400">Works full-screen &amp; offline</p>
+                  <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">Install on iPhone / iPad</h3>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">Works full-screen &amp; offline</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                 aria-label="Close"
               >
                 <X size={16} />
               </button>
             </div>
 
-            <ol className="space-y-2.5 text-xs text-gray-300">
-              <li className="flex items-start gap-2.5 bg-[#0F1117] border border-[#202533] rounded-xl p-3">
-                <Share size={15} className="text-[#5B8DEF] shrink-0 mt-0.5" />
+            <ol className="space-y-2.5 text-xs text-slate-700 dark:text-slate-300">
+              <li className="flex items-start gap-2.5 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+                <Share size={15} className="text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                 <span>
-                  1. Safari ke bottom bar me <strong className="text-white">Share</strong> button par tap karein.
+                  1. Safari ke bottom bar me <strong className="text-slate-900 dark:text-white">Share</strong> button par tap karein.
                 </span>
               </li>
-              <li className="flex items-start gap-2.5 bg-[#0F1117] border border-[#202533] rounded-xl p-3">
-                <PlusSquare size={15} className="text-[#2DD4BF] shrink-0 mt-0.5" />
+              <li className="flex items-start gap-2.5 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+                <PlusSquare size={15} className="text-teal-700 dark:text-teal-300 shrink-0 mt-0.5" />
                 <span>
-                  2. Scroll karke <strong className="text-white">Add to Home Screen</strong> select karein aur <strong className="text-white">Add</strong> dabaye.
+                  2. Scroll karke <strong className="text-slate-900 dark:text-white">Add to Home Screen</strong> select karein aur <strong className="text-slate-900 dark:text-white">Add</strong> dabaye.
                 </span>
               </li>
             </ol>

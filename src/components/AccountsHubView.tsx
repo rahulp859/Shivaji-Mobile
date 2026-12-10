@@ -94,26 +94,26 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Unified Phase 1 Header & Segmented Sub-Tab Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#202533]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-white tracking-tight">
+          <h2 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white tracking-tight">
             {subTab === 'khata' ? 'Udhaar & Khata Book' : 'Daily Galla & Shop Expenses'}
           </h2>
-          <p className="text-xs text-gray-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             {subTab === 'khata'
               ? 'Manage customer & dealer credit, partial payments, and WhatsApp UPI reminders.'
               : 'Reconcile daily drawer cash, count notes, and track shop kharcha.'}
           </p>
         </div>
 
-        <div className="flex items-center bg-[#171A24] border border-[#202533] p-1 rounded-xl shrink-0 self-start sm:self-auto">
+        <div className="flex items-center bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-1 rounded-xl shrink-0 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => setSubTab('khata')}
             className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'khata'
-                ? 'bg-[#5B8DEF] text-[#0F1117] font-bold'
-                : 'text-gray-300 hover:text-white'
+                ? 'bg-blue-600 text-white font-bold'
+                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <BookOpen size={14} />
@@ -121,7 +121,7 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
             {totalPendingUdhaar > 0 && (
               <span
                 className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'khata' ? 'text-[#0F1117]/80' : 'text-rose-400'
+                  subTab === 'khata' ? 'text-white/85' : 'text-rose-700 dark:text-rose-400'
                 }`}
               >
                 ₹{totalPendingUdhaar.toLocaleString('en-IN')}
@@ -134,8 +134,8 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
             onClick={() => setSubTab('galla')}
             className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'galla'
-                ? 'bg-[#2DD4BF] text-[#0F1117] font-bold'
-                : 'text-gray-300 hover:text-white'
+                ? 'bg-teal-600 text-white font-bold'
+                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Landmark size={14} />
@@ -143,7 +143,7 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
             {todayExpensesTotal > 0 && (
               <span
                 className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'galla' ? 'text-[#0F1117]/80' : 'text-amber-300'
+                  subTab === 'galla' ? 'text-white/85' : 'text-amber-700 dark:text-amber-300'
                 }`}
               >
                 -₹{todayExpensesTotal.toLocaleString('en-IN')}

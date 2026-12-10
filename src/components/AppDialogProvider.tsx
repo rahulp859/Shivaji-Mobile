@@ -135,12 +135,12 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           {toasts.map((toast) => {
             const palette =
               toast.tone === 'success'
-                ? 'bg-[#171A24] border-emerald-500/40 text-emerald-200'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-[#111827] dark:border-emerald-500/40 dark:text-emerald-200'
                 : toast.tone === 'error'
-                ? 'bg-[#171A24] border-rose-500/40 text-rose-200'
+                ? 'bg-rose-50 border-rose-200 text-rose-900 dark:bg-[#111827] dark:border-rose-500/40 dark:text-rose-200'
                 : toast.tone === 'warning'
-                ? 'bg-[#171A24] border-amber-500/40 text-amber-200'
-                : 'bg-[#171A24] border-[#5B8DEF]/40 text-gray-100';
+                ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-[#111827] dark:border-amber-500/40 dark:text-amber-200'
+                : 'bg-white border-blue-200 text-slate-900 dark:bg-[#111827] dark:border-blue-500/40 dark:text-slate-100';
 
             const Icon =
               toast.tone === 'success'
@@ -153,12 +153,12 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
             const iconColor =
               toast.tone === 'success'
-                ? 'text-emerald-400'
+                ? 'text-emerald-600 dark:text-emerald-400'
                 : toast.tone === 'error'
-                ? 'text-rose-400'
+                ? 'text-rose-600 dark:text-rose-400'
                 : toast.tone === 'warning'
-                ? 'text-amber-400'
-                : 'text-[#5B8DEF]';
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-blue-600 dark:text-blue-400';
 
             return (
               <div
@@ -170,7 +170,7 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 <button
                   type="button"
                   onClick={() => dismissToast(toast.id)}
-                  className="text-gray-400 hover:text-white shrink-0 cursor-pointer"
+                  className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0 cursor-pointer"
                   aria-label="Close notification"
                 >
                   <X size={14} />
@@ -188,37 +188,37 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           onClick={() => settleConfirm(false)}
         >
           <div
-            className="w-full max-w-md bg-[#171A24] border border-[#202533] rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full max-w-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-3.5 border-b border-[#202533] flex items-center justify-between gap-2">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <AlertTriangle
                   size={16}
                   className={pendingConfirm.options.destructive ? 'text-rose-400' : 'text-amber-400'}
                 />
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   {pendingConfirm.options.title || 'Confirm Action'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => settleConfirm(false)}
-                className="p-1 text-gray-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X size={15} />
               </button>
             </div>
 
-            <div className="px-5 py-4 text-xs sm:text-sm text-gray-300 leading-relaxed whitespace-pre-line">
+            <div className="px-5 py-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
               {pendingConfirm.options.message}
             </div>
 
-            <div className="px-5 py-3.5 bg-[#0F1117] border-t border-[#202533] flex items-center justify-end gap-2">
+            <div className="px-5 py-3.5 bg-slate-100/80 dark:bg-[#090D16] border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => settleConfirm(false)}
-                className="px-3.5 py-2 bg-[#171A24] hover:bg-[#202533] border border-[#202533] rounded-lg text-xs font-semibold text-gray-300 hover:text-white transition-colors cursor-pointer"
+                className="px-3.5 py-2 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
               >
                 {pendingConfirm.options.cancelLabel || 'Cancel'}
               </button>
@@ -227,8 +227,8 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 onClick={() => settleConfirm(true)}
                 className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   pendingConfirm.options.destructive
-                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                    : 'bg-[#5B8DEF] hover:bg-[#4A7CE0] text-[#0F1117]'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white'
                 }`}
               >
                 {pendingConfirm.options.confirmLabel || 'Confirm'}

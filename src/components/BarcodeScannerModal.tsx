@@ -230,24 +230,24 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
+        className="w-full max-w-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#202533]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#5B8DEF]/15 border border-[#5B8DEF]/30 flex items-center justify-center text-[#5B8DEF] shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/40 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
               <ScanBarcode size={17} />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-display font-bold text-white truncate">{title}</h3>
-              <p className="text-[11px] text-gray-400 truncate">{helperText}</p>
+              <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white truncate">{title}</h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{helperText}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             aria-label="Close scanner"
           >
             <X size={18} />
@@ -256,7 +256,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
         {/* Camera Viewport */}
         <div className="p-4 space-y-3.5">
-          <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#0F1117] border border-[#202533] flex items-center justify-center">
+          <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 flex items-center justify-center">
             <video
               ref={videoRef}
               playsInline
@@ -284,7 +284,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                 className={`absolute top-2.5 right-2.5 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                   torchOn
                     ? 'bg-amber-400 text-[#0F1117] border-amber-300'
-                    : 'bg-[#0F1117]/80 text-gray-200 border-white/15 hover:bg-[#0F1117]'
+                    : 'bg-slate-50/95 dark:bg-[#090D16]/90 text-slate-800 dark:text-slate-100 border-white/15 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                 }`}
               >
                 <Flashlight size={13} />
@@ -294,10 +294,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
             {/* Detected Confirmation Overlay */}
             {lastDetected && (
-              <div className="absolute inset-0 bg-[#0F1117]/85 flex flex-col items-center justify-center gap-2 p-4 text-center">
-                <CheckCircle2 size={36} className="text-emerald-400" />
-                <div className="text-xs text-gray-300">Barcode Captured</div>
-                <div className="font-mono text-base font-bold text-white tracking-wider break-all">
+              <div className="absolute inset-0 bg-slate-50/95 dark:bg-[#090D16]/90 flex flex-col items-center justify-center gap-2 p-4 text-center">
+                <CheckCircle2 size={36} className="text-emerald-700 dark:text-emerald-400" />
+                <div className="text-xs text-slate-700 dark:text-slate-300">Barcode Captured</div>
+                <div className="font-mono text-base font-bold text-slate-900 dark:text-white tracking-wider break-all">
                   {lastDetected}
                 </div>
               </div>
@@ -307,11 +307,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             {(cameraStatus === 'starting' || cameraStatus === 'error') && !lastDetected && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-5 text-center">
                 {cameraStatus === 'starting' ? (
-                  <Camera size={28} className="text-[#5B8DEF]" />
+                  <Camera size={28} className="text-blue-600 dark:text-blue-400" />
                 ) : (
-                  <AlertTriangle size={28} className="text-amber-400" />
+                  <AlertTriangle size={28} className="text-amber-700 dark:text-amber-400" />
                 )}
-                <p className="text-xs text-gray-300 max-w-xs">{statusMessage}</p>
+                <p className="text-xs text-slate-700 dark:text-slate-300 max-w-xs">{statusMessage}</p>
               </div>
             )}
           </div>
@@ -321,8 +321,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <div
               className={`text-[11px] px-3 py-2 rounded-lg border ${
                 cameraStatus === 'active'
-                  ? 'bg-[#0F1117] border-[#202533] text-gray-300'
-                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+                  ? 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                  : 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/35 text-amber-200'
               }`}
             >
               {statusMessage}
@@ -330,9 +330,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           )}
 
           {/* USB / Bluetooth Gun & Manual Fallback */}
-          <form onSubmit={handleManualSubmit} className="space-y-2 pt-1 border-t border-[#202533]">
-            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-300">
-              <Keyboard size={13} className="text-[#5B8DEF]" />
+          <form onSubmit={handleManualSubmit} className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              <Keyboard size={13} className="text-blue-600 dark:text-blue-400" />
               <span>USB / Bluetooth Scanner or Manual Barcode / IMEI</span>
             </label>
             <div className="flex items-center gap-2">
@@ -342,7 +342,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
                 placeholder="Scan with gun or type code & press Enter..."
-                className="flex-1 bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                className="flex-1 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
               />
               <button
                 type="submit"

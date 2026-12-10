@@ -405,20 +405,20 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
     <div className="space-y-4">
       {/* SUCCESS / ALERT NOTIFICATION BANNER */}
       {swapSuccessMessage && (
-        <div className="bg-[#10B981]/15 border border-[#10B981] text-[#2DD4BF] p-3.5 rounded-xl flex items-center gap-3 animate-pulse">
-          <CheckCircle2 className="text-[#2DD4BF] flex-shrink-0" size={18} />
+        <div className="bg-[#10B981]/15 border border-[#10B981] text-teal-700 dark:text-teal-300 p-3.5 rounded-xl flex items-center gap-3 animate-pulse">
+          <CheckCircle2 className="text-teal-700 dark:text-teal-300 flex-shrink-0" size={18} />
           <p className="text-xs font-semibold">{swapSuccessMessage}</p>
         </div>
       )}
 
       {/* DUAL-TAB SEGMENTED NAVIGATION CONTROLS */}
-      <div className="flex gap-2 bg-[#131620] border border-[#202533] p-1.5 rounded-2xl shadow-inner">
+      <div className="flex gap-2 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-1.5 rounded-2xl shadow-inner">
         <button
           onClick={() => setActiveSubTab('ledger')}
           className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-2.5 ${
             activeSubTab === 'ledger'
               ? 'bg-gradient-to-r from-[#5B8DEF] to-[#4F7FE3] text-white shadow-md shadow-[#5B8DEF]/15 border border-[#6F9FFF]/20'
-              : 'text-gray-400 hover:text-white hover:bg-[#1C2030]/50'
+              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-[#1C2030]/50'
           }`}
         >
           <TrendingUp size={16} className={activeSubTab === 'ledger' ? 'text-white' : 'text-[#5B8DEF]'} />
@@ -429,7 +429,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
           className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center justify-center gap-2.5 ${
             activeSubTab === 'warranty'
               ? 'bg-gradient-to-r from-[#2DD4BF] to-[#14B8A6] text-[#0F1117] shadow-md shadow-[#2DD4BF]/15 border border-[#4EECD7]/20'
-              : 'text-gray-400 hover:text-white hover:bg-[#1C2030]/50'
+              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-[#1C2030]/50'
           }`}
         >
           <ShieldCheck size={16} className={activeSubTab === 'warranty' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'} />
@@ -441,70 +441,70 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
       {activeSubTab === 'ledger' && (
         <div className="space-y-4">
           {/* LEDGER STATS HEADER */}
-          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl">
-            <span className="block text-[10px] font-mono text-[#5B8DEF] uppercase tracking-wider mb-2.5">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+            <span className="block text-[10px] font-mono text-blue-600 dark:text-blue-400 uppercase tracking-wider mb-2.5">
               Cockpit Capital Flow Balancing
             </span>
             
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
               {/* Outbound Settlements */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] hover:border-emerald-500/20 transition-all">
-                <div className="flex items-center gap-1.5 text-[#2DD4BF] text-[10px] font-mono uppercase font-semibold">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500/20 transition-all">
+                <div className="flex items-center gap-1.5 text-teal-700 dark:text-teal-300 text-[10px] font-mono uppercase font-semibold">
                   <ArrowUpRight size={13} /> Sales Out
                 </div>
-                <p className="text-base font-bold text-white mt-1">
+                <p className="text-base font-bold text-slate-900 dark:text-white mt-1">
                   {formatCurrency(ledgerStats.totalOutboundRev)}
                 </p>
-                <span className="text-[9px] text-gray-500 font-mono">{ledgerStats.outboundCount} transactions logged</span>
+                <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">{ledgerStats.outboundCount} transactions logged</span>
               </div>
 
               {/* Inbound Procurements */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] hover:border-[#5B8DEF]/20 transition-all">
-                <div className="flex items-center gap-1.5 text-[#5B8DEF] text-[10px] font-mono uppercase font-semibold">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF]/20 transition-all">
+                <div className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 text-[10px] font-mono uppercase font-semibold">
                   <ArrowDownLeft size={13} /> Stock In
                 </div>
-                <p className="text-base font-bold text-white mt-1">
+                <p className="text-base font-bold text-slate-900 dark:text-white mt-1">
                   {formatCurrency(ledgerStats.totalInboundCost)}
                 </p>
-                <span className="text-[9px] text-gray-500 font-mono">{ledgerStats.inboundCount} procurements logged</span>
+                <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">{ledgerStats.inboundCount} procurements logged</span>
               </div>
 
               {/* Net Flow Indicator */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] flex flex-col justify-center">
-                <span className="text-[10px] font-mono text-gray-400 font-semibold uppercase">Net Business Balance</span>
-                <p className={`text-base font-bold mt-1 font-mono ${ledgerStats.netCashflow >= 0 ? 'text-[#2DD4BF]' : 'text-amber-400'}`}>
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col justify-center">
+                <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 font-semibold uppercase">Net Business Balance</span>
+                <p className={`text-base font-bold mt-1 font-mono ${ledgerStats.netCashflow >= 0 ? 'text-teal-700 dark:text-teal-300' : 'text-amber-700 dark:text-amber-400'}`}>
                   {ledgerStats.netCashflow >= 0 ? '+' : ''}{formatCurrency(ledgerStats.netCashflow)}
                 </p>
-                <span className="text-[9px] text-gray-500 font-mono">
+                <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">
                   {ledgerStats.netCashflow >= 0 ? 'Surplus Cashflow' : 'Deficit Investments'}
                 </span>
               </div>
             </div>
 
             {/* Quick Summary Badges */}
-            <div className="bg-[#0F1117]/60 p-2.5 rounded-xl border border-[#202533] flex flex-wrap gap-2 text-[10px]">
-              <span className="text-gray-400">Claims Logged: <strong className="text-emerald-400 font-mono">{ledgerStats.warrantySwapCount} claims</strong></span>
+            <div className="bg-slate-50/95 dark:bg-[#090D16]/90 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap gap-2 text-[10px]">
+              <span className="text-slate-500 dark:text-slate-400">Claims Logged: <strong className="text-emerald-700 dark:text-emerald-400 font-mono">{ledgerStats.warrantySwapCount} claims</strong></span>
               <span className="text-gray-600 font-mono">|</span>
-              <span className="text-gray-400">Total Activities: <strong className="text-white font-mono">{transactions.length} records</strong></span>
+              <span className="text-slate-500 dark:text-slate-400">Total Activities: <strong className="text-slate-900 dark:text-white font-mono">{transactions.length} records</strong></span>
             </div>
           </div>
 
           {/* SEARCH & FILTERS PANEL */}
-          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl space-y-3">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" size={14} />
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
                 <input
                   type="text"
                   placeholder="Search order ID, product name, client, phone..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono placeholder-gray-500"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500"
                 />
                 {searchQuery && (
                   <button 
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                   >
                     <X size={13} />
                   </button>
@@ -512,7 +512,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
               </div>
 
               {/* Segmented Filter Buttons */}
-              <div className="flex rounded-xl bg-[#0F1117] p-0.5 border border-[#202533]">
+              <div className="flex rounded-xl bg-slate-100/80 dark:bg-[#090D16] p-0.5 border border-slate-200 dark:border-slate-800">
                 {[
                   { key: 'all', label: 'All Operations' },
                   { key: 'sale', label: 'Sales' },
@@ -524,8 +524,8 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                     onClick={() => setFilterType(btn.key as any)}
                     className={`px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
                       filterType === btn.key 
-                        ? 'bg-[#5B8DEF] text-[#0F1117]' 
-                        : 'text-gray-400 hover:text-white'
+                        ? 'bg-blue-600 text-white' 
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {btn.label}
@@ -536,9 +536,9 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
           </div>
 
           {/* CHRONOLOGICAL LIST CARD */}
-          <div className="bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden">
-            <div className="px-4 py-3.5 border-b border-[#202533] flex justify-between items-center">
-              <span className="text-xs font-mono text-[#5B8DEF] font-bold uppercase tracking-wider">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center">
+              <span className="text-xs font-mono text-blue-600 dark:text-blue-400 font-bold uppercase tracking-wider">
                 Chronological Transactions Ledger
               </span>
               <div className="flex items-center gap-2">
@@ -556,24 +556,24 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                         clearAllTransactions();
                       }
                     }}
-                    className="flex items-center gap-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 px-2 py-0.5 rounded-lg text-[9px] font-mono uppercase font-bold transition-all"
+                    className="flex items-center gap-1 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/35 px-2 py-0.5 rounded-lg text-[9px] font-mono uppercase font-bold transition-all"
                   >
                     <Trash2 size={10} />
                     Clear Ledger
                   </button>
                 )}
-                <span className="text-[10px] font-mono text-gray-400 bg-[#0F1117] px-2 py-0.5 rounded border border-[#202533]">
+                <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-[#090D16] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800">
                   {sortedAndFilteredTransactions.length} items found
                 </span>
               </div>
             </div>
 
             {sortedAndFilteredTransactions.length === 0 ? (
-              <div className="p-12 text-center text-gray-500 text-xs italic">
+              <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-xs italic">
                 No matching transactions found in the database.
               </div>
             ) : (
-              <div className="divide-y divide-[#202533] max-h-[450px] overflow-y-auto">
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[450px] overflow-y-auto">
                 {sortedAndFilteredTransactions.map((t) => {
                   const dateObj = new Date(t.date);
                   const isSale = t.type === 'sale';
@@ -585,41 +585,41 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                         {/* Transaction Icon */}
                         <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 ${
                           isClaim 
-                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' 
+                            ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/35' 
                             : isSale 
-                              ? 'bg-emerald-500/10 text-[#2DD4BF] border border-emerald-500/15' 
-                              : 'bg-[#5B8DEF]/10 text-[#5B8DEF] border border-[#5B8DEF]/15'
+                              ? 'bg-emerald-50 dark:bg-emerald-500/15 text-teal-700 dark:text-teal-300 border border-emerald-500/15' 
+                              : 'bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-[#5B8DEF]/15'
                         }`}>
                           {isClaim ? <RefreshCw size={15} /> : isSale ? <ArrowUpRight size={15} /> : <ArrowDownLeft size={15} />}
                         </div>
 
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[10px] font-mono text-gray-500 font-bold bg-[#0F1117] px-1.5 py-0.5 rounded border border-[#202533]">
+                            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 font-bold bg-slate-100/80 dark:bg-[#090D16] px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800">
                               {t.id.toUpperCase()}
                             </span>
-                            <h5 className="text-xs font-bold text-white truncate">{t.productName}</h5>
+                            <h5 className="text-xs font-bold text-slate-900 dark:text-white truncate">{t.productName}</h5>
                             {t.paymentMode && (
                               <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded ${
                                 (t.paymentMode === 'Credit (Udhar)' || t.paymentMode === 'Store Credit' || t.paymentMode === 'Pending') 
-                                  ? 'bg-rose-500/10 text-rose-400 border border-rose-500/25' 
+                                  ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/35' 
                                   : t.paymentMode === 'Free Swap'
-                                    ? 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
-                                    : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/15'
+                                    ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/35'
+                                    : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/15'
                               }`}>
                                 {t.paymentMode === 'Store Credit' || t.paymentMode === 'Pending' ? 'Udhaar (Credit)' : t.paymentMode}
                               </span>
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono text-gray-400 mt-1.5">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono text-slate-500 dark:text-slate-400 mt-1.5">
                             <span className={`px-1 rounded-[3px] text-[7px] font-bold uppercase ${
-                              isClaim ? 'bg-amber-500/10 text-amber-400' : isSale ? 'bg-emerald-500/10 text-[#2DD4BF]' : 'bg-[#5B8DEF]/10 text-[#5B8DEF]'
+                              isClaim ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400' : isSale ? 'bg-emerald-50 dark:bg-emerald-500/15 text-teal-700 dark:text-teal-300' : 'bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400'
                             }`}>
                               {t.type}
                             </span>
                             <span>•</span>
-                            <span className="text-gray-300 font-bold">{t.quantity} Units</span>
+                            <span className="text-slate-700 dark:text-slate-300 font-bold">{t.quantity} Units</span>
                             <span>•</span>
                             <span className="flex items-center gap-0.5">
                               <Calendar size={10} />
@@ -628,7 +628,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                             {t.warrantyExpiry && (
                               <>
                                 <span>•</span>
-                                <span className="text-emerald-400 font-bold flex items-center gap-0.5">
+                                <span className="text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-0.5">
                                   🛡️ End: {t.warrantyExpiry}
                                 </span>
                               </>
@@ -637,16 +637,16 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
 
                           {/* Customer badge */}
                           {(t.customerName || t.customerPhone) && (
-                            <div className="text-[9px] font-mono text-gray-300 bg-[#0F1117] px-1.5 py-0.5 rounded border border-[#202533] mt-2 inline-flex items-center gap-1.5">
-                              <span className="text-[#2DD4BF] font-semibold">👤 {t.customerName || 'Valued Customer'}</span>
+                            <div className="text-[9px] font-mono text-slate-700 dark:text-slate-300 bg-slate-100/80 dark:bg-[#090D16] px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800 mt-2 inline-flex items-center gap-1.5">
+                              <span className="text-teal-700 dark:text-teal-300 font-semibold">👤 {t.customerName || 'Valued Customer'}</span>
                               {t.customerPhone && (
-                                <span className="text-gray-400">Phone: {t.customerPhone}</span>
+                                <span className="text-slate-500 dark:text-slate-400">Phone: {t.customerPhone}</span>
                               )}
                             </div>
                           )}
 
                           {t.notes && (
-                            <p className="text-[10px] text-gray-500 font-mono mt-1.5 flex items-center gap-1">
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-1.5 flex items-center gap-1">
                               <FileText size={10} className="text-gray-600" />
                               <span className="italic line-clamp-1">"{t.notes}"</span>
                             </p>
@@ -655,15 +655,15 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                       </div>
 
                       {/* Pricing actions & delete */}
-                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-[#202533] sm:border-t-0">
+                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-slate-200 dark:border-slate-800 sm:border-t-0">
                         <div className="text-left sm:text-right">
                           <span className={`text-xs font-mono font-bold block ${
-                            isClaim ? 'text-amber-400' : isSale ? 'text-[#2DD4BF]' : 'text-gray-300'
+                            isClaim ? 'text-amber-700 dark:text-amber-400' : isSale ? 'text-teal-700 dark:text-teal-300' : 'text-slate-700 dark:text-slate-300'
                           }`}>
                             {isClaim ? 'FREE SWAP' : isSale ? `+${formatCurrency(t.quantity * t.unitPrice)}` : `-${formatCurrency(t.quantity * t.unitPrice)}`}
                           </span>
                           {!isClaim && (
-                            <span className="text-[9px] text-gray-500 font-mono block">
+                            <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono block">
                               @{formatCurrency(t.unitPrice)} unit rate
                             </span>
                           )}
@@ -698,7 +698,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                                     resolvedShop
                                   )
                                 }
-                                className="px-2 py-1 bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 rounded-lg text-[#8AB4FF] text-[10px] font-mono font-bold transition-all border border-[#5B8DEF]/30 shrink-0 flex items-center gap-1 cursor-pointer"
+                                className="px-2 py-1 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 rounded-lg text-[#8AB4FF] text-[10px] font-mono font-bold transition-all border border-blue-200 dark:border-blue-500/40 shrink-0 flex items-center gap-1 cursor-pointer"
                                 title="Reprint 58mm Thermal Receipt"
                               >
                                 <Printer size={11} />
@@ -730,7 +730,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                                     resolvedShop
                                   )
                                 }
-                                className="px-2 py-1 bg-[#0F1117] hover:bg-[#5B8DEF]/15 rounded-lg text-gray-300 hover:text-white text-[10px] font-mono font-bold transition-all border border-[#202533] shrink-0 cursor-pointer"
+                                className="px-2 py-1 bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-[10px] font-mono font-bold transition-all border border-slate-200 dark:border-slate-800 shrink-0 cursor-pointer"
                                 title="Reprint 80mm Thermal Receipt"
                               >
                                 80mm
@@ -763,7 +763,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                                 const formattedPhone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
                                 openSafeUrl(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(waMsg)}`);
                               }}
-                              className="px-2 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 rounded-lg text-emerald-400 text-[10px] font-mono font-bold transition-all border border-emerald-500/20 shrink-0"
+                              className="px-2 py-1 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 rounded-lg text-emerald-700 dark:text-emerald-400 text-[10px] font-mono font-bold transition-all border border-emerald-200 dark:border-emerald-500/35 shrink-0"
                               title="Resend invoice on WhatsApp"
                             >
                               WA 🚀
@@ -783,7 +783,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                                   deleteTransaction(t.id);
                                 }
                               }}
-                              className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 rounded-lg text-rose-400 border border-rose-500/10 hover:border-rose-500/30 transition-all"
+                              className="p-1.5 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 rounded-lg text-rose-700 dark:text-rose-400 border border-rose-500/10 hover:border-rose-500/30 transition-all"
                               title="Delete ledger record & restore inventory"
                             >
                               <Trash2 size={13} />
@@ -804,65 +804,65 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
       {activeSubTab === 'warranty' && (
         <div className="space-y-4">
           {/* WARRANTY BANNER METRICS */}
-          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl">
-            <span className="block text-[10px] font-mono text-[#2DD4BF] uppercase tracking-wider mb-2.5">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+            <span className="block text-[10px] font-mono text-teal-700 dark:text-teal-300 uppercase tracking-wider mb-2.5">
               Live Warranty Database Registry Overview
             </span>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {/* Active */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
-                <div className="text-emerald-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="text-emerald-700 dark:text-emerald-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
                   <ShieldCheck size={11} /> 🛡️ Active
                 </div>
-                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.activeCount}</p>
-                <span className="text-[8px] text-gray-500 block">Covered securely</span>
+                <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 font-mono">{warrantyMetrics.activeCount}</p>
+                <span className="text-[8px] text-slate-500 dark:text-slate-400 block">Covered securely</span>
               </div>
 
               {/* Ending Soon */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
-                <div className="text-amber-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="text-amber-700 dark:text-amber-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
                   <AlertTriangle size={11} className="animate-bounce" /> ⚠️ Ending Soon
                 </div>
-                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.endingSoonCount}</p>
-                <span className="text-[8px] text-gray-500 block">Expirations &le; 15 days</span>
+                <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 font-mono">{warrantyMetrics.endingSoonCount}</p>
+                <span className="text-[8px] text-slate-500 dark:text-slate-400 block">Expirations &le; 15 days</span>
               </div>
 
               {/* Expired */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
-                <div className="text-rose-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="text-rose-700 dark:text-rose-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
                   <Clock size={11} /> ❌ Expired
                 </div>
-                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.expiredCount}</p>
-                <span className="text-[8px] text-gray-500 block">Claims no longer free</span>
+                <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 font-mono">{warrantyMetrics.expiredCount}</p>
+                <span className="text-[8px] text-slate-500 dark:text-slate-400 block">Claims no longer free</span>
               </div>
 
               {/* Claims Swapped */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533]">
-                <div className="text-[#5B8DEF] text-[10px] font-mono uppercase font-bold flex items-center gap-1">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="text-blue-600 dark:text-blue-400 text-[10px] font-mono uppercase font-bold flex items-center gap-1">
                   <RefreshCw size={11} /> 🔄 Total Swapped
                 </div>
-                <p className="text-xl font-bold text-white mt-1 font-mono">{warrantyMetrics.swapsTotal}</p>
-                <span className="text-[8px] text-gray-500 block">Defective pieces returned</span>
+                <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 font-mono">{warrantyMetrics.swapsTotal}</p>
+                <span className="text-[8px] text-slate-500 dark:text-slate-400 block">Defective pieces returned</span>
               </div>
             </div>
           </div>
 
           {/* SEARCH FILTERS */}
-          <div className="bg-[#171A24] border border-[#202533] p-4 rounded-2xl flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             <div className="relative flex-1">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500" size={14} />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
               <input
                 type="text"
                 placeholder="Search registered warranty clients, mobile numbers, SKU, or invoice ID..."
                 value={warrantySearchQuery}
                 onChange={(e) => setWarrantySearchQuery(e.target.value)}
-                className="w-full bg-[#0F1117] border border-[#202533] rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono placeholder-gray-500"
+                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500"
               />
               {warrantySearchQuery && (
                 <button 
                   onClick={() => setWarrantySearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                 >
                   <X size={13} />
                 </button>
@@ -870,7 +870,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
             </div>
 
             {/* Status Filter Buttons */}
-            <div className="flex rounded-xl bg-[#0F1117] p-0.5 border border-[#202533] shrink-0">
+            <div className="flex rounded-xl bg-slate-100/80 dark:bg-[#090D16] p-0.5 border border-slate-200 dark:border-slate-800 shrink-0">
               {[
                 { key: 'all', label: 'All Registries' },
                 { key: 'active', label: '🛡️ Active' },
@@ -882,8 +882,8 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                   onClick={() => setWarrantyStatusFilter(btn.key as any)}
                   className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
                     warrantyStatusFilter === btn.key 
-                      ? 'bg-[#2DD4BF] text-[#0F1117]' 
-                      : 'text-gray-400 hover:text-white'
+                      ? 'bg-teal-600 text-white' 
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {btn.label}
@@ -895,14 +895,14 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
           {/* WARRANTY CARD REGISTRY */}
           <div className="space-y-3.5">
             <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-mono uppercase tracking-widest text-[#2DD4BF] font-bold">
+              <span className="text-[10px] font-mono uppercase tracking-widest text-teal-700 dark:text-teal-300 font-bold">
                 Registered Warranty Assets ({warrantyRegistryItems.length} listed)
               </span>
-              <p className="text-[9px] text-gray-500 font-mono italic">Original warranty end date is preserved upon replacement</p>
+              <p className="text-[9px] text-slate-500 dark:text-slate-400 font-mono italic">Original warranty end date is preserved upon replacement</p>
             </div>
 
             {warrantyRegistryItems.length === 0 ? (
-              <div className="bg-[#171A24] border border-[#202533] p-12 text-center text-gray-500 text-xs italic rounded-2xl">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-12 text-center text-slate-500 dark:text-slate-400 text-xs italic rounded-2xl">
                 No active/expired warranty logs match the search query. Sell items with active warranty months first!
               </div>
             ) : (
@@ -911,19 +911,19 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                   return (
                     <div 
                       key={originalSale.id} 
-                      className={`bg-[#171A24] border rounded-2xl p-4 flex flex-col justify-between gap-3.5 hover:border-gray-700 transition-all ${
+                      className={`bg-white dark:bg-[#111827] border rounded-2xl p-4 flex flex-col justify-between gap-3.5 hover:border-slate-300 dark:hover:border-slate-600 transition-all ${
                         isExpired 
                           ? 'border-rose-500/10' 
                           : isEndingSoon 
-                            ? 'border-amber-500/25 shadow-lg shadow-amber-500/5 animate-pulse' 
-                            : 'border-[#202533]'
+                            ? 'border-amber-200 dark:border-amber-500/35 shadow-lg shadow-amber-500/5 animate-pulse' 
+                            : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       {/* Card Header Status */}
-                      <div className="flex items-start justify-between gap-2 border-b border-[#202533] pb-2.5">
+                      <div className="flex items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
                         <div className="min-w-0">
-                          <span className="text-[8px] font-mono text-gray-500 uppercase tracking-widest block">Original Bill ID</span>
-                          <span className="text-xs font-mono font-bold text-white bg-[#0F1117] px-1.5 py-0.5 rounded border border-[#202533]">
+                          <span className="text-[8px] font-mono text-slate-500 dark:text-slate-400 uppercase tracking-widest block">Original Bill ID</span>
+                          <span className="text-xs font-mono font-bold text-slate-900 dark:text-white bg-slate-100/80 dark:bg-[#090D16] px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800">
                             {originalSale.id.toUpperCase()}
                           </span>
                         </div>
@@ -931,19 +931,19 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                         {/* Status Badges */}
                         <div className="text-right flex flex-col items-end gap-1">
                           {isExpired ? (
-                            <span className="bg-rose-500/10 text-rose-400 text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-rose-500/20">
+                            <span className="bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-rose-200 dark:border-rose-500/35">
                               ❌ WARRANTY EXPIRED
                             </span>
                           ) : isEndingSoon ? (
-                            <span className="bg-amber-500/15 text-amber-400 text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-amber-500/30 flex items-center gap-1">
+                            <span className="bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-500/35 flex items-center gap-1">
                               ⚠️ ENDING SOON ({daysRemaining} days)
                             </span>
                           ) : (
-                            <span className="bg-emerald-500/10 text-[#2DD4BF] text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-emerald-500/20 flex items-center gap-1">
+                            <span className="bg-emerald-50 dark:bg-emerald-500/15 text-teal-700 dark:text-teal-300 text-[9px] font-bold font-mono px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-500/35 flex items-center gap-1">
                               🛡️ ACTIVE COVERAGE
                             </span>
                           )}
-                          <span className="text-[9px] text-gray-500 font-mono">
+                          <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">
                             {isExpired 
                               ? `Expired since ${Math.abs(daysRemaining)} days` 
                               : `${daysRemaining} days remaining`}
@@ -954,27 +954,27 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                       {/* Card Body Details */}
                       <div className="space-y-2 text-xs">
                         <div>
-                          <span className="text-gray-500 block text-[9px] uppercase font-mono tracking-wider">Product Asset</span>
-                          <span className="font-bold text-white text-[13px]">{originalSale.productName}</span>
+                          <span className="text-slate-500 dark:text-slate-400 block text-[9px] uppercase font-mono tracking-wider">Product Asset</span>
+                          <span className="font-bold text-slate-900 dark:text-white text-[13px]">{originalSale.productName}</span>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 bg-[#0F1117] p-2.5 rounded-xl border border-[#202533] font-mono text-[10px]">
+                        <div className="grid grid-cols-2 gap-2 bg-slate-100/80 dark:bg-[#090D16] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 font-mono text-[10px]">
                           <div>
-                            <span className="text-gray-500 block">Purchase Date:</span>
-                            <span className="text-gray-300 font-bold">{new Date(originalSale.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                            <span className="text-slate-500 dark:text-slate-400 block">Purchase Date:</span>
+                            <span className="text-slate-700 dark:text-slate-300 font-bold">{new Date(originalSale.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                           </div>
                           <div>
-                            <span className="text-gray-500 block">Coverage Ends:</span>
-                            <span className={`font-bold ${isExpired ? 'text-rose-400' : 'text-emerald-400'}`}>{originalSale.warrantyExpiry}</span>
+                            <span className="text-slate-500 dark:text-slate-400 block">Coverage Ends:</span>
+                            <span className={`font-bold ${isExpired ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>{originalSale.warrantyExpiry}</span>
                           </div>
                         </div>
 
                         <div>
-                          <span className="text-gray-500 block text-[9px] uppercase font-mono tracking-wider mb-0.5">Registered Client Details</span>
-                          <p className="text-white font-medium flex items-center gap-1 text-[11px]">
+                          <span className="text-slate-500 dark:text-slate-400 block text-[9px] uppercase font-mono tracking-wider mb-0.5">Registered Client Details</span>
+                          <p className="text-slate-900 dark:text-white font-medium flex items-center gap-1 text-[11px]">
                             <span>👤 {originalSale.customerName || 'Walk-in Customer'}</span>
                             {originalSale.customerPhone && (
-                              <span className="text-gray-500">({originalSale.customerPhone})</span>
+                              <span className="text-slate-500 dark:text-slate-400">({originalSale.customerPhone})</span>
                             )}
                           </p>
                         </div>
@@ -982,16 +982,16 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
 
                       {/* claims replacements log history timeline */}
                       {claimsTimeline.length > 0 && (
-                        <div className="bg-[#11131a] p-2.5 rounded-xl border border-[#202533] space-y-2">
-                          <span className="block text-[8px] font-mono uppercase tracking-widest text-amber-400 font-bold">
+                        <div className="bg-white dark:bg-[#111827] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                          <span className="block text-[8px] font-mono uppercase tracking-widest text-amber-700 dark:text-amber-400 font-bold">
                             🔄 Replacement History
                           </span>
                           <div className="space-y-1.5 max-h-24 overflow-y-auto">
                             {claimsTimeline.map((claim) => (
-                              <div key={claim.id} className="text-[9.5px] font-mono text-gray-300 flex items-start justify-between gap-2 border-b border-gray-800/50 pb-1 last:border-b-0 last:pb-0">
+                              <div key={claim.id} className="text-[9.5px] font-mono text-slate-700 dark:text-slate-300 flex items-start justify-between gap-2 border-b border-gray-800/50 pb-1 last:border-b-0 last:pb-0">
                                 <div className="min-w-0">
-                                  <span className="text-[#2DD4BF]">Claimed: {new Date(claim.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                                  <p className="text-gray-500 line-clamp-1 truncate text-[9px] italic">"{claim.notes}"</p>
+                                  <span className="text-teal-700 dark:text-teal-300">Claimed: {new Date(claim.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                                  <p className="text-slate-500 dark:text-slate-400 line-clamp-1 truncate text-[9px] italic">"{claim.notes}"</p>
                                 </div>
                                 <button
                                   type="button"
@@ -1006,7 +1006,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                                       deleteTransaction(claim.id);
                                     }
                                   }}
-                                  className="text-gray-500 hover:text-red-400 transition-colors shrink-0 p-0.5"
+                                  className="text-slate-500 dark:text-slate-400 hover:text-red-400 transition-colors shrink-0 p-0.5"
                                   title="Delete Replacement Claim"
                                 >
                                   <Trash2 size={10} />
@@ -1018,7 +1018,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                       )}
 
                       {/* Card Action footer */}
-                      <div className="flex items-center gap-2 pt-2 border-t border-[#202533]/60">
+                      <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                         {/* Process Free replacement claim swap */}
                         <button
                           type="button"
@@ -1027,7 +1027,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                           className={`flex-1 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
                             isExpired 
                               ? 'bg-gray-800/40 text-gray-600 border border-transparent cursor-not-allowed'
-                              : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 active:scale-95'
+                              : 'bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/35 active:scale-95'
                           }`}
                         >
                           <RefreshCw size={11} />
@@ -1047,7 +1047,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                               deleteTransaction(originalSale.id);
                             }
                           }}
-                          className="p-2 bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/15 hover:border-rose-500/30 rounded-xl text-rose-400 transition-colors"
+                          className="p-2 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-500/15 hover:border-rose-500/30 rounded-xl text-rose-700 dark:text-rose-400 transition-colors"
                           title="Delete Original Sale Invoice & Void Warranty"
                         >
                           <Trash2 size={13} />
@@ -1065,42 +1065,42 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
       {/* ======================= MODAL: ISSUE NEW WARRANTY REPLACEMENT SWAP ======================= */}
       {showSwapModal && swapOriginalTx && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#171A24] border border-[#2B344D] rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl relative">
+          <div className="bg-white dark:bg-[#111827] border border-[#2B344D] rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl relative">
             <button
               onClick={() => setShowSwapModal(false)}
-              className="absolute right-4 top-4 text-gray-400 hover:text-white transition-colors"
+              className="absolute right-4 top-4 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
             >
               <X size={18} />
             </button>
 
-            <div className="flex items-center gap-2 border-b border-[#202533] pb-3">
-              <RefreshCw className="text-emerald-400" size={18} />
+            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <RefreshCw className="text-emerald-700 dark:text-emerald-400" size={18} />
               <div>
-                <h3 className="font-bold text-sm text-white">Issue Complimentary Replacement Swap</h3>
-                <p className="text-[10px] text-gray-400">Shivaji Mobile Warranty Claim Panel</p>
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white">Issue Complimentary Replacement Swap</h3>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">Shivaji Mobile Warranty Claim Panel</p>
               </div>
             </div>
 
             <form onSubmit={handleProcessSwap} className="space-y-4">
               {/* Product Original details */}
-              <div className="bg-[#0F1117] p-3 rounded-xl border border-[#202533] space-y-1.5 text-xs">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
                 <div>
-                  <span className="text-gray-500 block text-[9px] uppercase font-mono">Product for Swap:</span>
-                  <span className="text-white font-bold">{swapOriginalTx.productName}</span>
+                  <span className="text-slate-500 dark:text-slate-400 block text-[9px] uppercase font-mono">Product for Swap:</span>
+                  <span className="text-slate-900 dark:text-white font-bold">{swapOriginalTx.productName}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[10px] font-mono pt-1">
                   <div>
-                    <span className="text-gray-500 block">Original Invoice ID:</span>
-                    <span className="text-[#2DD4BF] font-semibold">{swapOriginalTx.id.toUpperCase()}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block">Original Invoice ID:</span>
+                    <span className="text-teal-700 dark:text-teal-300 font-semibold">{swapOriginalTx.id.toUpperCase()}</span>
                   </div>
                   <div>
-                    <span className="text-gray-500 block">Warranty Period ends:</span>
-                    <span className="text-emerald-400 font-bold">{swapOriginalTx.warrantyExpiry}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block">Warranty Period ends:</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">{swapOriginalTx.warrantyExpiry}</span>
                   </div>
                 </div>
                 <div className="pt-1.5 border-t border-gray-800/60">
-                  <span className="text-gray-500 block text-[9px] uppercase font-mono">Customer Registered:</span>
-                  <p className="text-gray-300 font-medium font-sans">
+                  <span className="text-slate-500 dark:text-slate-400 block text-[9px] uppercase font-mono">Customer Registered:</span>
+                  <p className="text-slate-700 dark:text-slate-300 font-medium font-sans">
                     👤 {swapOriginalTx.customerName || 'Valued Customer'} {swapOriginalTx.customerPhone ? `(${swapOriginalTx.customerPhone})` : ''}
                   </p>
                 </div>
@@ -1108,7 +1108,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
 
               {/* Input: Return Reason */}
               <div className="space-y-1.5">
-                <label className="block text-[10px] font-mono uppercase tracking-wider text-gray-400">
+                <label className="block text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Reason for Defect / Return
                 </label>
                 <textarea
@@ -1116,13 +1116,13 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                   placeholder="e.g., Device stopped charging, screen flickering, charging wire loose..."
                   value={swapReason}
                   onChange={(e) => setSwapReason(e.target.value)}
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400 h-18 resize-none font-sans"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400 h-18 resize-none font-sans"
                 />
               </div>
 
               {/* Policy alert note */}
-              <div className="bg-[#10B981]/5 border border-emerald-500/20 rounded-xl p-3 flex items-start gap-2.5 text-[10px] text-gray-300">
-                <ShieldCheck size={16} className="text-emerald-400 shrink-0 mt-0.5" />
+              <div className="bg-[#10B981]/5 border border-emerald-200 dark:border-emerald-500/35 rounded-xl p-3 flex items-start gap-2.5 text-[10px] text-slate-700 dark:text-slate-300">
+                <ShieldCheck size={16} className="text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <p className="leading-snug">
                   <strong>Standard Warranty Protocol:</strong> This swap decreases active stock of this product by 1, and adds 1 defective item in logs. The customer's original warranty date remains preserved and active.
                 </p>
@@ -1133,7 +1133,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                 <button
                   type="button"
                   onClick={() => setShowSwapModal(false)}
-                  className="flex-1 bg-[#202533] hover:bg-gray-800 border border-gray-800 text-white py-2.5 rounded-xl text-xs font-bold transition-all"
+                  className="flex-1 bg-slate-100 dark:bg-slate-800 hover:bg-gray-800 border border-slate-200 dark:border-slate-800 text-white py-2.5 rounded-xl text-xs font-bold transition-all"
                 >
                   Cancel
                 </button>
@@ -1152,28 +1152,28 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
       {/* ======================= MODAL: REPLACEMENT SWAP RECEIPT ======================= */}
       {showSwapReceiptModal && swapReceiptDetails && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#171A24] border border-[#2B344D] rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl relative">
+          <div className="bg-white dark:bg-[#111827] border border-[#2B344D] rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl relative">
             <button
               onClick={() => setShowSwapReceiptModal(false)}
-              className="absolute right-4 top-4 text-gray-400 hover:text-white transition-colors"
+              className="absolute right-4 top-4 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
             >
               <X size={18} />
             </button>
 
             <div className="text-center space-y-1">
-              <div className="w-10 h-10 bg-emerald-500/10 rounded-full flex items-center justify-center mx-auto text-emerald-400">
+              <div className="w-10 h-10 bg-emerald-50 dark:bg-emerald-500/15 rounded-full flex items-center justify-center mx-auto text-emerald-700 dark:text-emerald-400">
                 <CheckCircle2 size={24} />
               </div>
-              <h3 className="font-bold text-sm text-white">Replacement Swap Processed</h3>
-              <p className="text-[10px] text-emerald-400 font-mono font-bold">SWAP COMPLETED FREE OF COST</p>
+              <h3 className="font-bold text-sm text-slate-900 dark:text-white">Replacement Swap Processed</h3>
+              <p className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono font-bold">SWAP COMPLETED FREE OF COST</p>
             </div>
 
             {/* Custom receipt card template */}
-            <div className="bg-[#0F1117] p-3.5 rounded-xl border border-[#202533] font-mono text-[10px] text-gray-300 space-y-3 max-h-56 overflow-y-auto">
-              <div className="text-center border-b border-gray-800 pb-2">
-                <span className="text-xs font-bold text-white block uppercase">{resolvedShop.shopName}</span>
+            <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 font-mono text-[10px] text-slate-700 dark:text-slate-300 space-y-3 max-h-56 overflow-y-auto">
+              <div className="text-center border-b border-slate-200 dark:border-slate-800 pb-2">
+                <span className="text-xs font-bold text-slate-900 dark:text-white block uppercase">{resolvedShop.shopName}</span>
                 {(resolvedShop.address || resolvedShop.tagline) && (
-                  <span className="text-[8px] text-gray-500 block">{resolvedShop.address || resolvedShop.tagline}</span>
+                  <span className="text-[8px] text-slate-500 dark:text-slate-400 block">{resolvedShop.address || resolvedShop.tagline}</span>
                 )}
               </div>
               
@@ -1185,16 +1185,16 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                 <p><strong>Date:</strong> {swapReceiptDetails.date}</p>
               </div>
 
-              <div className="border-t border-b border-gray-800 py-1.5 font-bold text-white">
+              <div className="border-t border-b border-slate-200 dark:border-slate-800 py-1.5 font-bold text-slate-900 dark:text-white">
                 <p>Product: {swapReceiptDetails.productName}</p>
-                <p className="text-amber-400 text-[9px] mt-0.5">Return Cause: "{swapReceiptDetails.reason}"</p>
+                <p className="text-amber-700 dark:text-amber-400 text-[9px] mt-0.5">Return Cause: "{swapReceiptDetails.reason}"</p>
               </div>
 
-              <div className="text-right font-bold text-emerald-400 text-[11px]">
+              <div className="text-right font-bold text-emerald-700 dark:text-emerald-400 text-[11px]">
                 Replacement Swap Charges: ₹0 (FREE)
               </div>
 
-              <div className="bg-[#EFF6FF]/5 border border-blue-500/20 p-2 rounded-lg text-blue-300 text-[9px] leading-tight">
+              <div className="bg-[#EFF6FF]/5 border border-blue-200 dark:border-blue-500/35 p-2 rounded-lg text-blue-700 dark:text-blue-300 text-[9px] leading-tight">
                 ℹ️ Original purchase warranty remains intact and fully applicable till {swapReceiptDetails.originalExpiry}.
               </div>
             </div>
@@ -1221,7 +1221,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                   onClick={() => {
                     openSafeUrl(`https://api.whatsapp.com/send?text=${encodeURIComponent(swapReceiptText)}`);
                   }}
-                  className="bg-[#0F1117] hover:bg-gray-800 border border-[#202533] text-emerald-400 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
+                  className="bg-slate-100/80 dark:bg-[#090D16] hover:bg-gray-800 border border-slate-200 dark:border-slate-800 text-emerald-400 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
                 >
                   <Smartphone size={14} />
                   Share WhatsApp
@@ -1242,7 +1242,7 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
             <button
               type="button"
               onClick={() => setShowSwapReceiptModal(false)}
-              className="w-full bg-[#202533] hover:bg-gray-800 text-white py-2.5 rounded-xl text-xs font-bold transition-all"
+              className="w-full bg-slate-100 dark:bg-slate-800 hover:bg-gray-800 text-white py-2.5 rounded-xl text-xs font-bold transition-all"
             >
               Done / Close
             </button>

@@ -86,7 +86,7 @@ const StatusBarClock = React.memo(() => {
     hour12: true
   });
 
-  return <span className="font-semibold text-white tracking-tight">{formattedTime}</span>;
+  return <span className="font-semibold text-slate-900 dark:text-white tracking-tight">{formattedTime}</span>;
 });
 
 export default function App() {
@@ -446,7 +446,7 @@ export default function App() {
     return { revenue, netProfit, margin };
   }, [transactions, products, categories, statsMonth, statsYear, statsFilterMode]);
 
-  // --- BENTO HUD DUAL THEME STATE (Obsidian & Slate) ---
+  // --- BENTO HUD DUAL DARK THEME STATE (Obsidian & Slate) ---
   const [themeMode, setThemeMode] = useState<'obsidian' | 'slate'>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('ap_theme_mode');
@@ -461,6 +461,18 @@ export default function App() {
       localStorage.setItem('ap_theme_mode', mode);
     }
   };
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.add('dark');
+    document.documentElement.classList.toggle('theme-slate', themeMode === 'slate');
+    document.documentElement.classList.toggle('theme-obsidian', themeMode !== 'slate');
+    document.documentElement.style.colorScheme = 'dark';
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeMode === 'slate' ? '#0B1120' : '#090D16');
+    }
+  }, [themeMode]);
 
   // --- REAL-TIME CLOUD SYNC STATE ---
   const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
@@ -846,50 +858,50 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen w-full max-w-full overflow-x-hidden ${themeMode === 'slate' ? 'theme-slate' : 'theme-obsidian'} bg-[#07080B] text-[#E2E8F0] flex flex-col selection:bg-[#5B8DEF]/30 relative font-sans transition-colors duration-200`}>
-      {/* BACKGROUND DECORATIONS (Cockpit Ambient) */}
-      <div className="fixed top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[#171A24]/50 via-[#07080B] to-[#07080B] pointer-events-none -z-10"></div>
+    <div className={`min-h-screen w-full max-w-full overflow-x-hidden ${themeMode === 'slate' ? 'theme-slate' : 'theme-obsidian'} bg-[#090D16] dark:bg-[#090D16] text-slate-100 flex flex-col selection:bg-blue-600/20 relative font-sans transition-colors duration-200`}>
+      {/* Subtle Ambient Background */}
+      <div className="fixed top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-100/40 via-slate-50 to-slate-50 dark:from-[#111827]/70 dark:via-[#090D16] dark:to-[#090D16] pointer-events-none -z-10"></div>
       
       {/* ========================================================= */}
       {/* UNIFIED RESPONSIVE HEADER & TOP NAVIGATION */}
       {/* ========================================================= */}
-      <header className="sticky top-0 w-full bg-[#0F1117]/95 backdrop-blur-md border-b border-[#202533] z-40 flex flex-col shadow-lg select-none">
+      <header className="sticky top-0 w-full bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 z-40 flex flex-col shadow-xs dark:shadow-lg select-none">
         <div className="w-full px-2.5 sm:px-4 lg:px-5 2xl:px-8 py-2 flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
           {/* Logo / Branding */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 bg-black/60 border border-orange-500/40 rounded-full flex items-center justify-center p-0.5 shadow-[0_0_15px_rgba(249,115,22,0.25)] overflow-hidden">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 bg-slate-900 border border-orange-500/40 rounded-full flex items-center justify-center p-0.5 shadow-sm overflow-hidden">
               <img 
-                src="/logo.png" 
+                src="./logo.png" 
                 alt="Shivaji Mobile Logo" 
                 className="w-full h-full object-contain" 
                 referrerPolicy="no-referrer"
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-white tracking-wide uppercase flex items-center gap-0.5 whitespace-nowrap truncate max-w-[130px] sm:max-w-[165px] 2xl:max-w-[200px]">
+              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-slate-900 dark:text-white tracking-wide uppercase flex items-center gap-0.5 whitespace-nowrap truncate max-w-[130px] sm:max-w-[165px] 2xl:max-w-[200px]">
                 {shopProfile.shopName.toUpperCase() === 'SHIVAJI MOBILE' ? (
                   <>
-                    SHIVAJI<span className="text-orange-500">MOBILE</span>
+                    SHIVAJI<span className="text-orange-600 dark:text-orange-500">MOBILE</span>
                   </>
                 ) : (
                   shopProfile.shopName
                 )}
               </h1>
-              <p className="text-[9px] font-mono text-gray-400 uppercase tracking-widest font-bold hidden sm:block xl:hidden 2xl:block truncate max-w-[190px]">
+              <p className="text-[9px] font-mono text-slate-500 dark:text-slate-400 uppercase tracking-widest font-bold hidden sm:block xl:hidden 2xl:block truncate max-w-[190px]">
                 {shopProfile.tagline || 'Repair • Accessories • Software'}
               </p>
             </div>
           </div>
 
           {/* Center Tabs: Shown on desktop (xl+), tablets & mobile use bottom floating dock */}
-          <nav className="hidden xl:flex items-center gap-0.5 2xl:gap-1 bg-[#171A24]/60 border border-[#202533]/50 p-1 rounded-xl shrink-0">
+          <nav className="hidden xl:flex items-center gap-0.5 2xl:gap-1 bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-1 rounded-xl shrink-0">
             {/* TAB 1: DASHBOARD */}
             <button
               onClick={() => setActiveTab('dashboard')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'dashboard' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
-                  : 'text-gray-400 hover:text-white'
+                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
               }`}
             >
               <LayoutDashboard size={13} className="shrink-0" />
@@ -901,8 +913,8 @@ export default function App() {
               onClick={() => setActiveTab('inventory')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'inventory' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
-                  : 'text-gray-400 hover:text-white'
+                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
               }`}
             >
               <Package size={13} className="shrink-0" />
@@ -914,8 +926,8 @@ export default function App() {
               onClick={() => setActiveTab('khata')}
               className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'khata'
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm'
-                  : 'text-gray-300 hover:text-white hover:bg-white/5'
+                  ? 'bg-blue-600 text-white font-bold shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
               }`}
             >
               <BookOpen size={13} className="shrink-0" />
@@ -927,14 +939,14 @@ export default function App() {
               onClick={() => setActiveTab('frp')}
               className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer relative whitespace-nowrap ${
                 activeTab === 'frp' 
-                  ? 'bg-gradient-to-r from-[#2DD4BF] to-[#0ea5e9] text-[#0F1117] font-extrabold shadow-sm' 
-                  : 'text-[#2DD4BF]/90 hover:text-[#2DD4BF] hover:bg-[#2DD4BF]/10'
+                  ? 'bg-gradient-to-r from-teal-600 to-sky-600 text-white font-extrabold shadow-xs' 
+                  : 'text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-500/10'
               }`}
             >
-              <Wrench size={13} className={`shrink-0 ${activeTab === 'frp' ? 'text-[#0F1117]' : 'text-[#2DD4BF]'}`} />
+              <Wrench size={13} className={`shrink-0 ${activeTab === 'frp' ? 'text-white' : 'text-teal-600 dark:text-teal-400'}`} />
               <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Repairs</span>
               <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-                activeTab === 'frp' ? 'bg-[#0F1117]/20 text-[#0F1117]' : 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
+                activeTab === 'frp' ? 'bg-white/20 text-white' : 'bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300'
               }`}>
                 {repairJobs.filter((j) => j.status !== 'Delivered' && j.status !== 'Cancelled').length + frpRecords.length}
               </span>
@@ -945,8 +957,8 @@ export default function App() {
               onClick={() => setActiveTab('history')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'history' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
-                  : 'text-gray-400 hover:text-white'
+                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
               }`}
             >
               <History size={13} className="shrink-0" />
@@ -958,8 +970,8 @@ export default function App() {
               onClick={() => setActiveTab('marketing')}
               className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
                 activeTab === 'marketing' 
-                  ? 'bg-[#5B8DEF] text-[#0F1117] font-bold shadow-sm' 
-                  : 'text-gray-400 hover:text-white'
+                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
               }`}
             >
               <Megaphone size={13} className="shrink-0" />
@@ -977,30 +989,21 @@ export default function App() {
 
               const dotColor =
                 hasSyncError
-                  ? 'bg-rose-400'
+                  ? 'bg-rose-500'
                   : isOnlineSynced
-                  ? 'bg-emerald-400'
+                  ? 'bg-emerald-500'
                   : isPendingUpload
-                  ? 'bg-sky-400'
-                  : 'bg-amber-400';
+                  ? 'bg-sky-500'
+                  : 'bg-amber-500';
 
-              const textColor =
+              const badgeStyle =
                 hasSyncError
-                  ? 'text-rose-400'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:border-rose-500/35 dark:hover:bg-rose-500/20'
                   : isOnlineSynced
-                  ? 'text-emerald-300'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30 dark:hover:bg-emerald-500/20'
                   : isPendingUpload
-                  ? 'text-sky-300'
-                  : 'text-amber-300';
-
-              const borderClass =
-                hasSyncError
-                  ? 'border-rose-500/35'
-                  : isOnlineSynced
-                  ? 'border-emerald-500/30'
-                  : isPendingUpload
-                  ? 'border-sky-500/35'
-                  : 'border-amber-500/35';
+                  ? 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/35 dark:hover:bg-sky-500/20'
+                  : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/35 dark:hover:bg-amber-500/20';
 
               const desktopLabel =
                 hasSyncError
@@ -1043,7 +1046,7 @@ export default function App() {
                   type="button"
                   onClick={handleManualCloudSync}
                   disabled={cloudSyncState === 'syncing'}
-                  className={`flex items-center gap-1.5 bg-[#171A24] hover:bg-[#202533] px-2 2xl:px-2.5 py-1 border ${borderClass} rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap`}
+                  className={`flex items-center gap-1.5 px-2 2xl:px-2.5 py-1 border rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap ${badgeStyle}`}
                   title={tooltipText}
                 >
                   <span className="relative flex h-1.5 w-1.5 shrink-0">
@@ -1052,7 +1055,7 @@ export default function App() {
                     )}
                     <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${dotColor}`}></span>
                   </span>
-                  <span className={`text-[9px] font-mono font-bold tracking-wider uppercase ${textColor}`}>
+                  <span className="text-[9px] font-mono font-bold tracking-wider uppercase">
                     <span className="hidden lg:inline">{desktopLabel}</span>
                     <span className="lg:hidden">{mobileLabel}</span>
                   </span>
@@ -1067,61 +1070,61 @@ export default function App() {
 
             {/* Shop Profile Settings & JSON Import (Admin-only) */}
             {isAdmin && (
-              <div className="hidden sm:flex items-center gap-1 bg-[#171A24] border border-[#202533] p-1 rounded-lg text-gray-400 shrink-0">
+              <div className="hidden sm:flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-1 rounded-lg text-slate-600 dark:text-slate-300 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowShopProfileModal(true)}
-                  className="p-0.5 hover:bg-[#202533] rounded hover:text-[#2DD4BF] transition-colors cursor-pointer"
+                  className="p-0.5 hover:bg-white dark:hover:bg-slate-700 rounded hover:text-blue-600 dark:hover:text-teal-300 transition-colors cursor-pointer"
                   title="Shop Profile & Receipt Settings (Name, Address, Phone, GSTIN, UPI, Instagram)"
                 >
                   <Store size={13} />
                 </button>
-                <span className="w-px h-3 bg-[#202533]" />
-                <label className="p-0.5 hover:bg-[#202533] rounded hover:text-white transition-colors cursor-pointer" title="Import JSON backup (Admin only)">
+                <span className="w-px h-3 bg-slate-300 dark:bg-slate-700" />
+                <label className="p-0.5 hover:bg-white dark:hover:bg-slate-700 rounded hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer" title="Import JSON backup (Admin only)">
                   <Upload size={12} />
                   <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
                 </label>
               </div>
             )}
 
-            {/* BENTO HUD DUAL THEME TOGGLE (Icon-compact on laptop xl, labeled on 2xl wide monitors) */}
-            <div className="hidden sm:flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Bento HUD Theme: Obsidian vs Slate">
+            {/* DUAL DARK THEME TOGGLE (Obsidian vs Slate) */}
+            <div className="hidden sm:flex items-center bg-[#090D16] border border-slate-800 p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Switch Theme: Dark (Obsidian) vs Slate">
               <button
                 type="button"
                 onClick={() => handleSetTheme('obsidian')}
-                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
                   themeMode === 'obsidian'
-                    ? 'bg-black text-cyan-300 font-bold shadow-sm border border-cyan-500/40'
-                    : 'text-gray-400 hover:text-gray-200'
+                    ? 'bg-black text-cyan-300 font-bold shadow-xs border border-cyan-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
-                title="Switch to Obsidian Stealth HUD Theme (डार्क ऑब्सीडियन)"
+                title="Obsidian Dark Theme"
               >
-                <Moon size={11} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-gray-400'} />
+                <Moon size={11} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-slate-400'} />
                 <span className="hidden 2xl:inline">Obsidian</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleSetTheme('slate')}
-                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
                   themeMode === 'slate'
-                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-sm border border-sky-400/50'
-                    : 'text-gray-400 hover:text-gray-200'
+                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-xs border border-sky-400/50'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
-                title="Switch to Slate Aerospace HUD Theme (स्लेट नेवी)"
+                title="Slate Navy Theme"
               >
-                <Layers size={11} className={themeMode === 'slate' ? 'text-sky-300' : 'text-gray-400'} />
+                <Layers size={11} className={themeMode === 'slate' ? 'text-sky-300' : 'text-slate-400'} />
                 <span className="hidden 2xl:inline">Slate</span>
               </button>
             </div>
 
             {/* User Session Info (Google Login / Logout — never clips on laptop or mobile) */}
             {isGoogleAuth && user ? (
-              <div className="flex items-center gap-1.5 bg-[#171A24] px-1.5 sm:px-2 py-1 border border-[#202533] rounded-xl shrink-0">
+              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 px-1.5 sm:px-2 py-1 border border-slate-200 dark:border-slate-700 rounded-xl shrink-0">
                 <div className="hidden 2xl:flex flex-col text-right">
-                  <span className="text-[10px] font-bold text-white uppercase truncate max-w-[96px] block">
+                  <span className="text-[10px] font-bold text-slate-900 dark:text-white uppercase truncate max-w-[96px] block">
                     {effectiveUserName}
                   </span>
-                  <span className="text-[7px] font-mono text-[#2DD4BF] uppercase block tracking-wider font-bold">
+                  <span className="text-[7px] font-mono text-emerald-700 dark:text-teal-300 uppercase block tracking-wider font-bold">
                     {isOwner ? 'Owner • Synced' : 'Staff • Synced'}
                   </span>
                 </div>
@@ -1135,7 +1138,7 @@ export default function App() {
                     });
                     if (ok) fbLogout();
                   }}
-                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-[#0F1117] hover:bg-rose-500/10 border border-[#202533] rounded-lg text-gray-300 hover:text-rose-400 transition-all cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-white dark:bg-[#090D16] hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 transition-all cursor-pointer whitespace-nowrap"
                   title={`Logged in as ${authorizedEmail || user.email || effectiveUserName} — Click to Logout`}
                 >
                   <LogOut size={12} className="shrink-0" />
@@ -1145,10 +1148,10 @@ export default function App() {
             ) : (
               <button
                 onClick={() => handleLoginClick('owner')}
-                className="text-[10px] font-mono font-bold bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 px-2 sm:px-2.5 py-1.5 rounded-xl text-white transition-colors flex items-center gap-1 active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
+                className="text-[10px] font-mono font-bold bg-blue-600 hover:bg-blue-700 px-2 sm:px-2.5 py-1.5 rounded-xl text-white transition-colors flex items-center gap-1 active:scale-95 cursor-pointer shrink-0 whitespace-nowrap"
                 title="Sign in with Google Account"
               >
-                <LogIn size={12} className="text-[#5B8DEF] shrink-0" />
+                <LogIn size={12} className="shrink-0" />
                 <span className="hidden 2xl:inline">GOOGLE</span>
                 <span>LOGIN</span>
               </button>
@@ -1156,10 +1159,10 @@ export default function App() {
 
             {/* Owner Mode Settings Cockpit (Owner-only) vs Read-Only Staff Badge */}
             {isOwner ? (
-              <div className="flex items-center gap-1 bg-[#171A24] border border-[#202533] p-0.5 sm:p-1 rounded-xl shrink-0">
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-0.5 sm:p-1 rounded-xl shrink-0">
                 <button
                   onClick={() => setShowUserModal(true)}
-                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold transition-all cursor-pointer whitespace-nowrap bg-orange-500/15 text-orange-400 border border-orange-500/40 hover:bg-orange-500/25"
+                  className="flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-mono font-bold transition-all cursor-pointer whitespace-nowrap bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/40 dark:hover:bg-orange-500/25"
                   title="Owner Mode Settings — Manage Staff Gmail Access & Security"
                 >
                   <span className="leading-none">👑</span>
@@ -1168,7 +1171,7 @@ export default function App() {
 
                 <button
                   onClick={() => setIsLocked(true)}
-                  className="p-1 sm:p-1.5 text-gray-400 hover:text-orange-400 hover:bg-[#202533] rounded-lg transition-colors cursor-pointer shrink-0"
+                  className="p-1 sm:p-1.5 text-slate-600 dark:text-slate-400 hover:text-amber-700 dark:hover:text-orange-400 hover:bg-white dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer shrink-0"
                   title="Lock Counter Screen"
                 >
                   <Lock size={12} className="sm:w-[13px] sm:h-[13px]" />
@@ -1176,7 +1179,7 @@ export default function App() {
               </div>
             ) : (
               <div
-                className="flex items-center gap-1 bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/40 px-2 py-1 rounded-xl text-[10px] sm:text-[11px] font-mono font-bold shrink-0 whitespace-nowrap"
+                className="flex items-center gap-1 bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/40 px-2 py-1 rounded-xl text-[10px] sm:text-[11px] font-mono font-bold shrink-0 whitespace-nowrap"
                 title={`Signed in as Staff (${authorizedEmail || user?.email || ''})`}
               >
                 <span className="leading-none">👤</span>
@@ -1188,34 +1191,34 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Secondary Utility Bar (Sync + Bento HUD Theme Toggle — prevents top bar horizontal overflow) */}
-        <div className="sm:hidden w-full border-t border-[#202533]/80 px-2.5 py-1.5 flex items-center justify-between gap-2 bg-[#0F1117]/95">
+        {/* Mobile Secondary Utility Bar (Sync + Light/Dark Theme Toggle — prevents top bar horizontal overflow) */}
+        <div className="sm:hidden w-full border-t border-slate-200 dark:border-slate-800 px-2.5 py-1.5 flex items-center justify-between gap-2 bg-slate-50/95 dark:bg-[#090D16]/95">
           {/* Mobile Cloud Sync Status */}
           <button
             type="button"
             onClick={handleManualCloudSync}
             disabled={cloudSyncState === 'syncing'}
-            className="flex items-center gap-1.5 bg-[#171A24] px-2 py-1 border border-[#202533] rounded-lg text-gray-300 min-w-0 cursor-pointer"
+            className="flex items-center gap-1.5 bg-white dark:bg-[#111827] px-2 py-1 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 min-w-0 cursor-pointer shadow-2xs"
             title={isGoogleAuth ? "Tap to sync local database to Google Cloud" : "Sign in with Google for multi-device cloud sync"}
           >
             <span className="relative flex h-1.5 w-1.5 shrink-0">
               {isGoogleAuth && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2DD4BF] opacity-75"></span>
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
               )}
               <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
                 cloudSyncState === 'error' || !!syncError
-                  ? 'bg-rose-400'
+                  ? 'bg-rose-500'
                   : isGoogleAuth
-                  ? 'bg-[#2DD4BF]'
-                  : 'bg-amber-400'
+                  ? 'bg-emerald-500'
+                  : 'bg-amber-500'
               }`}></span>
             </span>
             <span className={`text-[9px] font-mono font-bold tracking-wider uppercase truncate ${
               cloudSyncState === 'error' || !!syncError
-                ? 'text-rose-400'
+                ? 'text-rose-700 dark:text-rose-400'
                 : isGoogleAuth
-                ? 'text-[#2DD4BF]'
-                : 'text-amber-300'
+                ? 'text-emerald-700 dark:text-emerald-300'
+                : 'text-amber-700 dark:text-amber-300'
             }`}>
               {cloudSyncState === 'syncing'
                 ? 'SYNCING...'
@@ -1229,42 +1232,42 @@ export default function App() {
             </span>
           </button>
 
-          {/* Mobile Quick Actions: Shop Profile + Install App + Theme Switcher */}
+          {/* Mobile Quick Actions: Shop Profile + Install App + Light/Dark Switcher */}
           <div className="flex items-center gap-1.5 shrink-0">
             <PWAInstallButton compact />
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => setShowShopProfileModal(true)}
-                className="p-1.5 bg-[#171A24] border border-[#202533] rounded-lg text-gray-300 hover:text-[#2DD4BF] transition-colors cursor-pointer"
+                className="p-1.5 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-teal-300 transition-colors cursor-pointer"
                 title="Shop Profile & Receipt Settings"
               >
                 <Store size={12} />
               </button>
             )}
-            <div className="flex items-center bg-[#171A24] border border-[#202533] p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Bento HUD Theme: Obsidian vs Slate">
+            <div className="flex items-center bg-[#111827] border border-slate-800 p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Switch Theme: Obsidian vs Slate">
               <button
                 type="button"
                 onClick={() => handleSetTheme('obsidian')}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
                   themeMode === 'obsidian'
-                    ? 'bg-black text-cyan-300 font-bold shadow-sm border border-cyan-500/40'
-                    : 'text-gray-400 hover:text-gray-200'
+                    ? 'bg-black text-cyan-300 font-bold shadow-xs border border-cyan-500/40'
+                    : 'text-slate-400'
                 }`}
               >
-                <Moon size={10} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-gray-400'} />
+                <Moon size={10} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-slate-400'} />
                 <span>Obsidian</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleSetTheme('slate')}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer text-[10px] ${
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
                   themeMode === 'slate'
-                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-sm border border-sky-400/50'
-                    : 'text-gray-400 hover:text-gray-200'
+                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-xs border border-sky-400/50'
+                    : 'text-slate-400'
                 }`}
               >
-                <Layers size={10} className={themeMode === 'slate' ? 'text-sky-300' : 'text-gray-400'} />
+                <Layers size={10} className={themeMode === 'slate' ? 'text-sky-300' : 'text-slate-400'} />
                 <span>Slate</span>
               </button>
             </div>
@@ -1278,8 +1281,8 @@ export default function App() {
       {/* ========================================================= */}
       <div className="flex-1 flex flex-col min-w-0 max-w-none w-full px-2.5 sm:px-6 md:px-8 lg:px-10 py-2.5 sm:py-4">
 
-        {/* Slim Unified Bento HUD Telemetry Strip (Compact, Zero Nested-Box Clutter) */}
-        <div className="bg-[#0F1117]/95 backdrop-blur-md border border-[#202533] rounded-xl px-2.5 sm:px-3.5 py-1.5 mb-2 shadow-sm">
+        {/* Slim Unified Telemetry Strip (Crisp Commercial Light & Matte Dark) */}
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl px-3 sm:px-4 py-2 mb-2.5 shadow-xs dark:shadow-none">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-3">
             {/* Group 1: Today Sales + Low Stock + Mobile Clock */}
             <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-3 min-w-0">
@@ -1288,48 +1291,48 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('history')}
-                  className="flex items-center gap-1.5 text-[11px] font-mono hover:text-emerald-300 transition-colors cursor-pointer shrink-0 group"
+                  className="flex items-center gap-1.5 text-[11px] font-mono hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer shrink-0 group"
                   title="View today's bills history (IST)"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span className="text-[10px] text-gray-400 uppercase tracking-wide group-hover:text-gray-300">Today</span>
-                  <span className="font-bold text-white tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-wide group-hover:text-slate-800 dark:group-hover:text-slate-200">Today</span>
+                  <span className="font-bold text-slate-900 dark:text-white tabular-nums">
                     {isAdmin ? `₹${todayStats.totalSales.toLocaleString('en-IN')}` : `${todayStats.billCount} Bills`}
                   </span>
                   {isAdmin && (
-                    <span className="text-[9px] text-emerald-400/80 font-semibold">
+                    <span className="text-[9px] text-emerald-700 dark:text-emerald-400 font-semibold">
                       ({todayStats.billCount}b)
                     </span>
                   )}
                 </button>
 
-                <span className="h-3.5 w-px bg-[#202533] shrink-0" />
+                <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
 
                 {/* Low Stock */}
                 <button
                   type="button"
                   onClick={() => setActiveTab('inventory')}
                   className={`flex items-center gap-1 text-[11px] font-mono transition-colors cursor-pointer shrink-0 ${
-                    todayStats.lowStockCount > 0 ? 'text-amber-300 hover:text-amber-200' : 'text-gray-400 hover:text-gray-200'
+                    todayStats.lowStockCount > 0 ? 'text-amber-700 dark:text-amber-300 hover:text-amber-900 dark:hover:text-amber-200' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                   title="View low stock items in Inventory"
                 >
-                  <AlertTriangle size={11} className={todayStats.lowStockCount > 0 ? 'text-amber-400' : 'text-gray-500'} />
+                  <AlertTriangle size={11} className={todayStats.lowStockCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'} />
                   <span className="text-[10px] uppercase tracking-wide">Low</span>
-                  <span className={`font-bold tabular-nums ${todayStats.lowStockCount > 0 ? 'text-amber-400' : 'text-gray-300'}`}>
+                  <span className={`font-bold tabular-nums ${todayStats.lowStockCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'}`}>
                     {todayStats.lowStockCount}
                   </span>
                 </button>
               </div>
 
               {/* Mobile / Tablet Clock & Quick Sync on Row 1 right */}
-              <div className="flex lg:hidden items-center gap-2 shrink-0 text-[10px] font-mono text-gray-400 tabular-nums">
+              <div className="flex lg:hidden items-center gap-2 shrink-0 text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                 {isGoogleAuth && user && (
                   <button
                     type="button"
                     onClick={handleManualCloudSync}
                     disabled={cloudSyncState === 'syncing'}
-                    className="p-1 text-[#5B8DEF] hover:text-white transition-colors cursor-pointer"
+                    className="p-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-white transition-colors cursor-pointer"
                     title="Push local data to Cloud Firestore"
                   >
                     <RefreshCw size={11} className={cloudSyncState === 'syncing' ? 'animate-spin' : ''} />
@@ -1339,49 +1342,49 @@ export default function App() {
               </div>
             </div>
 
-            <span className="hidden lg:block h-4 w-px bg-[#202533] shrink-0" />
+            <span className="hidden lg:block h-4 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
 
             {/* Group 2: Compact Duration Filter + Revenue + Net Profit */}
-            <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-3 pt-1 lg:pt-0 border-t lg:border-t-0 border-[#202533]/70 min-w-0 flex-wrap sm:flex-nowrap">
+            <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-3 pt-1.5 lg:pt-0 border-t lg:border-t-0 border-slate-200 dark:border-slate-800 min-w-0 flex-wrap sm:flex-nowrap">
               {/* Sleek Inline Duration Control */}
-              <div className="flex items-center gap-1 bg-[#171A24]/90 border border-[#202533] rounded-md px-1 py-0.5 shrink-0">
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-1.5 py-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={handlePrevMonth}
-                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                  className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                   title="Previous Month"
                 >
                   <ChevronLeft size={11} />
                 </button>
-                <span className="text-[10px] font-mono font-bold text-[#5B8DEF] uppercase tracking-wide min-w-[24px] text-center">
+                <span className="text-[10px] font-mono font-bold text-blue-700 dark:text-blue-400 uppercase tracking-wide min-w-[24px] text-center">
                   {monthsList[statsMonth]}
                 </span>
                 <button
                   type="button"
                   onClick={handleNextMonth}
-                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                  className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                   title="Next Month"
                 >
                   <ChevronRight size={11} />
                 </button>
 
-                <span className="h-3 w-px bg-[#202533]" />
+                <span className="h-3 w-px bg-slate-300 dark:bg-slate-700" />
 
                 <button
                   type="button"
                   onClick={handlePrevYear}
-                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
+                  className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
                   title="Previous Year"
                 >
                   <ChevronLeft size={10} />
                 </button>
-                <span className="text-[10px] font-mono font-semibold text-gray-300 px-0.5 tabular-nums">
+                <span className="text-[10px] font-mono font-semibold text-slate-700 dark:text-slate-300 px-0.5 tabular-nums">
                   {statsYear}
                 </span>
                 <button
                   type="button"
                   onClick={handleNextYear}
-                  className="p-0.5 text-gray-400 hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
+                  className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer hidden sm:inline-flex"
                   title="Next Year"
                 >
                   <ChevronRight size={10} />
@@ -1390,10 +1393,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setStatsFilterMode(prev => prev === 'all' ? 'monthly' : 'all')}
-                  className={`ml-0.5 px-1.5 py-0.2 rounded text-[9px] font-mono uppercase font-bold transition-colors cursor-pointer ${
+                  className={`ml-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono uppercase font-bold transition-colors cursor-pointer ${
                     statsFilterMode === 'all'
-                      ? 'bg-[#5B8DEF] text-[#0F1117]'
-                      : 'text-gray-400 hover:text-white bg-[#0F1117]'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
                   }`}
                   title="Toggle All-time vs Monthly stats"
                 >
@@ -1407,26 +1410,26 @@ export default function App() {
                   className="flex items-center gap-1 text-[11px] font-mono shrink-0"
                   title={`Total Revenue for ${statsFilterMode === 'all' ? 'All Time' : `${monthsList[statsMonth]} ${statsYear}`}`}
                 >
-                  <TrendingUp size={11} className="text-[#5B8DEF] shrink-0" />
-                  <span className="text-[10px] text-gray-400 uppercase">Rev</span>
-                  <span className="font-bold text-white tabular-nums">
+                  <TrendingUp size={11} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase">Rev</span>
+                  <span className="font-bold text-slate-900 dark:text-white tabular-nums">
                     ₹{durationStats.revenue.toLocaleString('en-IN')}
                   </span>
                 </div>
 
                 {isAdmin && (
                   <>
-                    <span className="h-3.5 w-px bg-[#202533] shrink-0" />
+                    <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
                     <div
                       className="flex items-center gap-1 text-[11px] font-mono shrink-0"
                       title={`Net Profit for ${statsFilterMode === 'all' ? 'All Time' : `${monthsList[statsMonth]} ${statsYear}`} (Margin: ${durationStats.margin.toFixed(0)}%)`}
                     >
-                      <IndianRupee size={11} className="text-[#2DD4BF] shrink-0" />
-                      <span className="text-[10px] text-gray-400 uppercase">Profit</span>
-                      <span className="font-bold text-[#2DD4BF] tabular-nums">
+                      <IndianRupee size={11} className="text-emerald-600 dark:text-teal-400 shrink-0" />
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase">Profit</span>
+                      <span className="font-bold text-emerald-700 dark:text-teal-300 tabular-nums">
                         ₹{durationStats.netProfit.toLocaleString('en-IN')}
                       </span>
-                      <span className="text-[9px] text-gray-400 hidden sm:inline tabular-nums">
+                      <span className="text-[9px] text-slate-500 dark:text-slate-400 hidden sm:inline tabular-nums">
                         ({durationStats.margin.toFixed(0)}%)
                       </span>
                     </div>
@@ -1442,15 +1445,15 @@ export default function App() {
                   type="button"
                   onClick={handleManualCloudSync}
                   disabled={cloudSyncState === 'syncing'}
-                  className="flex items-center gap-1 px-2 py-0.5 bg-[#5B8DEF]/10 hover:bg-[#5B8DEF]/20 border border-[#5B8DEF]/30 rounded-md text-[10px] text-gray-200 font-mono transition-colors active:scale-95 cursor-pointer"
+                  className="flex items-center gap-1 px-2 py-0.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 dark:bg-blue-500/10 dark:hover:bg-blue-500/20 dark:border-blue-500/30 rounded-md text-[10px] text-blue-700 dark:text-blue-200 font-mono font-bold transition-colors active:scale-95 cursor-pointer"
                   title="Push local database to Cloud Firestore"
                 >
-                  <RefreshCw size={10} className={`text-[#5B8DEF] ${cloudSyncState === 'syncing' ? 'animate-spin' : ''}`} />
+                  <RefreshCw size={10} className={`text-blue-600 dark:text-blue-400 ${cloudSyncState === 'syncing' ? 'animate-spin' : ''}`} />
                   <span>{cloudSyncState === 'syncing' ? 'SYNCING' : cloudSyncState === 'synced' ? 'SYNCED' : 'SYNC'}</span>
                 </button>
               )}
-              <span className="h-3.5 w-px bg-[#202533]" />
-              <div className="text-[11px] font-mono text-gray-300 tabular-nums">
+              <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-800" />
+              <div className="text-[11px] font-mono text-slate-700 dark:text-slate-300 tabular-nums">
                 <StatusBarClock />
               </div>
             </div>
@@ -1458,9 +1461,9 @@ export default function App() {
 
           {/* Inline Firebase Auth / Cloud Sync Error Banner */}
           {(authError || syncError) && (
-            <div className="mt-1.5 pt-1.5 border-t border-rose-500/30 flex items-center justify-between gap-2 text-[10px] font-mono text-rose-300">
+            <div className="mt-1.5 pt-1.5 border-t border-rose-200 dark:border-rose-500/30 flex items-center justify-between gap-2 text-[10px] font-mono text-rose-700 dark:text-rose-300">
               <div className="flex items-center gap-2 min-w-0">
-                <AlertTriangle size={12} className="text-rose-400 shrink-0" />
+                <AlertTriangle size={12} className="text-rose-600 dark:text-rose-400 shrink-0" />
                 <span className="break-words">{authError || syncError}</span>
               </div>
               {syncError && isGoogleAuth && (
@@ -1468,7 +1471,7 @@ export default function App() {
                   type="button"
                   onClick={handleManualCloudSync}
                   disabled={cloudSyncState === 'syncing'}
-                  className="shrink-0 px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-bold uppercase tracking-wider cursor-pointer"
+                  className="shrink-0 px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-800 dark:bg-rose-500/20 dark:hover:bg-rose-500/30 dark:border-rose-500/40 dark:text-rose-200 font-bold uppercase tracking-wider cursor-pointer"
                 >
                   Retry Sync
                 </button>
@@ -1477,11 +1480,11 @@ export default function App() {
           )}
         </div>
 
-        {/* Dynamic Display Canvas */}
-        <main className="flex-1 bg-[#0F1117] border border-[#202533]/80 rounded-[20px] sm:rounded-[24px] shadow-2xl flex flex-col overflow-hidden min-h-[500px]">
+        {/* Dynamic Display Canvas (Subtle Slate Canvas in Light Mode so White Rounded-2xl Cards Pop!) */}
+        <main className="flex-1 bg-slate-100/70 dark:bg-[#0D121F] border border-slate-200 dark:border-slate-800 rounded-[20px] sm:rounded-[24px] shadow-sm dark:shadow-2xl flex flex-col overflow-hidden min-h-[500px]">
 
           {/* Core View Canvas Container */}
-          <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-3 sm:py-4 space-y-4 pb-24 xl:pb-4">
+          <div className="flex-1 overflow-y-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-4 pb-24 xl:pb-4">
             {activeTab === 'dashboard' && (
               <DashboardView
                 isAdmin={isAdmin}
@@ -1645,15 +1648,15 @@ export default function App() {
       {/* ========================================================= */}
       {/* MOBILE & TABLET BOTTOM NAVIGATION BAR (Visible below xl) */}
       {/* ========================================================= */}
-      <nav className="xl:hidden fixed bottom-2.5 inset-x-2 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] bg-[#0F1117]/95 backdrop-blur-lg border border-[#202533] py-1.5 px-1.5 flex justify-around items-center select-none z-40 rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.7)] border-t border-white/5">
+      <nav className="xl:hidden fixed bottom-2.5 inset-x-2 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] bg-white/95 dark:bg-[#111827]/95 backdrop-blur-lg border border-slate-200 dark:border-slate-800 py-1.5 px-1.5 flex justify-around items-center select-none z-40 rounded-2xl shadow-lg shadow-slate-900/10 dark:shadow-[0_12px_32px_rgba(0,0,0,0.7)]">
         {/* TAB 1: DASHBOARD */}
         <button
           onClick={() => setActiveTab('dashboard')}
           className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'dashboard' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+            activeTab === 'dashboard' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'dashboard' ? 'bg-[#5B8DEF]/10' : ''}`}>
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'dashboard' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
             <LayoutDashboard size={17} />
           </div>
           <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Home</span>
@@ -1663,10 +1666,10 @@ export default function App() {
         <button
           onClick={() => setActiveTab('inventory')}
           className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'inventory' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+            activeTab === 'inventory' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'inventory' ? 'bg-[#5B8DEF]/10' : ''}`}>
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'inventory' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
             <Package size={17} />
           </div>
           <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Stock</span>
@@ -1676,10 +1679,10 @@ export default function App() {
         <button
           onClick={() => setActiveTab('khata')}
           className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'khata' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+            activeTab === 'khata' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'khata' ? 'bg-[#5B8DEF]/10' : ''}`}>
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'khata' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
             <BookOpen size={17} />
           </div>
           <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Khata</span>
@@ -1689,10 +1692,10 @@ export default function App() {
         <button
           onClick={() => setActiveTab('frp')}
           className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'frp' ? 'text-[#2DD4BF]' : 'text-gray-500 hover:text-[#2DD4BF]'
+            activeTab === 'frp' ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300'
           }`}
         >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'frp' ? 'bg-[#2DD4BF]/10' : ''}`}>
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'frp' ? 'bg-teal-50 dark:bg-teal-500/15' : ''}`}>
             <Wrench size={17} />
           </div>
           <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Repairs</span>
@@ -1702,10 +1705,10 @@ export default function App() {
         <button
           onClick={() => setActiveTab('history')}
           className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'history' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+            activeTab === 'history' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'history' ? 'bg-[#5B8DEF]/10' : ''}`}>
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'history' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
             <History size={17} />
           </div>
           <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Ledger</span>
@@ -1715,10 +1718,10 @@ export default function App() {
         <button
           onClick={() => setActiveTab('marketing')}
           className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'marketing' ? 'text-[#5B8DEF]' : 'text-gray-500 hover:text-gray-300'
+            activeTab === 'marketing' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'marketing' ? 'bg-[#5B8DEF]/10' : ''}`}>
+          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'marketing' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
             <Megaphone size={17} />
           </div>
           <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Market</span>

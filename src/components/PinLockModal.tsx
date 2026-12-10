@@ -205,13 +205,13 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className={`w-full max-w-md bg-[#0F1117] border border-[#202533] rounded-3xl p-6 sm:p-8 shadow-2xl relative transition-transform ${isShaking ? 'animate-shake' : ''}`}>
+      <div className={`w-full max-w-md bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl relative transition-transform ${isShaking ? 'animate-shake' : ''}`}>
         
         {/* Top Close Button (if allowed) */}
         {!isInitialLock && onClose && (
           <button
             onClick={onClose}
-            className="absolute top-4 right-4 p-2 text-gray-400 hover:text-white hover:bg-[#171A24] rounded-full transition-colors cursor-pointer"
+            className="absolute top-4 right-4 p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-full transition-colors cursor-pointer"
           >
             <X size={18} />
           </button>
@@ -219,20 +219,20 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
 
         {/* Lock Screen Header */}
         <div className="text-center mb-6">
-          <div className="w-14 h-14 mx-auto mb-3 bg-gradient-to-tr from-[#5B8DEF]/20 to-orange-500/20 border border-[#5B8DEF]/40 rounded-2xl flex items-center justify-center shadow-inner">
-            <Lock size={26} className="text-[#5B8DEF]" />
+          <div className="w-14 h-14 mx-auto mb-3 bg-gradient-to-tr from-[#5B8DEF]/20 to-orange-500/20 border border-blue-200 dark:border-blue-500/40 rounded-2xl flex items-center justify-center shadow-inner">
+            <Lock size={26} className="text-blue-600 dark:text-blue-400" />
           </div>
-          <h2 className="text-xl font-bold font-display text-white tracking-wide">
+          <h2 className="text-xl font-bold font-display text-slate-900 dark:text-white tracking-wide">
             SHIVAJI <span className="text-orange-500">MOBILE</span>
           </h2>
-          <p className="text-xs font-mono text-gray-400 mt-0.5">
+          <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">
             Counter Security Lock
           </p>
         </div>
 
         {/* User Selection Chips */}
         <div className="mb-6">
-          <label className="text-[11px] font-mono text-gray-400 uppercase tracking-wider block text-center mb-2 font-bold">
+          <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 uppercase tracking-wider block text-center mb-2 font-bold">
             Select Login User:
           </label>
           <div className="grid grid-cols-2 gap-2">
@@ -251,23 +251,23 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                   className={`flex flex-col items-center p-3 rounded-2xl border transition-all cursor-pointer ${
                     isSelected
                       ? isAdmin
-                        ? 'bg-orange-500/15 border-orange-500/80 shadow-[0_0_15px_rgba(249,115,22,0.2)]'
-                        : 'bg-[#5B8DEF]/15 border-[#5B8DEF]/80 shadow-[0_0_15px_rgba(91,141,239,0.2)]'
-                      : 'bg-[#171A24]/60 border-[#202533] hover:border-gray-600 text-gray-400'
+                        ? 'bg-orange-50 dark:bg-orange-500/15 border-orange-500/80 shadow-[0_0_15px_rgba(249,115,22,0.2)]'
+                        : 'bg-blue-50 dark:bg-blue-500/15 border-[#5B8DEF]/80 shadow-[0_0_15px_rgba(91,141,239,0.2)]'
+                      : 'bg-white/95 dark:bg-[#111827]/90 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 mb-1">
                     {isAdmin ? (
-                      <span className="text-xs font-bold text-orange-400 flex items-center gap-1">
+                      <span className="text-xs font-bold text-orange-700 dark:text-orange-400 flex items-center gap-1">
                         👑 Admin
                       </span>
                     ) : (
-                      <span className="text-xs font-bold text-[#5B8DEF] flex items-center gap-1">
+                      <span className="text-xs font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1">
                         👤 Staff
                       </span>
                     )}
                   </div>
-                  <span className="text-xs font-semibold text-white truncate max-w-[120px]">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white truncate max-w-[120px]">
                     {u.name}
                   </span>
                 </button>
@@ -285,18 +285,18 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                 className={`w-4 h-4 rounded-full border transition-all ${
                   pin.length > idx
                     ? 'bg-[#5B8DEF] border-[#5B8DEF] shadow-[0_0_8px_rgba(91,141,239,0.6)] scale-110'
-                    : 'bg-[#171A24] border-gray-700'
+                    : 'bg-white dark:bg-[#111827] border-slate-300 dark:border-slate-700'
                 }`}
               />
             ))}
           </div>
 
           {isLockedOut ? (
-            <p className="text-xs text-amber-400 font-mono font-semibold mt-1 text-center">
+            <p className="text-xs text-amber-700 dark:text-amber-400 font-mono font-semibold mt-1 text-center">
               🔒 Too many attempts. Try again in {lockoutRemainingSec}s
             </p>
           ) : errorMessage ? (
-            <p className="text-xs text-rose-400 font-mono font-semibold mt-1 animate-bounce text-center">
+            <p className="text-xs text-rose-700 dark:text-rose-400 font-mono font-semibold mt-1 animate-bounce text-center">
               {errorMessage}
             </p>
           ) : null}
@@ -310,7 +310,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
               type="button"
               disabled={isLockedOut}
               onClick={() => handleNumpadClick(num)}
-              className="h-12 bg-[#171A24] hover:bg-[#202533] active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed border border-[#202533] hover:border-[#3A4566] text-white font-mono text-xl font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer shadow-sm"
+              className="h-12 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 text-slate-900 dark:text-white font-mono text-xl font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer shadow-sm"
             >
               {num}
             </button>
@@ -319,7 +319,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
             type="button"
             disabled={isLockedOut}
             onClick={handleClear}
-            className="h-12 bg-[#171A24]/40 hover:bg-rose-500/10 disabled:opacity-40 disabled:cursor-not-allowed text-gray-400 hover:text-rose-400 font-mono text-xs font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer"
+            className="h-12 bg-white/95 dark:bg-[#111827]/90 hover:bg-rose-100 dark:hover:bg-rose-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-slate-500 dark:text-slate-400 hover:text-rose-400 font-mono text-xs font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer"
           >
             CLEAR
           </button>
@@ -327,7 +327,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
             type="button"
             disabled={isLockedOut}
             onClick={() => handleNumpadClick('0')}
-            className="h-12 bg-[#171A24] hover:bg-[#202533] active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed border border-[#202533] hover:border-[#3A4566] text-white font-mono text-xl font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer shadow-sm"
+            className="h-12 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 text-slate-900 dark:text-white font-mono text-xl font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer shadow-sm"
           >
             0
           </button>
@@ -335,14 +335,14 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
             type="button"
             disabled={isLockedOut}
             onClick={handleBackspace}
-            className="h-12 bg-[#171A24]/40 hover:bg-orange-500/10 disabled:opacity-40 disabled:cursor-not-allowed text-gray-400 hover:text-orange-400 font-mono text-xs font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer"
+            className="h-12 bg-white/95 dark:bg-[#111827]/90 hover:bg-orange-100 dark:hover:bg-orange-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-slate-500 dark:text-slate-400 hover:text-orange-400 font-mono text-xs font-bold rounded-2xl transition-all flex items-center justify-center cursor-pointer"
           >
             ⌫ BACK
           </button>
         </div>
 
         {/* Action / Recovery Bar */}
-        <div className="flex items-center justify-between pt-3 border-t border-[#202533] text-xs">
+        <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
           <button
             type="button"
             onClick={() => {
@@ -350,7 +350,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
               setRecoveryError('');
               setRecoverySuccess('');
             }}
-            className="text-orange-400 hover:text-orange-300 font-mono hover:underline flex items-center gap-1.5 cursor-pointer font-bold"
+            className="text-orange-700 dark:text-orange-400 hover:text-orange-300 font-mono hover:underline flex items-center gap-1.5 cursor-pointer font-bold"
           >
             <Key size={13} />
             <span>Forgot PIN / Reset</span>
@@ -373,30 +373,30 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
       {/* ========================================================= */}
       {showRecoveryModal && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/90 backdrop-blur-lg animate-in zoom-in-95 duration-200">
-          <div className="w-full max-w-md bg-[#0F1117] border border-orange-500/40 rounded-3xl p-6 sm:p-7 shadow-2xl relative">
+          <div className="w-full max-w-md bg-slate-100/80 dark:bg-[#090D16] border border-orange-200 dark:border-orange-500/35 rounded-3xl p-6 sm:p-7 shadow-2xl relative">
             <button
               onClick={() => setShowRecoveryModal(false)}
-              className="absolute top-4 right-4 p-2 text-gray-400 hover:text-white rounded-full transition-colors cursor-pointer"
+              className="absolute top-4 right-4 p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-full transition-colors cursor-pointer"
             >
               <X size={18} />
             </button>
 
             <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 bg-orange-500/20 border border-orange-500/50 rounded-xl flex items-center justify-center text-orange-400">
+              <div className="w-10 h-10 bg-orange-50 dark:bg-orange-500/15 border border-orange-200 dark:border-orange-500/35 rounded-xl flex items-center justify-center text-orange-700 dark:text-orange-400">
                 <Key size={20} />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
                   PIN Reset Wizard
                 </h3>
-                <p className="text-[11px] font-mono text-gray-400">
+                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                   {selectedUser?.name} ({selectedUser?.role.toUpperCase()})
                 </p>
               </div>
             </div>
 
             {/* Recovery Method Switch */}
-            <div className="flex gap-2 p-1 bg-[#171A24] border border-[#202533] rounded-xl mb-4">
+            <div className="flex gap-2 p-1 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl mb-4">
               <button
                 type="button"
                 onClick={() => {
@@ -406,7 +406,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                 className={`flex-1 py-1.5 text-xs font-mono rounded-lg transition-colors cursor-pointer ${
                   recoveryMethod === 'security_question'
                     ? 'bg-orange-500 text-black font-bold'
-                    : 'text-gray-400 hover:text-white'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 1. Security Question
@@ -420,7 +420,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                 className={`flex-1 py-1.5 text-xs font-mono rounded-lg transition-colors cursor-pointer ${
                   recoveryMethod === 'master_key'
                     ? 'bg-orange-500 text-black font-bold'
-                    : 'text-gray-400 hover:text-white'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 2. Master Key
@@ -430,17 +430,17 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
             <form onSubmit={handlePerformReset} className="space-y-4">
               {recoveryMethod === 'security_question' ? (
                 <div className="space-y-2">
-                  <div className="bg-[#171A24]/70 p-3 rounded-xl border border-[#202533]">
-                    <span className="text-[10px] font-mono text-orange-400 uppercase font-bold block mb-1">
+                  <div className="bg-white/95 dark:bg-[#111827]/90 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <span className="text-[10px] font-mono text-orange-700 dark:text-orange-400 uppercase font-bold block mb-1">
                       Security Question:
                     </span>
-                    <p className="text-xs font-medium text-white">
+                    <p className="text-xs font-medium text-slate-900 dark:text-white">
                       {securityConfig.securityQuestion || 'What is the shop name or your favorite city?'}
                     </p>
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                    <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                       Enter Your Answer:
                     </label>
                     <input
@@ -449,17 +449,17 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                       value={recoveryAnswer}
                       onChange={e => setRecoveryAnswer(e.target.value)}
                       placeholder="Enter your secret answer"
-                      className="w-full bg-[#171A24] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-sm outline-none"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-sm outline-none"
                     />
                   </div>
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <div className="bg-orange-500/10 p-3 rounded-xl border border-orange-500/30">
-                    <span className="text-[10px] font-mono text-orange-400 uppercase font-bold block mb-1">
+                  <div className="bg-orange-50 dark:bg-orange-500/15 p-3 rounded-xl border border-orange-200 dark:border-orange-500/35">
+                    <span className="text-[10px] font-mono text-orange-700 dark:text-orange-400 uppercase font-bold block mb-1">
                       🛡️ DEVICE RECOVERY KEY
                     </span>
-                    <p className="text-xs text-gray-300">
+                    <p className="text-xs text-slate-700 dark:text-slate-300">
                       Enter the unique Device Recovery Key saved in Owner Security Settings:
                     </p>
                   </div>
@@ -470,16 +470,16 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                       value={masterKeyInput}
                       onChange={e => setMasterKeyInput(e.target.value)}
                       placeholder="SHV-XXXX-XXXX-XXXX"
-                      className="w-full bg-[#171A24] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-sm font-mono outline-none uppercase"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-sm font-mono outline-none uppercase"
                     />
                   </div>
                 </div>
               )}
 
               {/* New PIN & Confirm PIN */}
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#202533]">
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <div>
-                  <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                  <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                     New 4-Digit PIN:
                   </label>
                   <div className="relative">
@@ -490,12 +490,12 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                       value={newPin}
                       onChange={e => setNewPin(e.target.value.replace(/\D/g, ''))}
                       placeholder="1234"
-                      className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] text-white px-3 py-2 rounded-xl text-sm font-mono outline-none tracking-widest"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-sm font-mono outline-none tracking-widest"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                  <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                     Confirm PIN:
                   </label>
                   <div className="relative">
@@ -506,7 +506,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                       value={confirmPin}
                       onChange={e => setConfirmPin(e.target.value.replace(/\D/g, ''))}
                       placeholder="1234"
-                      className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] text-white px-3 py-2 rounded-xl text-sm font-mono outline-none tracking-widest"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-sm font-mono outline-none tracking-widest"
                     />
                   </div>
                 </div>
@@ -516,7 +516,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowNewPin(!showNewPin)}
-                  className="text-[11px] text-gray-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer"
                 >
                   {showNewPin ? <EyeOff size={12} /> : <Eye size={12} />}
                   <span>{showNewPin ? 'Hide PIN' : 'Show PIN'}</span>
@@ -524,14 +524,14 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
               </div>
 
               {recoveryError && (
-                <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs flex items-center gap-2">
+                <div className="p-2.5 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 rounded-xl text-rose-700 dark:text-rose-400 text-xs flex items-center gap-2">
                   <AlertTriangle size={14} className="shrink-0" />
                   <span>{recoveryError}</span>
                 </div>
               )}
 
               {recoverySuccess && (
-                <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 text-xs flex items-center gap-2">
+                <div className="p-2.5 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 rounded-xl text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-2">
                   <CheckCircle2 size={14} className="shrink-0" />
                   <span>{recoverySuccess}</span>
                 </div>
@@ -541,7 +541,7 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowRecoveryModal(false)}
-                  className="flex-1 py-2.5 bg-[#171A24] hover:bg-[#202533] text-gray-300 font-mono text-xs rounded-xl cursor-pointer"
+                  className="flex-1 py-2.5 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-xs rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>

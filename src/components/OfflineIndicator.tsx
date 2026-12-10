@@ -49,20 +49,20 @@ export const OfflineIndicator: React.FC = () => {
 
   if (isOffline) {
     return (
-      <div className="w-full bg-amber-500/15 border-b border-amber-500/35 px-3 sm:px-6 py-1.5 flex items-center justify-center gap-2 text-[11px] font-mono text-amber-200">
-        <WifiOff size={13} className="text-amber-400 shrink-0" />
+      <div className="w-full bg-amber-50 dark:bg-amber-500/15 border-b border-amber-200 dark:border-amber-500/35 px-3 sm:px-6 py-1.5 flex items-center justify-center gap-2 text-[11px] font-mono text-amber-200">
+        <WifiOff size={13} className="text-amber-700 dark:text-amber-400 shrink-0" />
         <span className="truncate">
           Offline Mode — POS Billing, Khata &amp; SQLite 100% active. Cloud sync resumes when internet returns.
         </span>
-        <Database size={12} className="text-amber-400 shrink-0 hidden sm:inline" />
+        <Database size={12} className="text-amber-700 dark:text-amber-400 shrink-0 hidden sm:inline" />
       </div>
     );
   }
 
   if (justReconnected) {
     return (
-      <div className="w-full bg-emerald-500/15 border-b border-emerald-500/35 px-3 sm:px-6 py-1.5 flex items-center justify-center gap-2 text-[11px] font-mono text-emerald-200">
-        <Wifi size={13} className="text-emerald-400 shrink-0" />
+      <div className="w-full bg-emerald-50 dark:bg-emerald-500/15 border-b border-emerald-200 dark:border-emerald-500/35 px-3 sm:px-6 py-1.5 flex items-center justify-center gap-2 text-[11px] font-mono text-emerald-200">
+        <Wifi size={13} className="text-emerald-700 dark:text-emerald-400 shrink-0" />
         <span className="truncate">Back Online — Internet restored, Cloud Sync is ready.</span>
       </div>
     );
@@ -70,7 +70,7 @@ export const OfflineIndicator: React.FC = () => {
 
   if (offlineReadyBanner) {
     return (
-      <div className="w-full bg-[#2DD4BF]/15 border-b border-[#2DD4BF]/35 px-3 sm:px-6 py-1.5 flex items-center justify-center gap-2 text-[11px] font-mono text-[#2DD4BF]">
+      <div className="w-full bg-teal-50 dark:bg-teal-500/15 border-b border-teal-200 dark:border-teal-500/40 px-3 sm:px-6 py-1.5 flex items-center justify-center gap-2 text-[11px] font-mono text-teal-700 dark:text-teal-300">
         <CheckCircle2 size={13} className="shrink-0" />
         <span className="truncate">Offline Cache Ready — App ab bina internet ke bhi fast chalega.</span>
       </div>

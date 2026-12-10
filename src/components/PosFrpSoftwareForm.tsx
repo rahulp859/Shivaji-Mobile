@@ -310,7 +310,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
     <div className="space-y-3 pt-1">
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
-        <label className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#2DD4BF] font-semibold">
+        <label className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-teal-700 dark:text-teal-300 font-semibold">
           <ShieldCheck size={13} />
           <span>2. FRP / Software KYC &amp; Quick Bill</span>
         </label>
@@ -318,13 +318,13 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
       </div>
 
       {errorMsg && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/35 text-rose-300 text-[11px]">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-[11px]">
           <AlertCircle size={14} className="shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
-      <div className="bg-[#0F1117] border border-[#202533] rounded-xl p-3 space-y-3">
+      <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-3">
         {/* Customer Type Switch */}
         <div className="grid grid-cols-2 gap-1.5">
           <button
@@ -332,8 +332,8 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
             onClick={() => handleCustomerTypeChange('direct_customer')}
             className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
               customerType === 'direct_customer'
-                ? 'bg-[#5B8DEF] border-[#5B8DEF] text-[#0F1117] font-bold'
-                : 'bg-[#171A24] border-[#202533] text-gray-300 hover:text-white'
+                ? 'bg-blue-600 border-blue-600 text-white font-bold'
+                : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <UserCheck size={13} />
@@ -344,8 +344,8 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
             onClick={() => handleCustomerTypeChange('other_shop')}
             className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
               customerType === 'other_shop'
-                ? 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117] font-bold'
-                : 'bg-[#171A24] border-[#202533] text-gray-300 hover:text-white'
+                ? 'bg-teal-600 border-teal-600 text-white font-bold'
+                : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Building2 size={13} />
@@ -355,34 +355,34 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
 
         {/* Dealer fields + Customer Details Yes/No Toggle */}
         {isDealerMode && (
-          <div className="space-y-2.5 p-2.5 rounded-lg bg-[#171A24] border border-[#2DD4BF]/30">
+          <div className="space-y-2.5 p-2.5 rounded-lg bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 type="text"
                 placeholder="Dealer Shop Name *"
                 value={shopName}
                 onChange={(e) => setShopName(e.target.value)}
-                className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-[#2DD4BF]"
+                className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
               <input
                 type="text"
                 placeholder="Shopkeeper / Dealer Name"
                 value={shopkeeperName}
                 onChange={(e) => setShopkeeperName(e.target.value)}
-                className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-[#2DD4BF]"
+                className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
               <input
                 type="tel"
                 placeholder="Dealer Mobile (10-digit)"
                 value={shopkeeperMobile}
                 onChange={(e) => setShopkeeperMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none focus:border-[#2DD4BF]"
+                className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
             </div>
 
             {/* Yes / No Option for Customer Details */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#202533]">
-              <span className="text-[10px] font-mono text-gray-300">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <span className="text-[10px] font-mono text-slate-700 dark:text-slate-300">
                 Customer Details (Name / Mobile / ID) diya hai?
               </span>
               <div className="grid grid-cols-2 gap-1.5 shrink-0">
@@ -391,8 +391,8 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                   onClick={() => handleDealerCustomerDetailsToggle(false)}
                   className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
                     !dealerProvidedCustomerDetails
-                      ? 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117]'
-                      : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                      ? 'bg-teal-600 border-teal-600 text-white'
+                      : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   No (Dealer Only)
@@ -402,8 +402,8 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                   onClick={() => handleDealerCustomerDetailsToggle(true)}
                   className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
                     dealerProvidedCustomerDetails
-                      ? 'bg-[#5B8DEF] border-[#5B8DEF] text-[#0F1117]'
-                      : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                      ? 'bg-blue-600 border-blue-600 text-white'
+                      : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   Yes (Fill Customer)
@@ -419,7 +419,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
             {/* Customer Name & Mobile */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
                   Customer Name *
                 </label>
                 <input
@@ -427,11 +427,11 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                   placeholder="Full name as per ID"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
                   Mobile Number {isDealerMode ? '(Optional)' : '*'}
                 </label>
                 <input
@@ -439,7 +439,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                   placeholder="10-digit mobile"
                   value={customerMobile}
                   onChange={(e) => setCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                  className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                 />
               </div>
             </div>
@@ -447,7 +447,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
             {/* ID Proof Type & Number */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
                   ID Proof Type
                 </label>
                 <select
@@ -460,7 +460,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                       setCustomerPhotoUrl('');
                     }
                   }}
-                  className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white outline-none"
                 >
                   {availableIdProofTypes.map((t) => (
                     <option key={t} value={t}>
@@ -471,13 +471,13 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
               </div>
               {isNoIdSelected ? (
                 <div className="flex items-end">
-                  <div className="w-full bg-[#171A24] border border-[#2DD4BF]/30 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#2DD4BF]">
+                  <div className="w-full bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-teal-700 dark:text-teal-300">
                     Shop Dealer — No Aadhaar / Document Required
                   </div>
                 </div>
               ) : (
                 <div>
-                  <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                  <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
                     {idProofType === 'Aadhaar Card' ? 'Aadhaar Number (12-digit) *' : `${idProofType} Number *`}
                   </label>
                   <input
@@ -491,7 +491,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                           : e.target.value.slice(0, 30)
                       )
                     }
-                    className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                   />
                 </div>
               )}
@@ -499,9 +499,9 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
 
             {/* Document / ID Photo Capture or Upload (Hidden when No ID Shop Dealer) */}
             {!isNoIdSelected && (
-              <div className="bg-[#171A24] border border-[#202533] rounded-lg p-2.5 space-y-2">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-mono text-gray-300 uppercase">
+                  <span className="text-[10px] font-mono text-slate-700 dark:text-slate-300 uppercase">
                     Document / Customer Photo (Optional)
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -509,7 +509,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                       type="button"
                       disabled={isCompressingPhoto}
                       onClick={() => cameraInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] text-[10px] font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] text-[10px] font-semibold cursor-pointer"
                     >
                       <Camera size={12} />
                       <span>Photo</span>
@@ -518,7 +518,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                       type="button"
                       disabled={isCompressingPhoto}
                       onClick={() => uploadInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0F1117] hover:bg-white/5 border border-[#202533] text-gray-300 text-[10px] font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-semibold cursor-pointer"
                     >
                       <Upload size={12} />
                       <span>JPEG</span>
@@ -542,21 +542,21 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                 </div>
 
                 {customerPhotoUrl && (
-                  <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg p-1.5">
+                  <div className="flex items-center justify-between gap-2 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg p-1.5">
                     <div className="flex items-center gap-2 min-w-0">
                       <img
                         src={customerPhotoUrl}
                         alt="KYC Proof"
-                        className="w-10 h-10 rounded object-cover border border-[#202533] shrink-0"
+                        className="w-10 h-10 rounded object-cover border border-slate-200 dark:border-slate-800 shrink-0"
                       />
-                      <span className="text-[10px] text-emerald-400 font-medium truncate">
+                      <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-medium truncate">
                         Document photo attached &amp; compressed
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setCustomerPhotoUrl('')}
-                      className="p-1 text-rose-400 hover:bg-rose-500/15 rounded cursor-pointer"
+                      className="p-1 text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/25 rounded cursor-pointer"
                       title="Remove photo"
                     >
                       <Trash2 size={13} />
@@ -572,11 +572,11 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Brand *</label>
+              <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">Brand *</label>
               <select
                 value={mobileBrand}
                 onChange={(e) => setMobileBrand(e.target.value)}
-                className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2 py-1.5 text-xs text-white outline-none"
+                className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2 py-1.5 text-xs text-slate-900 dark:text-white outline-none"
               >
                 {MOBILE_BRANDS.map((b) => (
                   <option key={b} value={b}>
@@ -589,19 +589,19 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Model *</label>
+              <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">Model *</label>
               <input
                 type="text"
                 placeholder="e.g. A15 / Y20"
                 value={modelName}
                 onChange={(e) => setModelName(e.target.value)}
-                className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none"
+                className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+            <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
               IMEI 1 (15-digit) *
             </label>
             <div className="flex items-center gap-1.5">
@@ -610,13 +610,13 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                 placeholder="Enter or scan IMEI 1"
                 value={imei1}
                 onChange={(e) => setImei1(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                className="flex-1 min-w-0 bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                className="flex-1 min-w-0 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
               />
               <button
                 type="button"
                 onClick={() => setIsImeiScannerOpen(true)}
                 title="Scan IMEI Barcode"
-                className="p-1.5 rounded-lg bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] cursor-pointer shrink-0"
               >
                 <ScanBarcode size={14} />
               </button>
@@ -627,7 +627,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
         {/* IMEI 2 & Bill Status */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+            <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
               IMEI 2 (Optional)
             </label>
             <input
@@ -635,17 +635,17 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
               placeholder="Optional second IMEI"
               value={imei2}
               onChange={(e) => setImei2(e.target.value.replace(/\D/g, '').slice(0, 15))}
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
             />
           </div>
           <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+            <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
               Bill / Ownership Proof
             </label>
             <select
               value={billStatus}
               onChange={(e) => setBillStatus(e.target.value as BillStatus)}
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white outline-none"
             >
               {BILL_STATUS_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -658,7 +658,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
 
         {/* Work Type 1-tap chips */}
         <div>
-          <span className="block text-[10px] font-mono text-gray-400 uppercase mb-1.5">
+          <span className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1.5">
             Software / Unlock Work Type *
           </span>
           <div className="flex flex-wrap gap-1.5">
@@ -669,8 +669,8 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
                 onClick={() => setWorkType(wt)}
                 className={`px-2 py-1 text-[10px] rounded-lg border transition-colors cursor-pointer ${
                   workType === wt
-                    ? 'bg-[#2DD4BF]/15 border-[#2DD4BF] text-[#2DD4BF] font-bold'
-                    : 'bg-[#171A24] border-[#202533] text-gray-400 hover:text-white'
+                    ? 'bg-teal-50 dark:bg-teal-500/15 border-[#2DD4BF] text-teal-700 dark:text-teal-300 font-bold'
+                    : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {wt}
@@ -680,9 +680,9 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
         </div>
 
         {/* Charge & Notes */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[#202533]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-slate-200 dark:border-slate-800">
           <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+            <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
               Software / FRP Charge (₹) *
             </label>
             <input
@@ -691,11 +691,11 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
               placeholder="e.g. 300"
               value={chargeInput}
               onChange={(e) => setChargeInput(e.target.value)}
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#2DD4BF] rounded-lg px-3 py-2 text-xs font-mono font-bold text-white outline-none"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none"
             />
           </div>
           <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+            <label className="block text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase mb-1">
               Notes (Optional)
             </label>
             <input
@@ -703,13 +703,13 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
               placeholder="e.g. Android 14 FRP, tool used..."
               value={technicianNotes}
               onChange={(e) => setTechnicianNotes(e.target.value)}
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
             />
           </div>
         </div>
 
         {/* Legal Undertaking Checkbox */}
-        <label className="flex items-start gap-2 text-[10px] text-gray-300 cursor-pointer select-none">
+        <label className="flex items-start gap-2 text-[10px] text-slate-700 dark:text-slate-300 cursor-pointer select-none">
           <input
             type="checkbox"
             checked={declarationAccepted}
@@ -726,7 +726,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
       <button
         type="button"
         onClick={handleAddSoftwareWorkToBill}
-        className="w-full bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
       >
         <PlusCircle size={15} />
         <span>

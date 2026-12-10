@@ -630,8 +630,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         <div
           className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-medium ${
             bannerMessage.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -650,69 +650,69 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
       {/* Top 4 KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-gray-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
             <span>Active Workshop Jobs</span>
-            <Wrench size={14} className="text-[#5B8DEF]" />
+            <Wrench size={14} className="text-blue-600 dark:text-blue-400" />
           </div>
-          <div className="font-mono text-2xl font-bold text-white tabular-nums">{stats.activeCount}</div>
-          <div className="text-[11px] text-gray-500 mt-0.5">Pending / In Progress / Parts</div>
+          <div className="font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">{stats.activeCount}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Pending / In Progress / Parts</div>
         </div>
 
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-gray-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
             <span>Ready for Pickup</span>
-            <CheckCircle2 size={14} className="text-emerald-400" />
+            <CheckCircle2 size={14} className="text-emerald-700 dark:text-emerald-400" />
           </div>
-          <div className="font-mono text-2xl font-bold text-emerald-400 tabular-nums">{stats.readyCount}</div>
-          <div className="text-[11px] text-gray-500 mt-0.5">Call / WhatsApp customer</div>
+          <div className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{stats.readyCount}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Call / WhatsApp customer</div>
         </div>
 
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-gray-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
             <span>Delivered Today</span>
-            <IndianRupee size={14} className="text-[#2DD4BF]" />
+            <IndianRupee size={14} className="text-teal-700 dark:text-teal-300" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-bold text-[#2DD4BF] tabular-nums">
+            <span className="font-mono text-2xl font-bold text-teal-700 dark:text-teal-300 tabular-nums">
               {stats.deliveredTodayCount}
             </span>
-            <span className="font-mono text-xs text-gray-300 tabular-nums">
+            <span className="font-mono text-xs text-slate-700 dark:text-slate-300 tabular-nums">
               ₹{stats.deliveredTodayAmount.toLocaleString('en-IN')}
             </span>
           </div>
-          <div className="text-[11px] text-gray-500 mt-0.5">Billed into POS Ledger</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Billed into POS Ledger</div>
         </div>
 
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-gray-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
             <span>Pending Balance Due</span>
-            <Clock size={14} className="text-amber-400" />
+            <Clock size={14} className="text-amber-700 dark:text-amber-400" />
           </div>
-          <div className="font-mono text-2xl font-bold text-amber-300 tabular-nums">
+          <div className="font-mono text-2xl font-bold text-amber-700 dark:text-amber-300 tabular-nums">
             ₹{stats.pendingBalanceTotal.toLocaleString('en-IN')}
           </div>
-          <div className="text-[11px] text-gray-500 mt-0.5">Collectible on delivery</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Collectible on delivery</div>
         </div>
       </div>
 
       {/* Controls Bar */}
-      <div className="bg-[#171A24] border border-[#202533] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
           {/* Search */}
           <div className="relative flex-1 max-w-md">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Token, Customer, Phone, Model, IMEI..."
-              className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+              className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
             />
           </div>
 
           {/* Filter Tabs */}
-          <div className="flex items-center gap-1 bg-[#0F1117] border border-[#202533] p-1 rounded-lg overflow-x-auto">
+          <div className="flex items-center gap-1 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-1 rounded-lg overflow-x-auto">
             {(
               [
                 { id: 'all', label: 'All' },
@@ -728,8 +728,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                 onClick={() => setStatusFilter(tab.id)}
                 className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   statusFilter === tab.id
-                    ? 'bg-[#5B8DEF] text-[#0F1117] font-bold'
-                    : 'text-gray-400 hover:text-white'
+                    ? 'bg-blue-600 text-white font-bold'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -741,7 +741,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         <button
           type="button"
           onClick={openCreateModal}
-          className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#5B8DEF] hover:bg-[#4c7ee0] text-[#0F1117] font-bold text-xs transition-colors cursor-pointer shrink-0"
+          className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition-colors cursor-pointer shrink-0"
         >
           <Plus size={15} />
           <span>New Job Card</span>
@@ -750,12 +750,12 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
       {/* Jobs List */}
       {filteredJobs.length === 0 ? (
-        <div className="bg-[#171A24] border border-[#202533] rounded-xl p-10 text-center space-y-2.5">
-          <div className="w-11 h-11 rounded-xl bg-[#0F1117] border border-[#202533] flex items-center justify-center mx-auto text-gray-500">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-2.5">
+          <div className="w-11 h-11 rounded-xl bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 flex items-center justify-center mx-auto text-slate-500 dark:text-slate-400">
             <Wrench size={20} />
           </div>
-          <h3 className="text-sm font-display font-bold text-white">No Repair Job Cards Found</h3>
-          <p className="text-xs text-gray-400 max-w-sm mx-auto">
+          <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">No Repair Job Cards Found</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
             {repairJobs.length === 0
               ? 'Create your first repair job card to generate a JOB-1001 token, print 58mm customer slips, and send WhatsApp ready alerts.'
               : 'No jobs match your current filter or search query.'}
@@ -764,7 +764,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#5B8DEF] text-[#0F1117] font-bold text-xs cursor-pointer mt-1"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white font-bold text-xs cursor-pointer mt-1"
             >
               <Plus size={14} />
               <span>Create First Job Card</span>
@@ -782,13 +782,13 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
             return (
               <div
                 key={job.id}
-                className="bg-[#171A24] border border-[#202533] hover:border-[#2e364a] rounded-xl p-3.5 transition-colors"
+                className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-[#2e364a] rounded-xl p-3.5 transition-colors"
               >
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   {/* Left: Token, Status, Customer, Device & Fault */}
                   <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-white bg-[#0F1117] border border-[#202533] px-2 py-0.5 rounded-md">
+                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-md">
                         {job.jobToken}
                       </span>
                       <span
@@ -798,27 +798,27 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       >
                         {job.status}
                       </span>
-                      <span className="text-xs font-bold text-white truncate">{job.customerName}</span>
+                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">{job.customerName}</span>
                       {job.customerPhone && (
-                        <span className="font-mono text-[11px] text-gray-400">{job.customerPhone}</span>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">{job.customerPhone}</span>
                       )}
                       {job.expectedDeliveryDate && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-gray-400">
-                          <Calendar size={11} className="text-gray-500" />
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          <Calendar size={11} className="text-slate-500 dark:text-slate-400" />
                           Due {formatShortDate(job.expectedDeliveryDate)}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-300">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700 dark:text-slate-300">
                       <span className="inline-flex items-center gap-1.5 font-semibold text-[#8AB4FF]">
                         <Smartphone size={13} />
                         {job.deviceBrand} {job.deviceModel}
                       </span>
-                      <span className="text-gray-400 truncate max-w-xl">{job.problemDescription}</span>
+                      <span className="text-slate-500 dark:text-slate-400 truncate max-w-xl">{job.problemDescription}</span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
                       {job.imeiOrSerial && <span className="font-mono">IMEI/SN: {job.imeiOrSerial}</span>}
                       {job.accessoriesReceived && job.accessoriesReceived.length > 0 && (
                         <span>Acc: {job.accessoriesReceived.join(', ')}</span>
@@ -829,32 +829,32 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   </div>
 
                   {/* Middle: Pricing summary */}
-                  <div className="flex items-center gap-4 bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2 shrink-0 self-start lg:self-auto">
+                  <div className="flex items-center gap-4 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 shrink-0 self-start lg:self-auto">
                     <div>
-                      <div className="text-[10px] text-gray-500">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
                         {job.status === 'Delivered' ? 'Final Bill' : 'Estimate'}
                       </div>
-                      <div className="font-mono text-xs font-bold text-white tabular-nums">
+                      <div className="font-mono text-xs font-bold text-slate-900 dark:text-white tabular-nums">
                         ₹{billAmt.toLocaleString('en-IN')}
                       </div>
                     </div>
-                    <div className="h-6 w-px bg-[#202533]" />
+                    <div className="h-6 w-px bg-slate-100 dark:bg-slate-800" />
                     <div>
-                      <div className="text-[10px] text-gray-500">Advance</div>
-                      <div className="font-mono text-xs font-semibold text-emerald-400 tabular-nums">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">Advance</div>
+                      <div className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
                         ₹{advAmt.toLocaleString('en-IN')}
                       </div>
                     </div>
-                    <div className="h-6 w-px bg-[#202533]" />
+                    <div className="h-6 w-px bg-slate-100 dark:bg-slate-800" />
                     <div>
-                      <div className="text-[10px] text-gray-500">Balance</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">Balance</div>
                       <div
                         className={`font-mono text-xs font-bold tabular-nums ${
                           job.status === 'Delivered'
-                            ? 'text-[#2DD4BF]'
+                            ? 'text-teal-700 dark:text-teal-300'
                             : balAmt > 0
-                            ? 'text-amber-300'
-                            : 'text-emerald-400'
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
                         {job.status === 'Delivered' ? 'Billed' : `₹${balAmt.toLocaleString('en-IN')}`}
@@ -871,7 +871,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                           onUpdateRepairJob(job.id, { status: 'In Progress' });
                           showBanner('success', `${job.jobToken} moved to In Progress.`);
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] text-[11px] font-semibold cursor-pointer transition-colors"
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] text-[11px] font-semibold cursor-pointer transition-colors"
                       >
                         Start
                       </button>
@@ -884,7 +884,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                           onUpdateRepairJob(job.id, { status: 'Ready' });
                           showBanner('success', `${job.jobToken} marked Ready for pickup!`);
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold cursor-pointer transition-colors"
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold cursor-pointer transition-colors"
                       >
                         Mark Ready
                       </button>
@@ -894,7 +894,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openDeliverModal(job)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] text-[11px] font-bold cursor-pointer transition-colors"
+                        className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold cursor-pointer transition-colors"
                       >
                         Deliver &amp; Bill
                       </button>
@@ -904,7 +904,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       type="button"
                       onClick={() => openWhatsAppModal(job)}
                       title="WhatsApp Ready / Status Alert"
-                      className="p-1.5 rounded-lg bg-[#0F1117] hover:bg-emerald-500/15 border border-[#202533] hover:border-emerald-500/35 text-emerald-400 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/35 text-emerald-700 dark:text-emerald-400 transition-colors cursor-pointer"
                     >
                       <MessageCircle size={14} />
                     </button>
@@ -913,7 +913,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       type="button"
                       onClick={() => setPrintSlipJob(job)}
                       title="Print 58mm / 80mm Job Slip"
-                      className="p-1.5 rounded-lg bg-[#0F1117] hover:bg-[#5B8DEF]/15 border border-[#202533] hover:border-[#5B8DEF]/35 text-[#8AB4FF] transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF]/35 text-[#8AB4FF] transition-colors cursor-pointer"
                     >
                       <Printer size={14} />
                     </button>
@@ -922,14 +922,14 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       type="button"
                       onClick={() => openEditModal(job)}
                       title="Edit Job Card"
-                      className="p-1.5 rounded-lg bg-[#0F1117] hover:bg-white/10 border border-[#202533] text-gray-300 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
                     >
                       <Edit3 size={14} />
                     </button>
 
                     {isAdmin &&
                       (confirmDeleteId === job.id ? (
-                        <div className="flex items-center gap-1 bg-rose-500/10 border border-rose-500/30 rounded-lg px-2 py-1">
+                        <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 rounded-lg px-2 py-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -937,7 +937,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                               setConfirmDeleteId(null);
                               showBanner('success', `Deleted ${job.jobToken}.`);
                             }}
-                            className="text-[10px] font-bold text-rose-300 hover:text-rose-200 cursor-pointer"
+                            className="text-[10px] font-bold text-rose-700 dark:text-rose-300 hover:text-rose-200 cursor-pointer"
                           >
                             Delete
                           </button>
@@ -945,7 +945,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="text-[10px] text-gray-400 hover:text-white cursor-pointer"
+                            className="text-[10px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -955,7 +955,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                           type="button"
                           onClick={() => setConfirmDeleteId(job.id)}
                           title="Delete Job Card (Owner Only)"
-                          className="p-1.5 rounded-lg bg-[#0F1117] hover:bg-rose-500/15 border border-[#202533] hover:border-rose-500/35 text-rose-400 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-slate-200 dark:border-slate-800 hover:border-rose-500/35 text-rose-700 dark:text-rose-400 transition-colors cursor-pointer"
                         >
                           <Trash2 size={14} />
                         </button>
@@ -977,22 +977,22 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
           onClick={() => setIsFormOpen(false)}
         >
           <div
-            className="w-full max-w-2xl bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl my-auto max-h-[92vh] flex flex-col"
+            className="w-full max-w-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl my-auto max-h-[92vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533] shrink-0">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
               <div>
-                <h3 className="text-sm sm:text-base font-display font-bold text-white">
+                <h3 className="text-sm sm:text-base font-display font-bold text-slate-900 dark:text-white">
                   {editingJob ? `Edit Job Card — ${editingJob.jobToken}` : 'New Repair Job Card'}
                 </h3>
-                <p className="text-[11px] text-gray-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Auto-generates sequential JOB token &amp; printable 58mm/80mm customer receipt.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsFormOpen(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/5 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -1000,7 +1000,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
             <div className="p-5 space-y-4 overflow-y-auto">
               {formError && (
-                <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                <div className="px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-xs">
                   {formError}
                 </div>
               )}
@@ -1008,7 +1008,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               {/* Row 1: Customer Details */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Customer Name *
                   </label>
                   <input
@@ -1016,11 +1016,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="e.g. Suresh Patil"
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Customer WhatsApp / Mobile
                   </label>
                   <input
@@ -1028,7 +1028,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="10-digit mobile number"
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                   />
                 </div>
               </div>
@@ -1036,11 +1036,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               {/* Row 2: Device Details */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Brand *</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Brand *</label>
                   <select
                     value={deviceBrand}
                     onChange={(e) => setDeviceBrand(e.target.value)}
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white outline-none"
                   >
                     {MOBILE_BRANDS.map((b) => (
                       <option key={b} value={b}>
@@ -1053,17 +1053,17 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Model *</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Model *</label>
                   <input
                     type="text"
                     value={deviceModel}
                     onChange={(e) => setDeviceModel(e.target.value)}
                     placeholder="e.g. A15 5G / Note 12"
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     IMEI / Serial No.
                   </label>
                   <div className="flex items-center gap-1.5">
@@ -1072,13 +1072,13 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       value={imeiOrSerial}
                       onChange={(e) => setImeiOrSerial(e.target.value)}
                       placeholder="Scan or type IMEI"
-                      className="flex-1 min-w-0 bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-2 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                      className="flex-1 min-w-0 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-2 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setIsImeiScannerOpen(true)}
                       title="Scan IMEI Barcode"
-                      className="p-2 rounded-lg bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] cursor-pointer shrink-0"
+                      className="p-2 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] cursor-pointer shrink-0"
                     >
                       <ScanBarcode size={14} />
                     </button>
@@ -1088,7 +1088,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
               {/* Fault Chips + Description */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-semibold text-gray-300">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                   Fault / Problem Description *
                 </label>
                 <div className="flex flex-wrap gap-1.5">
@@ -1097,7 +1097,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       key={fault}
                       type="button"
                       onClick={() => appendFaultChip(fault)}
-                      className="px-2 py-1 rounded-md bg-[#0F1117] hover:bg-[#5B8DEF]/15 border border-[#202533] hover:border-[#5B8DEF]/40 text-[11px] text-gray-300 hover:text-white transition-colors cursor-pointer"
+                      className="px-2 py-1 rounded-md bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF]/40 text-[11px] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
                     >
                       + {fault}
                     </button>
@@ -1108,13 +1108,13 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   value={problemDescription}
                   onChange={(e) => setProblemDescription(e.target.value)}
                   placeholder="Describe exact customer complaint (e.g. Display broken, touch not working, charging IC issue)..."
-                  className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none resize-none"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none resize-none"
                 />
               </div>
 
               {/* Accessories Received */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-semibold text-gray-300">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                   Accessories Received With Phone
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -1127,8 +1127,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                         onClick={() => toggleAccessory(acc)}
                         className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
                           checked
-                            ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#2DD4BF]'
-                            : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                            ? 'bg-teal-50 dark:bg-teal-500/15 border-[#2DD4BF]/45 text-teal-700 dark:text-teal-300'
+                            : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         {checked ? '✓ ' : ''}
@@ -1142,7 +1142,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               {/* Pricing & Advance */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Estimated Cost (₹)
                   </label>
                   <input
@@ -1151,11 +1151,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     value={estimatedCost}
                     onChange={(e) => setEstimatedCost(e.target.value)}
                     placeholder="0"
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs font-mono text-white outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Advance Paid (₹)
                   </label>
                   <input
@@ -1164,11 +1164,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     value={advancePaid}
                     onChange={(e) => setAdvancePaid(e.target.value)}
                     placeholder="0"
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs font-mono text-white outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Advance Mode
                   </label>
                   <select
@@ -1176,7 +1176,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     onChange={(e) =>
                       setAdvanceMode(e.target.value as 'Cash' | 'UPI' | 'Card' | 'Bank Transfer')
                     }
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white outline-none"
                   >
                     <option value="Cash">Cash</option>
                     <option value="UPI">UPI</option>
@@ -1185,14 +1185,14 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Expected Delivery
                   </label>
                   <input
                     type="date"
                     value={expectedDeliveryDate}
                     onChange={(e) => setExpectedDeliveryDate(e.target.value)}
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-2 text-xs text-white outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-2.5 py-2 text-xs text-slate-900 dark:text-white outline-none"
                   />
                 </div>
               </div>
@@ -1200,7 +1200,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               {/* Counter / Technician Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Lock PIN / Pattern Note
                   </label>
                   <input
@@ -1208,11 +1208,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     value={passcodeNote}
                     onChange={(e) => setPasscodeNote(e.target.value)}
                     placeholder="Counter tag only (hidden on customer slip)"
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Assigned Technician
                   </label>
                   <input
@@ -1220,16 +1220,16 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     value={technicianName}
                     onChange={(e) => setTechnicianName(e.target.value)}
                     placeholder="Technician name"
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                   />
                 </div>
                 {editingJob && (
                   <div>
-                    <label className="block text-[11px] font-semibold text-gray-300 mb-1">Status</label>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Status</label>
                     <select
                       value={jobStatus}
                       onChange={(e) => setJobStatus(e.target.value as RepairJobStatus)}
-                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white outline-none"
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white outline-none"
                     >
                       {ALL_STATUSES.map((s) => (
                         <option key={s} value={s}>
@@ -1242,7 +1242,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Technician Notes / Parts Used
                 </label>
                 <input
@@ -1250,31 +1250,31 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   value={technicianNotes}
                   onChange={(e) => setTechnicianNotes(e.target.value)}
                   placeholder="Optional internal remarks, parts ordered, warranty terms..."
-                  className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                 />
               </div>
             </div>
 
             {/* Modal Footer */}
-            <div className="px-5 py-3.5 border-t border-[#202533] flex flex-wrap items-center justify-end gap-2 shrink-0 bg-[#131620]">
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 shrink-0 bg-white dark:bg-[#111827]">
               <button
                 type="button"
                 onClick={() => setIsFormOpen(false)}
-                className="px-3.5 py-2 rounded-lg bg-[#0F1117] border border-[#202533] text-xs font-semibold text-gray-300 hover:text-white cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => handleSaveJob(false)}
-                className="px-4 py-2 rounded-lg bg-[#5B8DEF] hover:bg-[#4c7ee0] text-[#0F1117] text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
               >
                 {editingJob ? 'Update Job Card' : 'Save Job Card'}
               </button>
               <button
                 type="button"
                 onClick={() => handleSaveJob(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
               >
                 <Printer size={14} />
                 <span>Save &amp; Print 58mm Slip</span>
@@ -1294,22 +1294,22 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         >
           <form
             onSubmit={handleConfirmDelivery}
-            className="w-full max-w-md max-h-[92vh] flex flex-col bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
+            className="w-full max-w-md max-h-[92vh] flex flex-col bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#202533] shrink-0">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
               <div>
-                <h3 className="text-sm font-display font-bold text-white">
+                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">
                   Deliver &amp; Bill — {deliverJob.jobToken}
                 </h3>
-                <p className="text-[11px] text-gray-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {deliverJob.customerName} · {deliverJob.deviceBrand} {deliverJob.deviceModel}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDeliverJob(null)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -1318,7 +1318,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
             <div className="p-5 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Final Bill Amount (₹)
                   </label>
                   <input
@@ -1327,11 +1327,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     required
                     value={deliverFinalCost}
                     onChange={(e) => setDeliverFinalCost(e.target.value)}
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-sm font-mono font-bold text-white outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Payment Mode
                   </label>
                   <select
@@ -1347,7 +1347,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       setDeliverPaymentMode(nextMode);
                       if (nextMode !== 'Partial + Udhaar') setDeliverPartialPaid('');
                     }}
-                    className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white outline-none"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white outline-none"
                   >
                     <option value="Cash">Cash (Full Paid)</option>
                     <option value="UPI">UPI (Full Paid)</option>
@@ -1360,9 +1360,9 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               </div>
 
               {deliverPaymentMode === 'Partial + Udhaar' && (
-                <div className="grid grid-cols-2 gap-3 bg-[#0F1117] border border-amber-500/35 rounded-xl p-3">
+                <div className="grid grid-cols-2 gap-3 bg-slate-100/80 dark:bg-[#090D16] border border-amber-200 dark:border-amber-500/35 rounded-xl p-3">
                   <div>
-                    <label className="block text-[10px] font-semibold text-amber-300 mb-1">
+                    <label className="block text-[10px] font-semibold text-amber-700 dark:text-amber-300 mb-1">
                       Abhi Jama Kiya (Paid Now ₹)
                     </label>
                     <input
@@ -1372,11 +1372,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       placeholder={`e.g. ${Math.round(deliverBalanceNum / 2)}`}
                       value={deliverPartialPaid}
                       onChange={(e) => setDeliverPartialPaid(e.target.value)}
-                      className="w-full bg-[#171A24] border border-[#202533] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-white outline-none"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-semibold text-gray-300 mb-1">
+                    <label className="block text-[10px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Jama Mode
                     </label>
                     <select
@@ -1384,7 +1384,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       onChange={(e) =>
                         setDeliverPartialMode(e.target.value as 'Cash' | 'UPI' | 'Card' | 'Bank Transfer')
                       }
-                      className="w-full bg-[#171A24] border border-[#202533] focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white outline-none"
                     >
                       <option value="Cash">Cash</option>
                       <option value="UPI">UPI</option>
@@ -1396,34 +1396,34 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               )}
 
               {/* Settlement Breakdown */}
-              <div className="bg-[#0F1117] border border-[#202533] rounded-xl p-3 space-y-1.5 text-xs">
-                <div className="flex justify-between text-gray-400">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-1.5 text-xs">
+                <div className="flex justify-between text-slate-500 dark:text-slate-400">
                   <span>Final Repair Charge</span>
-                  <span className="font-mono text-white tabular-nums">
+                  <span className="font-mono text-slate-900 dark:text-white tabular-nums">
                     ₹{deliverFinalNum.toLocaleString('en-IN')}
                   </span>
                 </div>
-                <div className="flex justify-between text-gray-400">
+                <div className="flex justify-between text-slate-500 dark:text-slate-400">
                   <span>Advance Already Paid</span>
-                  <span className="font-mono text-emerald-400 tabular-nums">
+                  <span className="font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
                     - ₹{deliverAdvNum.toLocaleString('en-IN')}
                   </span>
                 </div>
                 {deliverPaymentMode === 'Partial + Udhaar' && (
-                  <div className="flex justify-between text-emerald-400 font-semibold">
+                  <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-semibold">
                     <span>Abhi Jama ({deliverPartialMode})</span>
                     <span className="font-mono tabular-nums">
                       - ₹{deliverPaidNowNum.toLocaleString('en-IN')}
                     </span>
                   </div>
                 )}
-                <div className="border-t border-[#202533] pt-1.5 flex justify-between font-bold text-sm">
-                  <span className="text-white">
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-1.5 flex justify-between font-bold text-sm">
+                  <span className="text-slate-900 dark:text-white">
                     {deliverUdhaarNum > 0 ? 'Udhaar Baaki (To Khata)' : 'Net Balance to Collect'}
                   </span>
                   <span
                     className={`font-mono tabular-nums ${
-                      deliverUdhaarNum > 0 ? 'text-rose-400' : 'text-[#2DD4BF]'
+                      deliverUdhaarNum > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-teal-700 dark:text-teal-300'
                     }`}
                   >
                     ₹{(deliverUdhaarNum > 0 ? deliverUdhaarNum : deliverBalanceNum).toLocaleString('en-IN')}
@@ -1432,7 +1432,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               </div>
 
               {deliverUdhaarNum > 0 && (
-                <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px]">
+                <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/35 text-amber-200 text-[11px]">
                   {deliverPaidNowNum > 0 && (
                     <>
                       <strong>₹{deliverPaidNowNum.toLocaleString('en-IN')}</strong> ({deliverPartialMode}) Jama hoga aur{' '}
@@ -1444,7 +1444,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               )}
 
               <div>
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Delivery / Warranty Note (Optional)
                 </label>
                 <input
@@ -1452,13 +1452,13 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   value={deliverNotes}
                   onChange={(e) => setDeliverNotes(e.target.value)}
                   placeholder="e.g. 1 month folder testing warranty"
-                  className="w-full bg-[#0F1117] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 outline-none"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
                 />
               </div>
 
               {/* WHATSAPP RECEIPT TOGGLE (Same as POS Quick Sales Terminal) */}
               <div className="space-y-2">
-                <label className="block text-[10px] font-mono uppercase text-gray-400">
+                <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400">
                   💬 WhatsApp Receipt?
                 </label>
                 <div className="flex gap-2">
@@ -1467,8 +1467,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     onClick={() => setDeliverSendWhatsApp(true)}
                     className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
                       deliverSendWhatsApp
-                        ? 'bg-emerald-500/15 border-emerald-500 text-emerald-400 font-bold'
-                        : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:bg-gray-800'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-400 font-bold'
+                        : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-gray-400 hover:bg-gray-800'
                     }`}
                   >
                     ✅ Yes
@@ -1478,8 +1478,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     onClick={() => setDeliverSendWhatsApp(false)}
                     className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
                       !deliverSendWhatsApp
-                        ? 'bg-gray-800 border-gray-600 text-gray-300'
-                        : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:bg-gray-800'
+                        ? 'bg-slate-100 dark:bg-slate-800 border-gray-600 text-gray-300'
+                        : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-gray-400 hover:bg-gray-800'
                     }`}
                   >
                     ❌ No
@@ -1490,11 +1490,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   deliverPaymentMode === 'Partial + Udhaar' ||
                   deliverPaymentMode === 'Store Credit') && (
                   <div className="bg-[#10B981]/5 border border-dashed border-[#10B981]/30 p-3 rounded-xl space-y-1.5">
-                    <label className="block text-[10px] font-mono uppercase text-[#2DD4BF] font-semibold">
+                    <label className="block text-[10px] font-mono uppercase text-teal-700 dark:text-teal-300 font-semibold">
                       📱 Customer Mobile Number {deliverSendWhatsApp ? '(WhatsApp *)' : '(Khata Match)'}
                     </label>
                     <div className="flex">
-                      <span className="bg-[#0F1117] border border-[#202533] border-r-0 rounded-l-xl px-3 py-2 text-xs text-gray-500 font-mono flex items-center">
+                      <span className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 border-r-0 rounded-l-xl px-3 py-2 text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center">
                         +91
                       </span>
                       <input
@@ -1504,10 +1504,10 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                         value={deliverPhone}
                         onChange={(e) => setDeliverPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                         required={deliverSendWhatsApp}
-                        className="w-full bg-[#0F1117] border border-[#202533] rounded-r-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#5B8DEF] font-mono"
+                        className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-r-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
                       />
                     </div>
-                    <p className="text-[9px] text-gray-400">
+                    <p className="text-[9px] text-slate-500 dark:text-slate-400">
                       {deliverJob.customerPhone
                         ? 'Job Card se mobile number auto-fill ho gaya hai. Same POS Digital Bill receipt khulega.'
                         : '10-digit number dalne par same POS Digital Bill WhatsApp receipt khulega.'}
@@ -1516,8 +1516,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2">
-                <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+              <div className="flex items-center justify-between gap-2 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2">
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={printAfterDeliver}
@@ -1535,8 +1535,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                         onClick={() => setDeliverPaperWidth(w)}
                         className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer ${
                           deliverPaperWidth === w
-                            ? 'bg-[#5B8DEF] text-[#0F1117]'
-                            : 'bg-[#171A24] text-gray-400'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white dark:bg-[#111827] text-slate-500 dark:text-slate-400'
                         }`}
                       >
                         {w}
@@ -1547,17 +1547,17 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               </div>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-[#202533] flex items-center justify-end gap-2 bg-[#131620]">
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-white dark:bg-[#111827]">
               <button
                 type="button"
                 onClick={() => setDeliverJob(null)}
-                className="px-3.5 py-2 rounded-lg bg-[#0F1117] border border-[#202533] text-xs font-semibold text-gray-300 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-[#2DD4BF] hover:bg-[#22bca9] text-[#0F1117] text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
               >
                 {deliverSendWhatsApp ? 'Confirm & Open Bill Receipt' : 'Confirm Delivery & Post Bill'}
               </button>
@@ -1575,29 +1575,29 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
           onClick={() => setPrintSlipJob(null)}
         >
           <div
-            className="w-full max-w-sm bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
+            className="w-full max-w-sm bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#202533]">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
               <div>
-                <h3 className="text-sm font-display font-bold text-white">
+                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">
                   Print Thermal Slip — {printSlipJob.jobToken}
                 </h3>
-                <p className="text-[11px] text-gray-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {printSlipJob.deviceBrand} {printSlipJob.deviceModel}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPrintSlipJob(null)}
-                className="p-1 text-gray-400 hover:text-white cursor-pointer"
+                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <X size={17} />
               </button>
             </div>
 
             <div className="p-4 space-y-2.5">
-              <div className="text-[11px] font-semibold text-gray-400">Customer Receipt Slip (Hides PIN/Lock)</div>
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Customer Receipt Slip (Hides PIN/Lock)</div>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -1605,7 +1605,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     printThermalJobSlip(printSlipJob, '58mm', 'customer', shopProfile);
                     setPrintSlipJob(null);
                   }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#5B8DEF] hover:bg-[#4c7ee0] text-[#0F1117] font-bold text-xs cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer"
                 >
                   <Printer size={14} />
                   <span>58mm Slip</span>
@@ -1616,14 +1616,14 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     printThermalJobSlip(printSlipJob, '80mm', 'customer', shopProfile);
                     setPrintSlipJob(null);
                   }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#0F1117] hover:bg-[#5B8DEF]/15 border border-[#5B8DEF]/40 text-[#8AB4FF] font-bold text-xs cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] font-bold text-xs cursor-pointer"
                 >
                   <Printer size={14} />
                   <span>80mm Slip</span>
                 </button>
               </div>
 
-              <div className="text-[11px] font-semibold text-gray-400 pt-2">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pt-2">
                 Workshop / Device Tag (Includes Lock PIN &amp; IMEI)
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1633,7 +1633,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     printThermalJobSlip(printSlipJob, '58mm', 'counter', shopProfile);
                     setPrintSlipJob(null);
                   }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] font-bold text-xs cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 font-bold text-xs cursor-pointer"
                 >
                   <Tag size={14} />
                   <span>58mm Tag</span>
@@ -1644,7 +1644,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     printThermalJobSlip(printSlipJob, '80mm', 'counter', shopProfile);
                     setPrintSlipJob(null);
                   }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#0F1117] hover:bg-white/5 border border-[#202533] text-gray-200 font-bold text-xs cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 font-bold text-xs cursor-pointer"
                 >
                   <Tag size={14} />
                   <span>80mm Tag</span>
@@ -1664,20 +1664,20 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
           onClick={() => setWaJob(null)}
         >
           <div
-            className="w-full max-w-md bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden shadow-2xl"
+            className="w-full max-w-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#202533]">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <MessageCircle size={16} className="text-emerald-400" />
-                <h3 className="text-sm font-display font-bold text-white">
+                <MessageCircle size={16} className="text-emerald-700 dark:text-emerald-400" />
+                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">
                   WhatsApp Alert — {waJob.jobToken}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setWaJob(null)}
-                className="p-1 text-gray-400 hover:text-white cursor-pointer"
+                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <X size={17} />
               </button>
@@ -1685,18 +1685,18 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
             <div className="p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="text-[11px] text-gray-400">
-                  To: <span className="text-white font-semibold">{waJob.customerName}</span>{' '}
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  To: <span className="text-slate-900 dark:text-white font-semibold">{waJob.customerName}</span>{' '}
                   {waJob.customerPhone ? `(${waJob.customerPhone})` : '(No mobile number saved)'}
                 </div>
-                <div className="inline-flex items-center bg-[#0F1117] border border-[#202533] rounded-lg p-0.5 shrink-0">
+                <div className="inline-flex items-center bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg p-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => handleWaLangSwitch('en')}
                     className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-colors cursor-pointer ${
                       waLang === 'en'
-                        ? 'bg-[#5B8DEF] text-[#0F1117]'
-                        : 'text-gray-400 hover:text-white'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     EN
@@ -1707,7 +1707,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
                       waLang === 'hi'
                         ? 'bg-orange-500 text-[#0F1117]'
-                        : 'text-gray-400 hover:text-white'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     हिंदी
@@ -1719,16 +1719,16 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                 rows={11}
                 value={waMessage}
                 onChange={(e) => setWaMessage(e.target.value)}
-                className="w-full bg-[#0F1117] border border-[#202533] focus:border-emerald-500 rounded-xl p-3 text-xs text-gray-100 outline-none resize-y leading-relaxed font-mono"
+                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-emerald-500 rounded-xl p-3 text-xs text-slate-800 dark:text-slate-100 outline-none resize-y leading-relaxed font-mono"
               />
 
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={handleCopyWaMessage}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0F1117] border border-[#202533] hover:border-gray-600 text-xs font-semibold text-gray-200 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
                 >
-                  {waCopied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  {waCopied ? <Check size={14} className="text-emerald-700 dark:text-emerald-400" /> : <Copy size={14} />}
                   <span>{waCopied ? 'Copied' : 'Copy Text'}</span>
                 </button>
 
@@ -1745,7 +1745,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     <span>Open WhatsApp</span>
                   </a>
                 ) : (
-                  <span className="text-[11px] text-amber-300">Add mobile number to open WhatsApp directly</span>
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300">Add mobile number to open WhatsApp directly</span>
                 )}
               </div>
             </div>

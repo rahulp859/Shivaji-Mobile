@@ -195,13 +195,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   if (!isCurrentAdmin) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-        <div className="w-full max-w-md bg-[#0F1117] border border-orange-500/40 rounded-3xl p-6 shadow-2xl text-center space-y-4">
-          <div className="w-12 h-12 mx-auto bg-orange-500/15 border border-orange-500/40 rounded-2xl flex items-center justify-center text-orange-400">
+        <div className="w-full max-w-md bg-slate-100/80 dark:bg-[#090D16] border border-orange-200 dark:border-orange-500/35 rounded-3xl p-6 shadow-2xl text-center space-y-4">
+          <div className="w-12 h-12 mx-auto bg-orange-50 dark:bg-orange-500/15 border border-orange-200 dark:border-orange-500/35 rounded-2xl flex items-center justify-center text-orange-700 dark:text-orange-400">
             <Lock size={22} />
           </div>
           <div>
-            <h3 className="text-base font-bold text-white">Owner / Admin Verification Required</h3>
-            <p className="text-xs text-gray-400 mt-1">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">Owner / Admin Verification Required</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Staff sessions cannot modify accounts, view recovery keys, or switch to Admin without entering the Owner PIN.
             </p>
           </div>
@@ -209,7 +209,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2 bg-[#171A24] hover:bg-[#202533] text-gray-300 text-xs font-mono rounded-xl cursor-pointer"
+              className="flex-1 py-2 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-mono rounded-xl cursor-pointer"
             >
               Close
             </button>
@@ -385,41 +385,41 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="w-full max-w-4xl max-h-[90vh] bg-[#0F1117] border border-[#202533] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[90vh] bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         
         {/* Header */}
-        <div className="px-6 py-4 bg-[#171A24]/70 border-b border-[#202533] flex items-center justify-between">
+        <div className="px-6 py-4 bg-white/95 dark:bg-[#111827]/90 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-orange-500/10 border border-orange-500/30 rounded-2xl flex items-center justify-center text-orange-400">
+            <div className="w-10 h-10 bg-orange-50 dark:bg-orange-500/15 border border-orange-200 dark:border-orange-500/35 rounded-2xl flex items-center justify-center text-orange-700 dark:text-orange-400">
               <Crown size={20} />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <span>Owner Mode Settings</span>
-                <span className="text-xs font-mono font-normal text-gray-400">(Manage Staff & Security)</span>
+                <span className="text-xs font-mono font-normal text-slate-500 dark:text-slate-400">(Manage Staff & Security)</span>
               </h2>
-              <p className="text-xs font-mono text-gray-400">
-                Verified Owner: <span className="text-orange-400 font-bold">{ownerEmail || currentUser?.name}</span>
+              <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                Verified Owner: <span className="text-orange-700 dark:text-orange-400 font-bold">{ownerEmail || currentUser?.name}</span>
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-2 text-gray-400 hover:text-white hover:bg-[#202533] rounded-full transition-colors cursor-pointer"
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-full transition-colors cursor-pointer"
           >
             <X size={18} />
           </button>
         </div>
 
         {/* Tab Navigation */}
-        <div className="px-6 pt-3 bg-[#0F1117] border-b border-[#202533] flex gap-2 overflow-x-auto">
+        <div className="px-6 pt-3 bg-slate-100/80 dark:bg-[#090D16] border-b border-slate-200 dark:border-slate-800 flex gap-2 overflow-x-auto">
           <button
             onClick={() => setActiveTab('cloud_staff')}
             className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'cloud_staff'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-gray-400 hover:text-gray-200'
+                ? 'border-orange-500 text-orange-700 dark:text-orange-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             <Mail size={14} />
@@ -430,8 +430,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             onClick={() => setActiveTab('users')}
             className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'users'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-gray-400 hover:text-gray-200'
+                ? 'border-orange-500 text-orange-700 dark:text-orange-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             <Users size={14} />
@@ -442,8 +442,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             onClick={() => setActiveTab('security')}
             className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'security'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-gray-400 hover:text-gray-200'
+                ? 'border-orange-500 text-orange-700 dark:text-orange-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             <ShieldCheck size={14} />
@@ -454,8 +454,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             onClick={() => setActiveTab('permissions')}
             className={`pb-2.5 px-4 text-xs font-mono uppercase tracking-wider font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'permissions'
-                ? 'border-orange-500 text-orange-400'
-                : 'border-transparent text-gray-400 hover:text-gray-200'
+                ? 'border-orange-500 text-orange-700 dark:text-orange-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             <Shield size={14} />
@@ -472,11 +472,11 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           {activeTab === 'cloud_staff' && (
             <div className="space-y-6">
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <ShieldCheck size={16} className="text-orange-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ShieldCheck size={16} className="text-orange-700 dark:text-orange-400" />
                   <span>Manage Staff (Zero-Trust Google Access)</span>
                 </h3>
-                <p className="text-xs text-gray-400 mt-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   Add a staff member&apos;s Name and Gmail below to grant counter access to the shared Shivaji Mobile workspace. Purchase costs, profit margins, Owner Settings, and delete buttons stay strictly hidden from Staff.
                 </p>
               </div>
@@ -484,16 +484,16 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               {/* Add Staff Form */}
               <form
                 onSubmit={handleAddCloudStaff}
-                className="bg-[#171A24] border border-orange-500/35 rounded-2xl p-4 sm:p-5 space-y-4"
+                className="bg-white dark:bg-[#111827] border border-orange-200 dark:border-orange-500/35 rounded-2xl p-4 sm:p-5 space-y-4"
               >
-                <div className="flex items-center gap-2 text-xs font-mono font-bold text-orange-400 uppercase">
+                <div className="flex items-center gap-2 text-xs font-mono font-bold text-orange-700 dark:text-orange-400 uppercase">
                   <UserPlus size={14} />
                   <span>Add Authorized Staff Gmail</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-mono uppercase text-gray-400 mb-1">
+                    <label className="block text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
                       Staff Name
                     </label>
                     <input
@@ -503,11 +503,11 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       value={staffNameInput}
                       onChange={(e) => setStaffNameInput(e.target.value)}
                       placeholder="e.g. Amit Verma"
-                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 rounded-xl px-3 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none"
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 rounded-xl px-3 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono uppercase text-gray-400 mb-1">
+                    <label className="block text-[11px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
                       Staff Gmail Address
                     </label>
                     <input
@@ -517,7 +517,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       value={staffEmailInput}
                       onChange={(e) => setStaffEmailInput(e.target.value)}
                       placeholder="e.g. staff.member@gmail.com"
-                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 rounded-xl px-3 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none font-mono"
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 rounded-xl px-3 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none font-mono"
                     />
                   </div>
                 </div>
@@ -527,14 +527,14 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                     role="alert"
                     className={`flex items-start gap-2 rounded-xl px-3 py-2.5 text-xs border ${
                       staffFeedback.type === 'ok'
-                        ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
-                        : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     {staffFeedback.type === 'ok' ? (
-                      <CheckCircle2 size={15} className="shrink-0 mt-0.5 text-emerald-400" />
+                      <CheckCircle2 size={15} className="shrink-0 mt-0.5 text-emerald-700 dark:text-emerald-400" />
                     ) : (
-                      <AlertTriangle size={15} className="shrink-0 mt-0.5 text-rose-400" />
+                      <AlertTriangle size={15} className="shrink-0 mt-0.5 text-rose-700 dark:text-rose-400" />
                     )}
                     <span>{staffFeedback.msg}</span>
                   </div>
@@ -564,17 +564,17 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               {/* Active Authorized Staff List */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-gray-300">
+                  <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                     Authorized Staff Accounts ({allowedStaff.filter((s) => s.active).length})
                   </h4>
-                  <span className="text-[10px] font-mono text-gray-500">
+                  <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
                     Firestore: allowed_staff
                   </span>
                 </div>
 
                 {allowedStaff.filter((s) => s.active).length === 0 ? (
-                  <div className="bg-[#171A24]/60 border border-dashed border-[#202533] rounded-2xl p-6 text-center">
-                    <p className="text-xs text-gray-400">
+                  <div className="bg-white/95 dark:bg-[#111827]/90 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       No staff Gmail accounts added yet. Only the Shivaji Mobile Owners can sign in right now.
                     </p>
                   </div>
@@ -585,24 +585,24 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       .map((member) => (
                         <div
                           key={member.email}
-                          className="bg-[#171A24] border border-[#202533] rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-bold text-white truncate">
+                              <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
                                 {member.name}
                               </span>
-                              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-[#5B8DEF]/15 text-[#5B8DEF] border border-[#5B8DEF]/30">
+                              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-500/40">
                                 Staff
                               </span>
-                              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/35">
                                 Active
                               </span>
                             </div>
-                            <p className="text-xs font-mono text-gray-300 mt-1 break-all">
+                            <p className="text-xs font-mono text-slate-700 dark:text-slate-300 mt-1 break-all">
                               {member.email}
                             </p>
-                            <p className="text-[10px] font-mono text-gray-500 mt-0.5">
+                            <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                               Added: {new Date(member.addedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                             </p>
                           </div>
@@ -611,7 +611,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             type="button"
                             onClick={() => handleRevokeCloudStaff(member)}
                             disabled={revokingEmail === member.email}
-                            className="shrink-0 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-mono text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                            className="shrink-0 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 font-mono text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
                           >
                             {revokingEmail === member.email ? (
                               <Loader2 size={13} className="animate-spin" />
@@ -627,8 +627,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               </div>
 
               {/* Protected Permanent Owners */}
-              <div className="bg-[#171A24]/50 border border-[#202533] rounded-2xl p-4 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase text-orange-400">
+              <div className="bg-white/95 dark:bg-[#111827]/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase text-orange-700 dark:text-orange-400">
                   <Crown size={13} />
                   <span>Permanent Owner Accounts (Protected)</span>
                 </div>
@@ -636,9 +636,9 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   {OWNER_EMAILS.map((ownerAddr) => (
                     <span
                       key={ownerAddr}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-500/10 border border-orange-500/25 text-xs font-mono text-orange-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-50 dark:bg-orange-500/15 border border-orange-200 dark:border-orange-500/35 text-xs font-mono text-orange-200"
                     >
-                      <ShieldCheck size={12} className="text-orange-400 shrink-0" />
+                      <ShieldCheck size={12} className="text-orange-700 dark:text-orange-400 shrink-0" />
                       <span>{ownerAddr}</span>
                     </span>
                   ))}
@@ -654,8 +654,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-bold text-white">Staff & Admin Accounts</h3>
-                  <p className="text-xs text-gray-400">Manage counter staff, roles, and login PINs for your store.</p>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Staff & Admin Accounts</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Manage counter staff, roles, and login PINs for your store.</p>
                 </div>
                 {!showAddForm && (
                   <button
@@ -670,16 +670,16 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 
               {/* Add User Card Form */}
               {showAddForm && (
-                <form onSubmit={handleCreateUser} className="bg-[#171A24] border border-orange-500/40 rounded-2xl p-5 space-y-4 animate-in slide-in-from-top-2 duration-200">
-                  <div className="flex items-center justify-between border-b border-[#202533] pb-3">
-                    <h4 className="text-xs font-mono font-bold text-orange-400 uppercase flex items-center gap-2">
+                <form onSubmit={handleCreateUser} className="bg-white dark:bg-[#111827] border border-orange-200 dark:border-orange-500/35 rounded-2xl p-5 space-y-4 animate-in slide-in-from-top-2 duration-200">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+                    <h4 className="text-xs font-mono font-bold text-orange-700 dark:text-orange-400 uppercase flex items-center gap-2">
                       <UserPlus size={14} />
                       <span>Create User Account</span>
                     </h4>
                     <button
                       type="button"
                       onClick={() => setShowAddForm(false)}
-                      className="text-gray-400 hover:text-white text-xs cursor-pointer"
+                      className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs cursor-pointer"
                     >
                       ✕
                     </button>
@@ -687,7 +687,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                     <div>
-                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                      <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                         Staff Name *:
                       </label>
                       <input
@@ -696,18 +696,18 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                         value={newUserName}
                         onChange={e => setNewUserName(e.target.value)}
                         placeholder="e.g. Rahul (Counter)"
-                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none"
+                        className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                      <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                         Role *:
                       </label>
                       <select
                         value={newUserRole}
                         onChange={e => setNewUserRole(e.target.value as UserRole)}
-                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none cursor-pointer"
+                        className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs outline-none cursor-pointer"
                       >
                         <option value="staff">👤 Staff (Counter Boy - Secret Cost Price)</option>
                         <option value="admin">👑 Admin (Shop Owner - Full Access)</option>
@@ -715,7 +715,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                      <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                         4-Digit Login PIN *:
                       </label>
                       <input
@@ -725,12 +725,12 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                         value={newUserPin}
                         onChange={e => setNewUserPin(e.target.value.replace(/\D/g, ''))}
                         placeholder="0000"
-                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs font-mono outline-none tracking-widest"
+                        className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs font-mono outline-none tracking-widest"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                      <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                         Mobile Number (Optional):
                       </label>
                       <input
@@ -738,23 +738,23 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                         value={newUserPhone}
                         onChange={e => setNewUserPhone(e.target.value)}
                         placeholder="98XXXXXXXX"
-                        className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs font-mono outline-none"
+                        className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs font-mono outline-none"
                       />
                     </div>
                   </div>
 
                   {addError && (
-                    <p className="text-xs text-rose-400 font-mono">{addError}</p>
+                    <p className="text-xs text-rose-700 dark:text-rose-400 font-mono">{addError}</p>
                   )}
                   {addSuccess && (
-                    <p className="text-xs text-emerald-400 font-mono">{addSuccess}</p>
+                    <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono">{addSuccess}</p>
                   )}
 
                   <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
                       onClick={() => setShowAddForm(false)}
-                      className="px-3.5 py-1.5 bg-[#0F1117] hover:bg-[#202533] text-gray-300 text-xs rounded-xl cursor-pointer"
+                      className="px-3.5 py-1.5 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs rounded-xl cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -771,8 +771,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               {actionFeedback && (
                 <div className={`p-2.5 rounded-xl text-xs font-mono border ${
                   actionFeedback.type === 'ok'
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
                 }`}>
                   {actionFeedback.msg}
                 </div>
@@ -790,62 +790,62 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       key={u.id}
                       className={`p-4 rounded-2xl border transition-all ${
                         isCurrent
-                          ? 'bg-[#171A24] border-orange-500/80 shadow-[0_0_20px_rgba(249,115,22,0.15)]'
-                          : 'bg-[#171A24]/60 border-[#202533]'
+                          ? 'bg-white dark:bg-[#111827] border-orange-500/80 shadow-[0_0_20px_rgba(249,115,22,0.15)]'
+                          : 'bg-white/95 dark:bg-[#111827]/90 border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       {isEditing ? (
                         <div className="space-y-3">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-mono font-bold text-orange-400">Edit User: {u.name}</span>
-                            <button onClick={() => setEditingUserId(null)} className="text-gray-400 hover:text-white text-xs">✕</button>
+                            <span className="text-xs font-mono font-bold text-orange-700 dark:text-orange-400">Edit User: {u.name}</span>
+                            <button onClick={() => setEditingUserId(null)} className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white text-xs">✕</button>
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="text-[10px] font-mono text-gray-400">Name:</label>
+                              <label className="text-[10px] font-mono text-slate-500 dark:text-slate-400">Name:</label>
                               <input
                                 type="text"
                                 value={editName}
                                 onChange={e => setEditName(e.target.value)}
-                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs"
+                                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white px-2 py-1 rounded text-xs"
                               />
                             </div>
                             <div>
-                              <label className="text-[10px] font-mono text-gray-400">New PIN (optional):</label>
+                              <label className="text-[10px] font-mono text-slate-500 dark:text-slate-400">New PIN (optional):</label>
                               <input
                                 type="password"
                                 maxLength={6}
                                 value={editPin}
                                 placeholder="Leave blank to keep"
                                 onChange={e => setEditPin(e.target.value.replace(/\D/g, ''))}
-                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs font-mono"
+                                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white px-2 py-1 rounded text-xs font-mono"
                               />
                             </div>
                             <div>
-                              <label className="text-[10px] font-mono text-gray-400">Role:</label>
+                              <label className="text-[10px] font-mono text-slate-500 dark:text-slate-400">Role:</label>
                               <select
                                 value={editRole}
                                 onChange={e => setEditRole(e.target.value as UserRole)}
-                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs"
+                                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white px-2 py-1 rounded text-xs"
                               >
                                 <option value="staff">Staff</option>
                                 <option value="admin">Admin</option>
                               </select>
                             </div>
                             <div>
-                              <label className="text-[10px] font-mono text-gray-400">Phone:</label>
+                              <label className="text-[10px] font-mono text-slate-500 dark:text-slate-400">Phone:</label>
                               <input
                                 type="tel"
                                 value={editPhone}
                                 onChange={e => setEditPhone(e.target.value)}
-                                className="w-full bg-[#0F1117] border border-[#202533] text-white px-2 py-1 rounded text-xs font-mono"
+                                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white px-2 py-1 rounded text-xs font-mono"
                               />
                             </div>
                           </div>
                           <div className="flex justify-end gap-2">
                             <button
                               onClick={() => setEditingUserId(null)}
-                              className="px-2.5 py-1 text-xs bg-[#0F1117] text-gray-300 rounded cursor-pointer"
+                              className="px-2.5 py-1 text-xs bg-slate-100/80 dark:bg-[#090D16] text-slate-700 dark:text-slate-300 rounded cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -863,21 +863,21 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             <div className="flex items-center gap-2.5">
                               <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm ${
                                 isAdmin 
-                                  ? 'bg-orange-500/20 text-orange-400 border border-orange-500/40' 
-                                  : 'bg-[#5B8DEF]/20 text-[#5B8DEF] border border-[#5B8DEF]/40'
+                                  ? 'bg-orange-50 dark:bg-orange-500/15 text-orange-700 dark:text-orange-400 border border-orange-200 dark:border-orange-500/35' 
+                                  : 'bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-500/40'
                               }`}>
                                 {isAdmin ? '👑' : '👤'}
                               </div>
                               <div>
-                                <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                                <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
                                   <span>{u.name}</span>
                                   {isCurrent && (
-                                    <span className="text-[9px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 px-1.5 py-0.2 rounded-full">
+                                    <span className="text-[9px] font-mono bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/35 px-1.5 py-0.2 rounded-full">
                                       Active
                                     </span>
                                   )}
                                 </h4>
-                                <p className="text-[10px] font-mono text-gray-400">
+                                <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
                                   {isAdmin ? 'ADMIN / OWNER' : 'STAFF / CASHIER'} • PIN: ••••
                                 </p>
                               </div>
@@ -886,7 +886,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             <div className="flex items-center gap-1">
                               <button
                                 onClick={() => handleStartEdit(u)}
-                                className="p-1.5 text-gray-400 hover:text-white hover:bg-[#202533] rounded-lg transition-colors cursor-pointer"
+                                className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                                 title="Edit User"
                               >
                                 <Edit3 size={13} />
@@ -899,7 +899,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                                   setResetNewPin('');
                                   setResetStatus(null);
                                 }}
-                                className="p-1.5 text-orange-400 hover:text-orange-300 hover:bg-orange-500/10 rounded-lg transition-colors cursor-pointer"
+                                className="p-1.5 text-orange-700 dark:text-orange-400 hover:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-500/25 rounded-lg transition-colors cursor-pointer"
                                 title="Reset PIN"
                               >
                                 <Key size={13} />
@@ -907,7 +907,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                               {users.length > 1 && (
                                 <button
                                   onClick={() => handleDelete(u.id, u.name)}
-                                  className="p-1.5 text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+                                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/25 rounded-lg transition-colors cursor-pointer"
                                   title="Delete User"
                                 >
                                   <Trash2 size={13} />
@@ -916,14 +916,14 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-between pt-2 border-t border-[#202533]/80 text-[11px] font-mono">
-                            <span className="text-gray-400">
+                          <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] font-mono">
+                            <span className="text-slate-500 dark:text-slate-400">
                               {u.phone ? `📞 ${u.phone}` : 'No phone registered'}
                             </span>
                             {!isCurrent && (
                               <button
                                 onClick={() => handleSwitchUser(u)}
-                                className="text-orange-400 hover:text-orange-300 hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                                className="text-orange-700 dark:text-orange-400 hover:text-orange-300 hover:underline font-bold flex items-center gap-1 cursor-pointer"
                               >
                                 <span>Switch Login ➔</span>
                               </button>
@@ -944,28 +944,28 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           {activeTab === 'security' && (
             <div className="space-y-6">
               <div>
-                <h3 className="text-sm font-bold text-white">Password Reset & Shop Security Settings</h3>
-                <p className="text-xs text-gray-400">If you or your staff ever forget your PIN, you can reset it instantly with these recovery tools.</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Password Reset & Shop Security Settings</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">If you or your staff ever forget your PIN, you can reset it instantly with these recovery tools.</p>
               </div>
 
               {/* Per-Device Recovery Key Banner */}
-              <div className="bg-gradient-to-r from-orange-500/15 via-[#171A24] to-[#171A24] border border-orange-500/40 rounded-2xl p-5 space-y-3">
+              <div className="bg-gradient-to-r from-orange-500/15 via-[#171A24] to-[#171A24] border border-orange-200 dark:border-orange-500/35 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck size={18} className="text-orange-400" />
-                    <span className="text-xs font-mono font-bold text-orange-400 uppercase">
+                    <ShieldCheck size={18} className="text-orange-700 dark:text-orange-400" />
+                    <span className="text-xs font-mono font-bold text-orange-700 dark:text-orange-400 uppercase">
                       Unique Device Recovery Key
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">
+                  <span className="text-[10px] font-mono bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/35 px-2 py-0.5 rounded-full font-bold">
                     PER-DEVICE • HASHED
                   </span>
                 </div>
-                <p className="text-xs text-gray-300 leading-relaxed">
+                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                   This unique key was randomly generated for this device (never hardcoded in app source). Write it down offline for emergency PIN resets:
                 </p>
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] p-3 rounded-xl">
-                  <code className="text-sm font-mono font-bold text-orange-400 select-all">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-3 rounded-xl">
+                  <code className="text-sm font-mono font-bold text-orange-700 dark:text-orange-400 select-all">
                     {showRecoveryKey
                       ? (securityConfig.deviceRecoveryKeyPreview || 'Regenerate to view new key')
                       : 'SHV-••••-••••-••••'}
@@ -974,7 +974,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowRecoveryKey(prev => !prev)}
-                      className="flex items-center gap-1 text-xs font-mono bg-[#171A24] hover:bg-[#202533] px-2.5 py-1.5 rounded-lg text-gray-200 transition-colors cursor-pointer"
+                      className="flex items-center gap-1 text-xs font-mono bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 px-2.5 py-1.5 rounded-lg text-slate-800 dark:text-slate-100 transition-colors cursor-pointer"
                     >
                       {showRecoveryKey ? <EyeOff size={13} /> : <Eye size={13} />}
                       <span>{showRecoveryKey ? 'Hide' : 'Reveal'}</span>
@@ -982,15 +982,15 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                     <button
                       type="button"
                       onClick={handleCopyMasterKey}
-                      className="flex items-center gap-1 text-xs font-mono bg-[#171A24] hover:bg-[#202533] px-2.5 py-1.5 rounded-lg text-white transition-colors cursor-pointer"
+                      className="flex items-center gap-1 text-xs font-mono bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 px-2.5 py-1.5 rounded-lg text-slate-900 dark:text-white transition-colors cursor-pointer"
                     >
-                      {copiedKey ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                      {copiedKey ? <Check size={13} className="text-emerald-700 dark:text-emerald-400" /> : <Copy size={13} />}
                       <span>{copiedKey ? 'Copied!' : 'Copy'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleRegenerateRecoveryKey}
-                      className="flex items-center gap-1 text-xs font-mono bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/30 px-2.5 py-1.5 rounded-lg text-orange-300 transition-colors cursor-pointer"
+                      className="flex items-center gap-1 text-xs font-mono bg-orange-50 dark:bg-orange-500/15 hover:bg-orange-100 dark:hover:bg-orange-500/25 border border-orange-200 dark:border-orange-500/35 px-2.5 py-1.5 rounded-lg text-orange-700 dark:text-orange-300 transition-colors cursor-pointer"
                       title="Generate a brand new random recovery key"
                     >
                       <RefreshCw size={12} />
@@ -1001,15 +1001,15 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
               </div>
 
               {/* Security Question & Auto Lock Form */}
-              <form onSubmit={handleSaveSecurity} className="bg-[#171A24] border border-[#202533] rounded-2xl p-5 space-y-5">
-                <h4 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-2">
-                  <Key size={14} className="text-orange-400" />
+              <form onSubmit={handleSaveSecurity} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5">
+                <h4 className="text-xs font-mono font-bold text-slate-900 dark:text-white uppercase flex items-center gap-2">
+                  <Key size={14} className="text-orange-700 dark:text-orange-400" />
                   <span>Security Question & Lock Timeout Configuration</span>
                 </h4>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                    <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                       Security Question:
                     </label>
                     <input
@@ -1018,12 +1018,12 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       value={secQuestion}
                       onChange={e => setSecQuestion(e.target.value)}
                       placeholder="e.g. What is your shop's founding year?"
-                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none"
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs outline-none"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                    <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                       New Security Answer (Leave blank to keep current):
                     </label>
                     <input
@@ -1031,20 +1031,20 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       value={secAnswer}
                       onChange={e => setSecAnswer(e.target.value)}
                       placeholder="Enter new secret answer..."
-                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none"
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#202533]">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-200 dark:border-slate-800">
                   <div>
-                    <label className="text-[11px] font-mono text-gray-400 block mb-1">
+                    <label className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                       Auto-Lock Timeout on Inactivity:
                     </label>
                     <select
                       value={autoLockMin}
                       onChange={e => setAutoLockMin(Number(e.target.value))}
-                      className="w-full bg-[#0F1117] border border-[#202533] focus:border-orange-500 text-white px-3 py-2 rounded-xl text-xs outline-none cursor-pointer"
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-orange-500 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs outline-none cursor-pointer"
                     >
                       <option value={0}>❌ Never Auto-Lock</option>
                       <option value={2}>⏱️ Lock after 2 minutes</option>
@@ -1055,12 +1055,12 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   </div>
 
                   <div className="flex items-center pt-5">
-                    <label className="flex items-center gap-2.5 cursor-pointer text-xs text-gray-300">
+                    <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
                       <input
                         type="checkbox"
                         checked={requireOnStart}
                         onChange={e => setRequireOnStart(e.target.checked)}
-                        className="w-4 h-4 rounded text-orange-500 bg-[#0F1117] border-[#202533]"
+                        className="w-4 h-4 rounded text-orange-500 bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800"
                       />
                       <span>Require PIN on software startup (Lock on Startup)</span>
                     </label>
@@ -1068,7 +1068,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 </div>
 
                 {secSavedMessage && (
-                  <p className="text-xs text-emerald-400 font-mono">{secSavedMessage}</p>
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono">{secSavedMessage}</p>
                 )}
 
                 <div className="flex justify-end pt-2">
@@ -1090,54 +1090,54 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
           {activeTab === 'permissions' && (
             <div className="space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-white">Role & Permissions Matrix</h3>
-                <p className="text-xs text-gray-400">Clear breakdown of permissions between Owner and Counter Staff:</p>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Role & Permissions Matrix</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Clear breakdown of permissions between Owner and Counter Staff:</p>
               </div>
 
-              <div className="bg-[#171A24] border border-[#202533] rounded-2xl overflow-hidden">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#0F1117] text-gray-400 font-mono uppercase text-[10px] border-b border-[#202533]">
+                  <thead className="bg-slate-100/80 dark:bg-[#090D16] text-slate-500 dark:text-slate-400 font-mono uppercase text-[10px] border-b border-slate-200 dark:border-slate-800">
                     <tr>
                       <th className="p-3.5">Feature / Operation</th>
-                      <th className="p-3.5 text-center text-orange-400 font-bold">👑 Admin (Shop Owner)</th>
-                      <th className="p-3.5 text-center text-[#5B8DEF] font-bold">👤 Staff (Counter Boy)</th>
+                      <th className="p-3.5 text-center text-orange-700 dark:text-orange-400 font-bold">👑 Admin (Shop Owner)</th>
+                      <th className="p-3.5 text-center text-blue-600 dark:text-blue-400 font-bold">👤 Staff (Counter Boy)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#202533] text-gray-300">
-                    <tr className="hover:bg-[#202533]/40">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
+                    <tr className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                       <td className="p-3 font-medium">POS Billing & Receipt Printing</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Full Access</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Full Access</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">✅ Full Access</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">✅ Full Access</td>
                     </tr>
-                    <tr className="hover:bg-[#202533]/40">
+                    <tr className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                       <td className="p-3 font-medium">Stock Checking & Quantity View</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Visible</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Visible</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">✅ Visible</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">✅ Visible</td>
                     </tr>
-                    <tr className="hover:bg-[#202533]/40">
+                    <tr className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                       <td className="p-3 font-medium">Purchase Cost Price & Margins</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">👁️ Full Visibility</td>
-                      <td className="p-3 text-center text-rose-400 font-bold">🔒 Hidden & Locked</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">👁️ Full Visibility</td>
+                      <td className="p-3 text-center text-rose-700 dark:text-rose-400 font-bold">🔒 Hidden & Locked</td>
                     </tr>
-                    <tr className="hover:bg-[#202533]/40">
+                    <tr className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                       <td className="p-3 font-medium">Daily / Monthly Net Profit Analytics</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">👁️ Full Visibility</td>
-                      <td className="p-3 text-center text-rose-400 font-bold">🔒 Hidden & Locked</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">👁️ Full Visibility</td>
+                      <td className="p-3 text-center text-rose-700 dark:text-rose-400 font-bold">🔒 Hidden & Locked</td>
                     </tr>
-                    <tr className="hover:bg-[#202533]/40">
+                    <tr className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                       <td className="p-3 font-medium">FRP / Flashing Police Register Entry</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Full Access</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Add Entry Only</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">✅ Full Access</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">✅ Add Entry Only</td>
                     </tr>
-                    <tr className="hover:bg-[#202533]/40">
+                    <tr className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                       <td className="p-3 font-medium">Delete Old Invoices, Stock or Police Records</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">✅ Allowed</td>
-                      <td className="p-3 text-center text-rose-400 font-bold">❌ Restricted (Locked)</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">✅ Allowed</td>
+                      <td className="p-3 text-center text-rose-700 dark:text-rose-400 font-bold">❌ Restricted (Locked)</td>
                     </tr>
-                    <tr className="hover:bg-[#202533]/40">
+                    <tr className="hover:bg-slate-100 dark:hover:bg-slate-800/60">
                       <td className="p-3 font-medium">Database Backup, Restore & Full Reset</td>
-                      <td className="p-3 text-center text-emerald-400 font-bold">💾 Full Access</td>
-                      <td className="p-3 text-center text-rose-400 font-bold">❌ No Access</td>
+                      <td className="p-3 text-center text-emerald-700 dark:text-emerald-400 font-bold">💾 Full Access</td>
+                      <td className="p-3 text-center text-rose-700 dark:text-rose-400 font-bold">❌ No Access</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1147,13 +1147,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 bg-[#171A24]/70 border-t border-[#202533] flex items-center justify-between">
-          <span className="text-[11px] font-mono text-gray-400">
+        <div className="px-6 py-3 bg-white/95 dark:bg-[#111827]/90 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
             🔒 Local Hardware Security Engine
           </span>
           <button
             onClick={onClose}
-            className="px-4 py-1.5 bg-[#202533] hover:bg-[#2A3144] text-white text-xs font-mono rounded-xl transition-colors cursor-pointer"
+            className="px-4 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-[#2A3144] text-slate-900 dark:text-white text-xs font-mono rounded-xl transition-colors cursor-pointer"
           >
             Close
           </button>
@@ -1163,17 +1163,17 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       {/* Quick Reset Modal */}
       {showQuickResetModal && resetTargetUser && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="w-full max-w-sm bg-[#0F1117] border border-orange-500/40 rounded-3xl p-6 shadow-2xl">
-            <h4 className="text-sm font-bold text-white mb-1">
+          <div className="w-full max-w-sm bg-slate-100/80 dark:bg-[#090D16] border border-orange-200 dark:border-orange-500/35 rounded-3xl p-6 shadow-2xl">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
               Reset PIN: {resetTargetUser.name}
             </h4>
-            <p className="text-xs font-mono text-gray-400 mb-4">
+            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mb-4">
               Enter Master Key or Security Answer:
             </p>
 
             <form onSubmit={handleExecuteQuickReset} className="space-y-3">
               <div>
-                <label className="text-[10px] font-mono text-gray-400 block mb-1">
+                <label className="text-[10px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                   Master Key / Security Answer:
                 </label>
                 <input
@@ -1182,12 +1182,12 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   value={resetKeyOrAnswer}
                   onChange={e => setResetKeyOrAnswer(e.target.value)}
                   placeholder="Master Key or Answer..."
-                  className="w-full bg-[#171A24] border border-[#202533] text-white px-3 py-2 rounded-xl text-xs outline-none"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[10px] font-mono text-gray-400 block mb-1">
+                <label className="text-[10px] font-mono text-slate-500 dark:text-slate-400 block mb-1">
                   New 4-Digit PIN:
                 </label>
                 <input
@@ -1197,12 +1197,12 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   value={resetNewPin}
                   onChange={e => setResetNewPin(e.target.value.replace(/\D/g, ''))}
                   placeholder="1234"
-                  className="w-full bg-[#171A24] border border-[#202533] text-white px-3 py-2 rounded-xl text-xs font-mono outline-none tracking-widest"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white px-3 py-2 rounded-xl text-xs font-mono outline-none tracking-widest"
                 />
               </div>
 
               {resetStatus && (
-                <p className={`text-xs font-mono ${resetStatus.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                <p className={`text-xs font-mono ${resetStatus.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
                   {resetStatus.msg}
                 </p>
               )}
@@ -1211,7 +1211,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowQuickResetModal(false)}
-                  className="px-3 py-1.5 bg-[#171A24] text-gray-300 text-xs rounded-xl cursor-pointer"
+                  className="px-3 py-1.5 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-300 text-xs rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>

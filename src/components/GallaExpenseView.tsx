@@ -344,27 +344,27 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
         <div
           className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-medium ${
             feedback.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
           }`}
         >
           <div className="flex items-center gap-2">
             {feedback.type === 'success' ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
             <span>{feedback.text}</span>
           </div>
-          <button type="button" onClick={() => setFeedback(null)} className="text-gray-400 hover:text-white cursor-pointer">
+          <button type="button" onClick={() => setFeedback(null)} className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer">
             <X size={14} />
           </button>
         </div>
       )}
 
       {/* Date Navigation Bar */}
-      <div className="bg-[#171A24] border border-[#202533] rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
-          <Calendar size={16} className="text-[#5B8DEF] shrink-0" />
+          <Calendar size={16} className="text-blue-600 dark:text-blue-400 shrink-0" />
           <div>
-            <div className="text-sm font-bold text-white">{formatDisplayDate(selectedDateKey)}</div>
-            <div className="text-[11px] text-gray-400">
+            <div className="text-sm font-bold text-slate-900 dark:text-white">{formatDisplayDate(selectedDateKey)}</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
               {existingClosing
                 ? `Closed by ${existingClosing.closedBy || 'Owner'} · Reconciled`
                 : selectedDateKey === todayKey
@@ -378,7 +378,7 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
           <button
             type="button"
             onClick={() => setSelectedDateKey((d) => shiftDateKey(d, -1))}
-            className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-lg text-gray-300 hover:text-white cursor-pointer"
+            className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             title="Previous day"
           >
             <ChevronLeft size={14} />
@@ -387,12 +387,12 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
             type="date"
             value={selectedDateKey}
             onChange={(e) => e.target.value && setSelectedDateKey(e.target.value)}
-            className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-[#5B8DEF]"
+            className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
           />
           <button
             type="button"
             onClick={() => setSelectedDateKey((d) => shiftDateKey(d, 1))}
-            className="p-2 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-lg text-gray-300 hover:text-white cursor-pointer"
+            className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             title="Next day"
           >
             <ChevronRight size={14} />
@@ -401,7 +401,7 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
             <button
               type="button"
               onClick={() => setSelectedDateKey(todayKey)}
-              className="px-2.5 py-1.5 bg-[#5B8DEF]/15 border border-[#5B8DEF]/40 text-[#5B8DEF] text-xs font-semibold rounded-lg cursor-pointer"
+              className="px-2.5 py-1.5 bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 text-xs font-semibold rounded-lg cursor-pointer"
             >
               Today
             </button>
@@ -413,13 +413,13 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* LEFT COLUMN (7 cols): DAILY GALLA CASH DRAWER RECONCILIATION */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="bg-[#171A24] border border-[#202533] rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#202533] flex items-center justify-between gap-2">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Banknote size={16} className="text-emerald-400" />
-                <h3 className="text-sm font-bold text-white">Daily Galla Cash Reconciliation</h3>
+                <Banknote size={16} className="text-emerald-700 dark:text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Daily Galla Cash Reconciliation</h3>
               </div>
-              <span className="text-[11px] font-mono text-gray-400">
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 {dayMetrics.totalBills} POS bills
               </span>
             </div>
@@ -428,64 +428,64 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
               {/* Cash Flow Formula Breakdown */}
               <div className="space-y-2.5 text-xs">
                 {/* Opening Cash Row */}
-                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-[#202533]/80">
+                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-200 dark:border-slate-800">
                   <div>
-                    <div className="font-medium text-gray-200">Opening Cash in Drawer</div>
-                    <div className="text-[11px] text-gray-500">
+                    <div className="font-medium text-slate-800 dark:text-slate-100">Opening Cash in Drawer</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
                       Subah ka cash {previousClosingCash > 0 ? `(Prev close: ₹${previousClosingCash.toLocaleString('en-IN')})` : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-gray-500 font-mono">₹</span>
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">₹</span>
                     <input
                       type="number"
                       min="0"
                       step="1"
                       value={openingCashInput}
                       onChange={(e) => setOpeningCashInput(e.target.value)}
-                      className="w-28 bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-right font-mono font-bold tabular-nums text-white focus:outline-none focus:border-[#5B8DEF]"
+                      className="w-28 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                     />
                   </div>
                 </div>
 
                 {/* Auto-Calculated Cash Inflows & Outflows */}
                 <div className="flex items-center justify-between py-1">
-                  <span className="text-gray-300">+ Cash Sales (POS &amp; Repair Balance)</span>
-                  <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                  <span className="text-slate-700 dark:text-slate-300">+ Cash Sales (POS &amp; Repair Balance)</span>
+                  <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                     +₹{dayMetrics.posCashSales.toLocaleString('en-IN')}
                   </span>
                 </div>
 
                 {dayMetrics.repairAdvanceCash > 0 && (
                   <div className="flex items-center justify-between py-1">
-                    <span className="text-gray-300">+ Repair Job Advances (Cash)</span>
-                    <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                    <span className="text-slate-700 dark:text-slate-300">+ Repair Job Advances (Cash)</span>
+                    <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                       +₹{dayMetrics.repairAdvanceCash.toLocaleString('en-IN')}
                     </span>
                   </div>
                 )}
 
                 <div className="flex items-center justify-between py-1">
-                  <span className="text-gray-300">+ Khata Cash Collected (Udhaar Wasooli)</span>
-                  <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                  <span className="text-slate-700 dark:text-slate-300">+ Khata Cash Collected (Udhaar Wasooli)</span>
+                  <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                     +₹{dayMetrics.khataCashIn.toLocaleString('en-IN')}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between py-1 border-b border-[#202533]/80 pb-2.5">
-                  <span className="text-gray-300">- Cash Expenses (Dukaan Kharcha)</span>
-                  <span className="font-mono font-semibold tabular-nums text-rose-400">
+                <div className="flex items-center justify-between py-1 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                  <span className="text-slate-700 dark:text-slate-300">- Cash Expenses (Dukaan Kharcha)</span>
+                  <span className="font-mono font-semibold tabular-nums text-rose-700 dark:text-rose-400">
                     -₹{dayMetrics.cashExpenses.toLocaleString('en-IN')}
                   </span>
                 </div>
 
                 {/* Expected Drawer Total */}
-                <div className="flex items-center justify-between py-2 bg-[#0F1117] border border-[#202533] rounded-lg px-3">
+                <div className="flex items-center justify-between py-2 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3">
                   <div>
-                    <div className="text-xs font-semibold text-white">Expected Cash in Galla</div>
-                    <div className="text-[10px] text-gray-500">Opening + Cash Sales + Cash Wasooli - Cash Kharcha</div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-white">Expected Cash in Galla</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Opening + Cash Sales + Cash Wasooli - Cash Kharcha</div>
                   </div>
-                  <div className="text-lg font-bold font-mono tabular-nums text-[#2DD4BF]">
+                  <div className="text-lg font-bold font-mono tabular-nums text-teal-700 dark:text-teal-300">
                     ₹{dayMetrics.expectedCashInDrawer.toLocaleString('en-IN')}
                   </div>
                 </div>
@@ -494,13 +494,13 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
               {/* Physical Cash Counted + Denomination Calculator */}
               <div className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-gray-200">
+                  <label className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                     Actual Physical Cash Counted (₹)
                   </label>
                   <button
                     type="button"
                     onClick={() => setShowNoteCounter((v) => !v)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 bg-[#0F1117] hover:bg-[#202533] border border-[#202533] rounded-lg text-[11px] font-medium text-[#5B8DEF] cursor-pointer"
+                    className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-[11px] font-medium text-blue-600 dark:text-blue-400 cursor-pointer"
                   >
                     <Calculator size={13} />
                     <span>{showNoteCounter ? 'Hide Note Counter' : 'Count Notes (₹500/200/100)'}</span>
@@ -508,13 +508,13 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                 </div>
 
                 {showNoteCounter && (
-                  <div className="bg-[#0F1117] border border-[#202533] rounded-xl p-3 space-y-2.5">
+                  <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2.5">
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {DENOMINATIONS.map((note) => {
                         const count = parseInt(noteCounts[note] || '0', 10) || 0;
                         return (
-                          <div key={note} className="flex items-center justify-between gap-1.5 bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1.5">
-                            <span className="text-xs font-mono font-bold text-gray-300">₹{note} ×</span>
+                          <div key={note} className="flex items-center justify-between gap-1.5 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1.5">
+                            <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300">₹{note} ×</span>
                             <input
                               type="number"
                               min="0"
@@ -523,9 +523,9 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                                 setNoteCounts((prev) => ({ ...prev, [note]: e.target.value }))
                               }
                               placeholder="0"
-                              className="w-14 bg-[#0F1117] border border-[#202533] rounded px-1.5 py-0.5 text-right text-xs font-mono text-white focus:outline-none focus:border-[#5B8DEF]"
+                              className="w-14 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded px-1.5 py-0.5 text-right text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                             />
-                            <span className="text-[10px] font-mono tabular-nums text-gray-500 min-w-[36px] text-right">
+                            <span className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 min-w-[36px] text-right">
                               {(note * count).toLocaleString('en-IN')}
                             </span>
                           </div>
@@ -535,21 +535,21 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
 
                     <div className="flex items-center justify-between gap-2 pt-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-gray-400">Coins / Loose ₹</span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">Coins / Loose ₹</span>
                         <input
                           type="number"
                           min="0"
                           value={coinsAmount}
                           onChange={(e) => setCoinsAmount(e.target.value)}
                           placeholder="0"
-                          className="w-24 bg-[#171A24] border border-[#202533] rounded-lg px-2 py-1 text-right text-xs font-mono text-white focus:outline-none focus:border-[#5B8DEF]"
+                          className="w-24 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-right text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                         />
                       </div>
 
                       <button
                         type="button"
                         onClick={applyDenominationTotal}
-                        className="px-3 py-1.5 bg-[#5B8DEF] hover:bg-[#4A7CE0] text-[#0F1117] text-xs font-bold rounded-lg cursor-pointer font-mono tabular-nums"
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg cursor-pointer font-mono tabular-nums"
                       >
                         Apply ₹{denominationTotal.toLocaleString('en-IN')}
                       </button>
@@ -559,7 +559,7 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-mono text-sm">₹</span>
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 font-mono text-sm">₹</span>
                     <input
                       type="number"
                       min="0"
@@ -567,7 +567,7 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                       value={actualCashInput}
                       onChange={(e) => setActualCashInput(e.target.value)}
                       placeholder={String(dayMetrics.expectedCashInDrawer)}
-                      className="w-full bg-[#0F1117] border border-[#202533] rounded-lg pl-7 pr-3 py-2.5 text-base font-mono font-bold tabular-nums text-white focus:outline-none focus:border-[#5B8DEF]"
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg pl-7 pr-3 py-2.5 text-base font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                     />
                   </div>
 
@@ -575,10 +575,10 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                   <div
                     className={`px-3 py-2 rounded-lg border flex items-center justify-between text-xs ${
                       dayMetrics.difference === 0
-                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
                         : dayMetrics.difference > 0
-                        ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
-                        : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                        ? 'bg-sky-50 dark:bg-sky-500/15 border-sky-200 dark:border-sky-500/35 text-sky-700 dark:text-sky-300'
+                        : 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     <span className="font-semibold">
@@ -599,57 +599,57 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                   value={closingNotes}
                   onChange={(e) => setClosingNotes(e.target.value)}
                   placeholder="Closing note (e.g. ₹2,000 owner withdrawal or bank deposit)"
-                  className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#5B8DEF]"
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                 />
               </div>
 
               {/* Online / UPI & Credit Side Summary */}
-              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#202533]">
-                <div className="bg-[#0F1117] border border-[#202533] rounded-lg p-2.5">
-                  <div className="flex items-center gap-1 text-[10px] text-gray-400">
-                    <Smartphone size={11} className="text-[#5B8DEF]" />
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                  <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                    <Smartphone size={11} className="text-blue-600 dark:text-blue-400" />
                     <span>UPI / Bank In</span>
                   </div>
-                  <div className="mt-0.5 text-sm font-bold font-mono tabular-nums text-white">
+                  <div className="mt-0.5 text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                     ₹{(dayMetrics.upiSales + dayMetrics.khataUpiIn).toLocaleString('en-IN')}
                   </div>
-                  <div className="text-[10px] text-gray-500">
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
                     Net: ₹{dayMetrics.netDigitalInflow.toLocaleString('en-IN')}
                   </div>
                 </div>
 
-                <div className="bg-[#0F1117] border border-[#202533] rounded-lg p-2.5">
-                  <div className="flex items-center gap-1 text-[10px] text-gray-400">
-                    <Wallet size={11} className="text-amber-400" />
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                  <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                    <Wallet size={11} className="text-amber-700 dark:text-amber-400" />
                     <span>Credit Sales</span>
                   </div>
-                  <div className="mt-0.5 text-sm font-bold font-mono tabular-nums text-amber-300">
+                  <div className="mt-0.5 text-sm font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
                     ₹{dayMetrics.creditSales.toLocaleString('en-IN')}
                   </div>
-                  <div className="text-[10px] text-gray-500">Billed on Udhaar</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">Billed on Udhaar</div>
                 </div>
 
-                <div className="bg-[#0F1117] border border-[#202533] rounded-lg p-2.5">
-                  <div className="flex items-center gap-1 text-[10px] text-gray-400">
-                    <Receipt size={11} className="text-rose-400" />
+                <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg p-2.5">
+                  <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                    <Receipt size={11} className="text-rose-700 dark:text-rose-400" />
                     <span>Online Kharcha</span>
                   </div>
-                  <div className="mt-0.5 text-sm font-bold font-mono tabular-nums text-rose-400">
+                  <div className="mt-0.5 text-sm font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400">
                     ₹{dayMetrics.upiExpenses.toLocaleString('en-IN')}
                   </div>
-                  <div className="text-[10px] text-gray-500">UPI/Bank paid</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">UPI/Bank paid</div>
                 </div>
               </div>
 
               {/* Save / Close Button */}
               <div className="flex items-center justify-between gap-2 pt-1">
                 {!isAdmin ? (
-                  <div className="flex items-center gap-1.5 text-[11px] text-amber-300">
+                  <div className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300">
                     <Lock size={13} />
                     <span>Switch to Owner PIN to finalize Galla Closing</span>
                   </div>
                 ) : (
-                  <span className="text-[11px] text-gray-500">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
                     Saved closing becomes next morning's suggested opening cash.
                   </span>
                 )}
@@ -659,8 +659,8 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                   disabled={!isAdmin}
                   className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                     isAdmin
-                      ? 'bg-[#2DD4BF] hover:bg-[#22c3ae] text-[#0F1117] cursor-pointer'
-                      : 'bg-[#202533] text-gray-500 cursor-not-allowed'
+                      ? 'bg-teal-600 hover:bg-teal-700 text-white cursor-pointer'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
                   }`}
                 >
                   <Save size={14} />
@@ -671,19 +671,19 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
           </div>
 
           {/* Past Galla Closings History */}
-          <div className="bg-[#171A24] border border-[#202533] rounded-xl overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-[#202533] flex items-center justify-between">
-              <h4 className="text-xs font-bold text-white">Recent Galla Closings ({gallaClosings.length})</h4>
-              <span className="text-[11px] text-gray-500">Click row to inspect</span>
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white">Recent Galla Closings ({gallaClosings.length})</h4>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">Click row to inspect</span>
             </div>
             {gallaClosings.length === 0 ? (
-              <div className="p-6 text-center text-xs text-gray-500">
+              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                 No daily closings saved yet. Count your drawer cash at night and save your first Galla closing above.
               </div>
             ) : (
               <div className="overflow-x-auto max-h-[240px] overflow-y-auto">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead className="sticky top-0 bg-[#0F1117] border-b border-[#202533] text-[11px] text-gray-400">
+                  <thead className="sticky top-0 bg-slate-100/80 dark:bg-[#090D16] border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
                     <tr>
                       <th className="py-2 px-3 font-medium">Date</th>
                       <th className="py-2 px-3 font-medium text-right">Expected</th>
@@ -692,32 +692,32 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                       {isAdmin && <th className="py-2 px-2 w-8"></th>}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#202533]/80">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {gallaClosings.slice(0, 15).map((gc) => (
                       <tr
                         key={gc.id}
                         onClick={() => setSelectedDateKey(gc.dateKey)}
                         className={`cursor-pointer transition-colors ${
-                          gc.dateKey === selectedDateKey ? 'bg-[#5B8DEF]/12' : 'hover:bg-[#202533]/40'
+                          gc.dateKey === selectedDateKey ? 'bg-blue-50 dark:bg-blue-500/15' : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
                         }`}
                       >
                         <td className="py-2 px-3">
-                          <div className="font-mono font-semibold text-gray-200">{gc.dateKey}</div>
-                          {gc.notes && <div className="text-[10px] text-gray-500 truncate max-w-[160px]">{gc.notes}</div>}
+                          <div className="font-mono font-semibold text-slate-800 dark:text-slate-100">{gc.dateKey}</div>
+                          {gc.notes && <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[160px]">{gc.notes}</div>}
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums text-gray-300">
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                           ₹{gc.expectedCashInDrawer.toLocaleString('en-IN')}
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-white">
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
                           ₹{gc.actualCashCounted.toLocaleString('en-IN')}
                         </td>
                         <td
                           className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
                             gc.difference === 0
-                              ? 'text-emerald-400'
+                              ? 'text-emerald-700 dark:text-emerald-400'
                               : gc.difference > 0
-                              ? 'text-sky-400'
-                              : 'text-rose-400'
+                              ? 'text-sky-700 dark:text-sky-400'
+                              : 'text-rose-700 dark:text-rose-400'
                           }`}
                         >
                           {gc.difference > 0 ? '+' : ''}₹{gc.difference.toLocaleString('en-IN')}
@@ -740,7 +740,7 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteClosingId(gc.id)}
-                                className="p-1 text-gray-500 hover:text-rose-400 cursor-pointer"
+                                className="p-1 text-slate-500 dark:text-slate-400 hover:text-rose-400 cursor-pointer"
                                 title="Delete closing"
                               >
                                 <Trash2 size={13} />
@@ -760,18 +760,18 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
         {/* RIGHT COLUMN (5 cols): SHOP EXPENSE BOOK (DAILY KHARCHA) */}
         <div className="lg:col-span-5 space-y-4">
           {/* Add Expense Form */}
-          <div className="bg-[#171A24] border border-[#202533] rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#202533] flex items-center justify-between">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Receipt size={16} className="text-rose-400" />
-                <h3 className="text-sm font-bold text-white">Log Shop Expense</h3>
+                <Receipt size={16} className="text-rose-700 dark:text-rose-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Log Shop Expense</h3>
               </div>
-              <span className="text-[11px] font-mono text-gray-400">{selectedDateKey}</span>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{selectedDateKey}</span>
             </div>
 
             <form onSubmit={handleAddExpenseSubmit} className="p-4 space-y-3 text-xs">
               <div>
-                <label className="block text-gray-400 mb-1">Category</label>
+                <label className="block text-slate-500 dark:text-slate-400 mb-1">Category</label>
                 <div className="flex flex-wrap gap-1.5">
                   {EXPENSE_CATEGORIES.map((cat) => (
                     <button
@@ -783,8 +783,8 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                       }}
                       className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
                         expCategory === cat
-                          ? 'bg-[#5B8DEF]/20 border-[#5B8DEF]/50 text-white'
-                          : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-gray-200'
+                          ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/40 text-slate-900 dark:text-white'
+                          : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                     >
                       {cat}
@@ -795,18 +795,18 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-gray-400 mb-1">Expense Title *</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Expense Title *</label>
                   <input
                     type="text"
                     required
                     value={expTitle}
                     onChange={(e) => setExpTitle(e.target.value)}
                     placeholder="e.g. Chai & Nashta"
-                    className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-gray-400 mb-1">Amount (₹) *</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Amount (₹) *</label>
                   <input
                     type="number"
                     required
@@ -815,18 +815,18 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                     value={expAmount}
                     onChange={(e) => setExpAmount(e.target.value)}
                     placeholder="0"
-                    className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-3 py-2 text-white font-mono font-bold focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono font-bold focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-gray-400 mb-1">Paid From</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Paid From</label>
                   <select
                     value={expPaymentMode}
                     onChange={(e) => setExpPaymentMode(e.target.value as ExpensePaymentMode)}
-                    className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   >
                     <option value="Cash">Cash (Galla Drawer)</option>
                     <option value="UPI">UPI</option>
@@ -835,13 +835,13 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-gray-400 mb-1">Notes</label>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Notes</label>
                   <input
                     type="text"
                     value={expNotes}
                     onChange={(e) => setExpNotes(e.target.value)}
                     placeholder="Optional remark"
-                    className="w-full bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-[#5B8DEF]"
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   />
                 </div>
               </div>
@@ -857,33 +857,33 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
           </div>
 
           {/* Selected Date's Expenses List */}
-          <div className="bg-[#171A24] border border-[#202533] rounded-xl overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-[#202533] flex items-center justify-between">
-              <h4 className="text-xs font-bold text-white">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white">
                 Day Expenses ({dayMetrics.dayExpenses.length})
               </h4>
-              <span className="text-xs font-mono font-bold tabular-nums text-rose-400">
+              <span className="text-xs font-mono font-bold tabular-nums text-rose-700 dark:text-rose-400">
                 ₹{(dayMetrics.cashExpenses + dayMetrics.upiExpenses).toLocaleString('en-IN')}
               </span>
             </div>
 
-            <div className="divide-y divide-[#202533]/80 max-h-[240px] overflow-y-auto">
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[240px] overflow-y-auto">
               {dayMetrics.dayExpenses.length === 0 ? (
-                <div className="p-6 text-center text-xs text-gray-500">
+                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                   No expenses logged for {selectedDateKey}.
                 </div>
               ) : (
                 dayMetrics.dayExpenses.map((ex) => (
                   <div key={ex.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <div className="font-medium text-gray-200 truncate">{ex.title}</div>
-                      <div className="text-[11px] text-gray-500">
+                      <div className="font-medium text-slate-800 dark:text-slate-100 truncate">{ex.title}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
                         {ex.category} · {ex.paymentMode}
                         {ex.notes ? ` · ${ex.notes}` : ''}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono font-bold tabular-nums text-rose-400">
+                      <span className="font-mono font-bold tabular-nums text-rose-700 dark:text-rose-400">
                         ₹{ex.amount.toLocaleString('en-IN')}
                       </span>
                       {isAdmin && (
@@ -903,7 +903,7 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteExpId(ex.id)}
-                            className="p-1 text-gray-500 hover:text-rose-400 cursor-pointer"
+                            className="p-1 text-slate-500 dark:text-slate-400 hover:text-rose-400 cursor-pointer"
                             title="Delete expense"
                           >
                             <Trash2 size={13} />
@@ -918,30 +918,30 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
           </div>
 
           {/* Monthly Expense Breakdown */}
-          <div className="bg-[#171A24] border border-[#202533] rounded-xl p-4 space-y-2.5">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <div>
-                <h4 className="text-xs font-bold text-white">Month Expense Summary ({selectedDateKey.slice(0, 7)})</h4>
-                <div className="text-[11px] text-gray-500">{monthlyExpenseSummary.count} expense entries</div>
+                <h4 className="text-xs font-bold text-slate-900 dark:text-white">Month Expense Summary ({selectedDateKey.slice(0, 7)})</h4>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">{monthlyExpenseSummary.count} expense entries</div>
               </div>
-              <div className="text-base font-bold font-mono tabular-nums text-rose-400">
+              <div className="text-base font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400">
                 ₹{monthlyExpenseSummary.total.toLocaleString('en-IN')}
               </div>
             </div>
 
             {monthlyExpenseSummary.breakdown.length > 0 && (
-              <div className="space-y-2 pt-1 border-t border-[#202533]">
+              <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800">
                 {monthlyExpenseSummary.breakdown.slice(0, 6).map(({ category, amount }) => {
                   const pct = monthlyExpenseSummary.total > 0 ? Math.round((amount / monthlyExpenseSummary.total) * 100) : 0;
                   return (
                     <div key={category} className="space-y-1">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-gray-300">{category}</span>
-                        <span className="font-mono tabular-nums text-gray-300">
-                          ₹{amount.toLocaleString('en-IN')} <span className="text-gray-500">({pct}%)</span>
+                        <span className="text-slate-700 dark:text-slate-300">{category}</span>
+                        <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          ₹{amount.toLocaleString('en-IN')} <span className="text-slate-500 dark:text-slate-400">({pct}%)</span>
                         </span>
                       </div>
-                      <div className="h-1.5 w-full bg-[#0F1117] rounded-full overflow-hidden">
+                      <div className="h-1.5 w-full bg-slate-100/80 dark:bg-[#090D16] rounded-full overflow-hidden">
                         <div
                           className="h-full bg-rose-500/75 rounded-full"
                           style={{ width: `${Math.max(4, pct)}%` }}

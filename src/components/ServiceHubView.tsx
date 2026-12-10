@@ -68,26 +68,26 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Unified Header & Segmented Sub-Tab Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#202533]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-white tracking-tight">
+          <h2 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white tracking-tight">
             {subTab === 'jobs' ? 'Mobile Repair Job Cards' : 'FRP & Software Unlock Register'}
           </h2>
-          <p className="text-xs text-gray-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             {subTab === 'jobs'
               ? 'Create JOB tokens, print 58mm/80mm slips, send WhatsApp ready alerts, and post bills.'
               : 'Police-compliant KYC register with Aadhaar/ID photo proof, IMEI log, and undertaking slips.'}
           </p>
         </div>
 
-        <div className="flex items-center bg-[#171A24] border border-[#202533] p-1 rounded-xl shrink-0 self-start sm:self-auto">
+        <div className="flex items-center bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-1 rounded-xl shrink-0 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => setSubTab('jobs')}
             className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'jobs'
-                ? 'bg-[#5B8DEF] text-[#0F1117] font-bold'
-                : 'text-gray-300 hover:text-white'
+                ? 'bg-blue-600 text-white font-bold'
+                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Wrench size={14} />
@@ -95,7 +95,7 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
             {activeJobsCount > 0 && (
               <span
                 className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'jobs' ? 'text-[#0F1117]/80' : 'text-emerald-400'
+                  subTab === 'jobs' ? 'text-white/85' : 'text-emerald-700 dark:text-emerald-400'
                 }`}
               >
                 {activeJobsCount}
@@ -108,8 +108,8 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
             onClick={() => setSubTab('frp')}
             className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'frp'
-                ? 'bg-[#2DD4BF] text-[#0F1117] font-bold'
-                : 'text-gray-300 hover:text-white'
+                ? 'bg-teal-600 text-white font-bold'
+                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <ShieldCheck size={14} />
@@ -117,7 +117,7 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
             {frpRecords.length > 0 && (
               <span
                 className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'frp' ? 'text-[#0F1117]/80' : 'text-gray-400'
+                  subTab === 'frp' ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {frpRecords.length}
