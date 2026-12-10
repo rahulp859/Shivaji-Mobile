@@ -17,80 +17,139 @@ interface StatsSectionProps {
 
 export const StatsSection: React.FC<StatsSectionProps> = ({ isAdmin = false, stats, formatCurrency, setActiveTab }) => {
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {/* REVENUE */}
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-2 rounded-xl relative overflow-hidden flex flex-col justify-between h-[70px]">
-        <div className="absolute top-0 right-0 w-8 h-8 bg-blue-50 dark:bg-blue-500/15 rounded-bl-full flex items-center justify-center pointer-events-none">
-          <TrendingUp className="text-blue-600 dark:text-blue-400 opacity-25" size={10} />
+      <div
+        className="p-4 sm:p-5 rounded-2xl border flex flex-col justify-between gap-3 transition-all"
+        style={{
+          backgroundColor: 'var(--theme-card)',
+          borderColor: 'var(--theme-border)',
+          boxShadow: 'var(--theme-shadow)'
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--theme-text-muted)' }}>
+            Gross Revenue
+          </span>
+          <span
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+            style={{ backgroundColor: 'var(--theme-accent-soft)', color: 'var(--theme-accent)' }}
+          >
+            <IndianRupee size={15} />
+          </span>
         </div>
-        <div className="flex items-center gap-1">
-          <div className="w-1.5 h-1.5 rounded-full bg-[#5B8DEF]"></div>
-          <span className="text-[8px] font-mono font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tighter">Gross Revenue</span>
-        </div>
-        <div className="flex flex-col">
-          <span className="text-sm font-display font-black text-slate-900 dark:text-white leading-none">
+        <div className="flex flex-col gap-1">
+          <span className="text-lg sm:text-xl font-bold tabular-nums leading-tight" style={{ color: 'var(--theme-text)' }}>
             {formatCurrency(stats.revenue)}
           </span>
-          <span className="text-[7px] font-mono text-blue-600 dark:text-blue-400 font-bold mt-0.5">NET_YIELD: OK</span>
+          <span className="text-[11px] font-medium" style={{ color: 'var(--theme-accent)' }}>
+            Live Sales Total
+          </span>
         </div>
       </div>
 
       {/* PROFIT (Owner-only) */}
       {isAdmin && (
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-2 rounded-xl relative overflow-hidden flex flex-col justify-between h-[70px]">
-          <div className="absolute top-0 right-0 w-8 h-8 bg-teal-50 dark:bg-teal-500/15 rounded-bl-full flex items-center justify-center pointer-events-none">
-            <TrendingUp className="text-teal-700 dark:text-teal-300 opacity-25" size={10} />
+        <div
+          className="p-4 sm:p-5 rounded-2xl border flex flex-col justify-between gap-3 transition-all"
+          style={{
+            backgroundColor: 'var(--theme-card)',
+            borderColor: 'var(--theme-border)',
+            boxShadow: 'var(--theme-shadow)'
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--theme-text-muted)' }}>
+              Net Profit
+            </span>
+            <span
+              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+              style={{ backgroundColor: 'var(--theme-positive-soft)', color: 'var(--theme-positive)' }}
+            >
+              <TrendingUp size={15} />
+            </span>
           </div>
-          <div className="flex items-center gap-1">
-            <div className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF]"></div>
-            <span className="text-[8px] font-mono font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tighter">Net Profit</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-sm font-display font-black text-teal-700 dark:text-teal-300 leading-none">
+          <div className="flex flex-col gap-1">
+            <span className="text-lg sm:text-xl font-bold tabular-nums leading-tight" style={{ color: 'var(--theme-positive)' }}>
               {formatCurrency(stats.netProfit)}
             </span>
-            <span className="text-[7px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 uppercase tracking-tight">Margin: {Math.round(stats.profitMargin)}%</span>
+            <span className="text-[11px] font-medium tabular-nums" style={{ color: 'var(--theme-text-muted)' }}>
+              Margin: {Math.round(stats.profitMargin)}%
+            </span>
           </div>
         </div>
       )}
 
       {/* ASSET VALUATION (Owner-only) */}
       {isAdmin && (
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-2 rounded-xl relative overflow-hidden flex flex-col justify-between h-[70px]">
-          <div className="absolute top-0 right-0 w-8 h-8 bg-[#8B5CF6]/5 rounded-bl-full flex items-center justify-center pointer-events-none">
-            <Package className="text-[#8B5CF6] opacity-25" size={10} />
+        <div
+          className="p-4 sm:p-5 rounded-2xl border flex flex-col justify-between gap-3 transition-all"
+          style={{
+            backgroundColor: 'var(--theme-card)',
+            borderColor: 'var(--theme-border)',
+            boxShadow: 'var(--theme-shadow)'
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--theme-text-muted)' }}>
+              Stock Value
+            </span>
+            <span
+              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+              style={{ backgroundColor: 'var(--theme-accent-soft)', color: 'var(--theme-accent)' }}
+            >
+              <Package size={15} />
+            </span>
           </div>
-          <div className="flex items-center gap-1">
-            <div className="w-1.5 h-1.5 rounded-full bg-[#8B5CF6]"></div>
-            <span className="text-[8px] font-mono font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tighter">Stock Valuation</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-sm font-display font-black text-slate-900 dark:text-white leading-none">
+          <div className="flex flex-col gap-1">
+            <span className="text-lg sm:text-xl font-bold tabular-nums leading-tight" style={{ color: 'var(--theme-text)' }}>
               {formatCurrency(stats.valuation)}
             </span>
-            <span className="text-[7px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 uppercase tracking-tight">In-Cockpit Assets</span>
+            <span className="text-[11px] font-medium" style={{ color: 'var(--theme-text-muted)' }}>
+              Active Inventory
+            </span>
           </div>
         </div>
       )}
 
-      {/* DEFICITS / LOW STOCK */}
-      <button 
+      {/* LOW STOCK */}
+      <button
+        type="button"
         onClick={() => setActiveTab('inventory')}
-        className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-2 rounded-xl relative overflow-hidden flex flex-col justify-between h-[70px] text-left active:scale-95 transition-transform"
+        className="p-4 sm:p-5 rounded-2xl border flex flex-col justify-between gap-3 text-left active:scale-[0.98] transition-all cursor-pointer"
+        style={{
+          backgroundColor: 'var(--theme-card)',
+          borderColor: stats.lowStockCount > 0 ? 'var(--theme-negative-border)' : 'var(--theme-border)',
+          boxShadow: 'var(--theme-shadow)'
+        }}
       >
-        <div className="absolute top-0 right-0 w-8 h-8 bg-amber-50 dark:bg-amber-500/15 rounded-bl-full flex items-center justify-center pointer-events-none">
-          <AlertTriangle className={`text-amber-500 opacity-25 ${stats.lowStockCount > 0 ? 'animate-pulse' : ''}`} size={10} />
+        <div className="flex items-center justify-between gap-2 w-full">
+          <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--theme-text-muted)' }}>
+            Low Stock
+          </span>
+          <span
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+            style={
+              stats.lowStockCount > 0
+                ? { backgroundColor: 'var(--theme-negative-soft)', color: 'var(--theme-negative)' }
+                : { backgroundColor: 'var(--theme-positive-soft)', color: 'var(--theme-positive)' }
+            }
+          >
+            <AlertTriangle size={15} />
+          </span>
         </div>
-        <div className="flex items-center gap-1">
-          <div className={`w-1.5 h-1.5 rounded-full ${stats.lowStockCount > 0 ? 'bg-amber-500' : 'bg-[#2DD4BF]'}`}></div>
-          <span className="text-[8px] font-mono font-bold text-slate-500 dark:text-slate-400 uppercase tracking-tighter">Stock Deficits</span>
-        </div>
-        <div className="flex flex-col">
-          <span className={`text-sm font-display font-black leading-none ${stats.lowStockCount > 0 ? 'text-amber-500' : 'text-slate-900 dark:text-white'}`}>
+        <div className="flex flex-col gap-1">
+          <span
+            className="text-lg sm:text-xl font-bold tabular-nums leading-tight"
+            style={{ color: stats.lowStockCount > 0 ? 'var(--theme-negative)' : 'var(--theme-text)' }}
+          >
             {stats.lowStockCount} Items
           </span>
-          <span className={`text-[7px] font-mono mt-0.5 uppercase tracking-tight ${stats.lowStockCount > 0 ? 'text-amber-500' : 'text-slate-500 dark:text-slate-400'}`}>
-            {stats.lowStockCount > 0 ? 'REFILL REQUIRED' : 'Levels Optimal'}
+          <span
+            className="text-[11px] font-medium"
+            style={{ color: stats.lowStockCount > 0 ? 'var(--theme-negative)' : 'var(--theme-positive)' }}
+          >
+            {stats.lowStockCount > 0 ? 'Refill Required' : 'Stock Healthy'}
           </span>
         </div>
       </button>

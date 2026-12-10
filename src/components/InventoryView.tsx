@@ -908,10 +908,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     setIsCategoryManagerOpen(!isCategoryManagerOpen);
                     setIsFormOpen(false);
                   }}
-                  className={`font-semibold text-xs py-2 px-3 rounded-xl flex items-center gap-1.5 active:scale-[0.98] transition-all border ${
-                    isCategoryManagerOpen 
-                      ? 'bg-[#202636] border-[#5B8DEF] text-slate-900 dark:text-white' 
-                      : 'bg-slate-100/80 dark:bg-[#090D16] hover:bg-gray-800 text-gray-300 border-slate-200 dark:border-slate-800'
+                  className={`font-semibold text-xs py-2 px-3.5 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer ${
+                    isCategoryManagerOpen
+                      ? 'theme-accent-soft font-bold'
+                      : 'bg-[var(--theme-card)] hover:bg-[var(--theme-card-hover)] text-[var(--theme-text-secondary)] border-[var(--theme-border)]'
                   }`}
                 >
                   <Layers size={14} /> Categories
@@ -922,30 +922,39 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     openAddForm();
                     setIsCategoryManagerOpen(false);
                   }}
-                  className="bg-[#5B8DEF] hover:bg-[#5B8DEF]/80 text-[#0F1117] font-semibold text-xs py-2 px-3 rounded-xl flex items-center gap-1.5 active:scale-[0.98] transition-transform flex-1 sm:flex-initial justify-center"
+                  className="theme-accent-btn font-bold text-xs py-2 px-4 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all flex-1 sm:flex-initial justify-center shadow-sm cursor-pointer"
                 >
-                  <Plus size={16} /> Add Asset
+                  <Plus size={16} strokeWidth={2.5} /> Add Asset
                 </button>
               </>
             )}
           </div>
         </div>
 
-        {/* LIVE CATEGORY CHIP GROUPING (MODERN COMPACT) */}
-        <div className="pt-1">
-          <span className="block text-[8px] font-mono uppercase tracking-widest text-slate-500 dark:text-slate-400 mb-2 ml-1">Asset Filter Sectors</span>
-          <div className="flex gap-1.5 overflow-x-auto pb-2 px-1 -mx-1 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-gray-800">
+        {/* LIVE CATEGORY FILTER PILLS */}
+        <div className="pt-1.5">
+          <span className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--theme-text-muted)] mb-2 ml-1">
+            Categories
+          </span>
+          <div className="flex gap-2 overflow-x-auto pb-2 px-1 -mx-1 no-scrollbar">
             <button
               onClick={() => setSelectedCategoryKey('all')}
-              className={`px-2.5 py-1.5 rounded-lg text-[9px] font-bold whitespace-nowrap active:scale-95 transition-all flex items-center gap-1.5 border flex-shrink-0 ${
-                selectedCategoryKey === 'all' 
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs' 
-                  : 'bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-blue-400 shadow-2xs'
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap active:scale-95 transition-all flex items-center gap-1.5 border flex-shrink-0 cursor-pointer ${
+                selectedCategoryKey === 'all'
+                  ? 'theme-accent-btn border-transparent shadow-sm font-bold'
+                  : 'bg-[var(--theme-card)] text-[var(--theme-text-secondary)] border-[var(--theme-border)] hover:bg-[var(--theme-card-hover)] hover:text-[var(--theme-text)]'
               }`}
             >
-              <Layers size={10} /> 
-              ALL ASSETS
-              <span className={`text-[8px] px-1.5 py-0.5 rounded font-mono ${selectedCategoryKey === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}>
+              <Layers size={12} />
+              All
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded-full font-mono tabular-nums"
+                style={
+                  selectedCategoryKey === 'all'
+                    ? { backgroundColor: 'rgba(0,0,0,0.14)', color: 'var(--theme-accent-fg)' }
+                    : { backgroundColor: 'var(--theme-input)', color: 'var(--theme-text-muted)' }
+                }
+              >
                 {products.length}
               </span>
             </button>
@@ -956,25 +965,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <button
                   key={c.key}
                   onClick={() => setSelectedCategoryKey(c.key)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold whitespace-nowrap active:scale-95 transition-all flex items-center gap-1.5 border flex-shrink-0 cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap active:scale-95 transition-all flex items-center gap-1.5 border flex-shrink-0 cursor-pointer ${
                     isSelected
-                      ? 'text-white border-transparent shadow-sm'
-                      : 'bg-white dark:bg-[#111827] text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500/60 shadow-2xs'
+                      ? 'theme-accent-btn border-transparent shadow-sm font-bold'
+                      : 'bg-[var(--theme-card)] text-[var(--theme-text-secondary)] border-[var(--theme-border)] hover:bg-[var(--theme-card-hover)] hover:text-[var(--theme-text)]'
                   }`}
-                  style={isSelected ? {
-                    background: `linear-gradient(135deg, ${c.gradientFrom}, ${c.gradientTo})`
-                  } : undefined}
                 >
                   <span
-                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${isSelected ? 'bg-white/25' : ''}`}
-                    style={!isSelected ? {
-                      background: `linear-gradient(135deg, ${c.gradientFrom}, ${c.gradientTo})`
-                    } : undefined}
+                    className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                    style={
+                      isSelected
+                        ? { backgroundColor: 'rgba(0,0,0,0.14)', color: 'var(--theme-accent-fg)' }
+                        : { background: `linear-gradient(135deg, ${c.gradientFrom}, ${c.gradientTo})`, color: '#ffffff' }
+                    }
                   >
-                    <CategoryIcon name={c.icon} size={9} className="text-white" />
+                    <CategoryIcon name={c.icon} size={9} />
                   </span>
-                  {c.name.toUpperCase()}
-                  <span className={`text-[8px] px-1.5 py-0.5 rounded font-mono ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}>
+                  {c.name}
+                  <span
+                    className="text-[10px] px-1.5 py-0.5 rounded-full font-mono tabular-nums"
+                    style={
+                      isSelected
+                        ? { backgroundColor: 'rgba(0,0,0,0.14)', color: 'var(--theme-accent-fg)' }
+                        : { backgroundColor: 'var(--theme-input)', color: 'var(--theme-text-muted)' }
+                    }
+                  >
                     {count}
                   </span>
                 </button>

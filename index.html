@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark theme-charcoal">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -9,11 +9,72 @@
     <meta property="og:description" content="Offline-ready Mobile Shop Stock Manager, POS, Khata Book, Daily Galla, Repair Job Cards, and FRP Software Register for Shivaji Mobile." />
     <link rel="icon" type="image/png" href="./favicon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-    <meta name="theme-color" content="#090D16" />
+    <meta name="theme-color" content="#18181B" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Shivaji POS" />
+    <script>
+      (function () {
+        var APP_VERSION = 'v3.0.0';
+        var VERSION_KEY = 'shivaji_app_version';
+        var RELOAD_GUARD_KEY = 'shivaji_version_reloaded_' + APP_VERSION;
+        try {
+          // Restore saved theme before first paint to prevent theme flash
+          var savedTheme = localStorage.getItem('shivaji_commercial_theme');
+          if (savedTheme === 'midnight') {
+            document.documentElement.classList.remove('theme-charcoal');
+            document.documentElement.classList.add('theme-midnight');
+            var metaTheme = document.querySelector('meta[name="theme-color"]');
+            if (metaTheme) metaTheme.setAttribute('content', '#0B132B');
+          }
+
+          var storedVersion = localStorage.getItem(VERSION_KEY);
+          if (storedVersion === APP_VERSION) return;
+
+          var alreadyReloaded = false;
+          try {
+            alreadyReloaded = sessionStorage.getItem(RELOAD_GUARD_KEY) === '1';
+          } catch (e) {}
+
+          localStorage.setItem(VERSION_KEY, APP_VERSION);
+
+          if (alreadyReloaded) return;
+
+          var cleanupTasks = [];
+          var hadLegacyAssets = Boolean(storedVersion);
+
+          if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+            cleanupTasks.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                if (regs && regs.length > 0) hadLegacyAssets = true;
+                return Promise.all(regs.map(function (reg) { return reg.unregister(); }));
+              }).catch(function () {})
+            );
+          }
+
+          if ('caches' in window && caches.keys) {
+            cleanupTasks.push(
+              caches.keys().then(function (keys) {
+                if (keys && keys.length > 0) hadLegacyAssets = true;
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }).catch(function () {})
+            );
+          }
+
+          if (cleanupTasks.length > 0) {
+            Promise.all(cleanupTasks).then(function () {
+              if (hadLegacyAssets) {
+                try { sessionStorage.setItem(RELOAD_GUARD_KEY, '1'); } catch (e) {}
+                window.location.reload();
+              }
+            });
+          }
+        } catch (err) {
+          // Ignore storage errors in restricted WebViews
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

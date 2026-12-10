@@ -587,7 +587,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
               <button
                 type="button"
                 onClick={openNewPartyModal}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="theme-accent-btn flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-full transition-all cursor-pointer whitespace-nowrap shrink-0 shadow-sm active:scale-[0.98]"
               >
                 <UserPlus size={14} />
                 <span>Add Party</span>
@@ -595,26 +595,28 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
             </div>
 
             <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search customer, dealer, mobile or shop..."
-                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg pl-8 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-full pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
             </div>
 
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              {/* Status segmented filter */}
-              <div className="flex items-center bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-0.5 rounded-lg">
+              {/* Status rounded-full filter pills */}
+              <div className="flex items-center gap-1">
                 {(['all', 'pending', 'settled'] as const).map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setStatusFilter(st)}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer capitalize ${
-                      statusFilter === st ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    className={`px-3 py-1 text-[11px] font-semibold rounded-full transition-all cursor-pointer capitalize border ${
+                      statusFilter === st
+                        ? 'theme-accent-btn border-transparent font-bold shadow-sm'
+                        : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-card-hover)]'
                     }`}
                   >
                     {st === 'all' ? 'All' : st === 'pending' ? 'Pending' : 'Settled'}

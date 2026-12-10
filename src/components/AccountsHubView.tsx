@@ -106,23 +106,25 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-1 rounded-xl shrink-0 self-start sm:self-auto">
+        <div
+          className="flex items-center gap-1 border p-1 rounded-full shrink-0 self-start sm:self-auto"
+          style={{ backgroundColor: 'var(--theme-card)', borderColor: 'var(--theme-border)' }}
+        >
           <button
             type="button"
             onClick={() => setSubTab('khata')}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               subTab === 'khata'
-                ? 'bg-blue-600 text-white font-bold'
-                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                ? 'theme-accent-btn font-bold shadow-sm'
+                : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
             }`}
           >
             <BookOpen size={14} />
             <span>Khata Book</span>
             {totalPendingUdhaar > 0 && (
               <span
-                className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'khata' ? 'text-white/85' : 'text-rose-700 dark:text-rose-400'
-                }`}
+                className="font-mono text-[10px] tabular-nums"
+                style={{ color: subTab === 'khata' ? 'var(--theme-accent-fg)' : 'var(--theme-negative)' }}
               >
                 ₹{totalPendingUdhaar.toLocaleString('en-IN')}
               </span>
@@ -132,19 +134,18 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('galla')}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               subTab === 'galla'
-                ? 'bg-teal-600 text-white font-bold'
-                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                ? 'theme-accent-btn font-bold shadow-sm'
+                : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
             }`}
           >
             <Landmark size={14} />
             <span>Galla & Kharcha</span>
             {todayExpensesTotal > 0 && (
               <span
-                className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'galla' ? 'text-white/85' : 'text-amber-700 dark:text-amber-300'
-                }`}
+                className="font-mono text-[10px] tabular-nums"
+                style={{ color: subTab === 'galla' ? 'var(--theme-accent-fg)' : 'var(--theme-negative)' }}
               >
                 -₹{todayExpensesTotal.toLocaleString('en-IN')}
               </span>

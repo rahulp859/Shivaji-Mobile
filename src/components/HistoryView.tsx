@@ -511,10 +511,10 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                 )}
               </div>
 
-              {/* Segmented Filter Buttons */}
-              <div className="flex rounded-xl bg-slate-100/80 dark:bg-[#090D16] p-0.5 border border-slate-200 dark:border-slate-800">
+              {/* Rounded-Full Filter Pills */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
                 {[
-                  { key: 'all', label: 'All Operations' },
+                  { key: 'all', label: 'All' },
                   { key: 'sale', label: 'Sales' },
                   { key: 'procurement', label: 'Purchases' },
                   { key: 'warranty_claim', label: 'Swaps' }
@@ -522,10 +522,10 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                   <button
                     key={btn.key}
                     onClick={() => setFilterType(btn.key as any)}
-                    className={`px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
-                      filterType === btn.key 
-                        ? 'bg-blue-600 text-white' 
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap border ${
+                      filterType === btn.key
+                        ? 'theme-accent-btn border-transparent shadow-sm font-bold'
+                        : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-card-hover)]'
                     }`}
                   >
                     {btn.label}

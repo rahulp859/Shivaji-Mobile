@@ -7,7 +7,7 @@ import { PinLockModal } from './components/PinLockModal';
 import { useAppDialog } from './components/AppDialogProvider';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { LoginScreen } from './components/LoginScreen';
+import { LoginScreen, CommercialThemeMode } from './components/LoginScreen';
 
 const InventoryView = lazy(() =>
   import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
@@ -66,7 +66,8 @@ import {
   Layers,
   BookOpen,
   Wrench,
-  Store
+  Store,
+  Plus
 } from 'lucide-react';
 
 // --- MEMOIZED CLOCK COMPONENT TO PREVENT WHOLE-APP RE-RENDERS ---
@@ -446,31 +447,31 @@ export default function App() {
     return { revenue, netProfit, margin };
   }, [transactions, products, categories, statsMonth, statsYear, statsFilterMode]);
 
-  // --- BENTO HUD DUAL DARK THEME STATE (Obsidian & Slate) ---
-  const [themeMode, setThemeMode] = useState<'obsidian' | 'slate'>(() => {
+  // --- COMMERCIAL TWO-MODE THEME STATE (Charcoal Gold & Midnight Sky) ---
+  const [themeMode, setThemeMode] = useState<CommercialThemeMode>(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('ap_theme_mode');
-      if (saved === 'slate' || saved === 'obsidian') return saved;
+      const saved = localStorage.getItem('shivaji_commercial_theme');
+      if (saved === 'charcoal' || saved === 'midnight') return saved;
     }
-    return 'obsidian';
+    return 'charcoal';
   });
 
-  const handleSetTheme = (mode: 'obsidian' | 'slate') => {
+  const handleSetTheme = (mode: CommercialThemeMode) => {
     setThemeMode(mode);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('ap_theme_mode', mode);
+      localStorage.setItem('shivaji_commercial_theme', mode);
     }
   };
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.classList.add('dark');
-    document.documentElement.classList.toggle('theme-slate', themeMode === 'slate');
-    document.documentElement.classList.toggle('theme-obsidian', themeMode !== 'slate');
+    document.documentElement.classList.toggle('theme-midnight', themeMode === 'midnight');
+    document.documentElement.classList.toggle('theme-charcoal', themeMode !== 'midnight');
     document.documentElement.style.colorScheme = 'dark';
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', themeMode === 'slate' ? '#0B1120' : '#090D16');
+      metaTheme.setAttribute('content', themeMode === 'midnight' ? '#0B132B' : '#18181B');
     }
   }, [themeMode]);
 
@@ -853,130 +854,129 @@ export default function App() {
         authError={authError}
         isConfigured={isConfigured}
         isOnline={isOnline}
+        themeMode={themeMode}
+        onSetTheme={handleSetTheme}
       />
     );
   }
 
   return (
-    <div className={`min-h-screen w-full max-w-full overflow-x-hidden ${themeMode === 'slate' ? 'theme-slate' : 'theme-obsidian'} bg-[#090D16] dark:bg-[#090D16] text-slate-100 flex flex-col selection:bg-blue-600/20 relative font-sans transition-colors duration-200`}>
-      {/* Subtle Ambient Background */}
-      <div className="fixed top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-100/40 via-slate-50 to-slate-50 dark:from-[#111827]/70 dark:via-[#090D16] dark:to-[#090D16] pointer-events-none -z-10"></div>
-      
+    <div
+      className={`min-h-screen w-full max-w-full overflow-x-hidden ${themeMode === 'midnight' ? 'theme-midnight' : 'theme-charcoal'} flex flex-col relative font-sans transition-colors duration-200`}
+      style={{ backgroundColor: 'var(--theme-canvas)', color: 'var(--theme-text)' }}
+    >
+      {/* Subtle Ambient Elevation Glow */}
+      <div
+        className="fixed top-0 left-0 w-full h-full pointer-events-none -z-10"
+        style={{ background: 'var(--theme-ambient)' }}
+      />
+
       {/* ========================================================= */}
       {/* UNIFIED RESPONSIVE HEADER & TOP NAVIGATION */}
       {/* ========================================================= */}
-      <header className="sticky top-0 w-full bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 z-40 flex flex-col shadow-xs dark:shadow-lg select-none">
-        <div className="w-full px-2.5 sm:px-4 lg:px-5 2xl:px-8 py-2 flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
+      <header
+        className="sticky top-0 w-full backdrop-blur-md border-b z-40 flex flex-col select-none"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--theme-card) 92%, transparent)',
+          borderColor: 'var(--theme-border)',
+          boxShadow: 'var(--theme-shadow)'
+        }}
+      >
+        <div className="w-full px-3 sm:px-5 lg:px-6 2xl:px-8 py-2.5 flex items-center justify-between gap-2 min-w-0">
           {/* Logo / Branding */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 2xl:w-10 2xl:h-10 shrink-0 bg-slate-900 border border-orange-500/40 rounded-full flex items-center justify-center p-0.5 shadow-sm overflow-hidden">
-              <img 
-                src="./logo.png" 
-                alt="Shivaji Mobile Logo" 
-                className="w-full h-full object-contain" 
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
+            <div
+              className="w-9 h-9 2xl:w-10 2xl:h-10 shrink-0 rounded-full flex items-center justify-center p-0.5 overflow-hidden border"
+              style={{
+                backgroundColor: 'var(--theme-canvas)',
+                borderColor: 'var(--theme-accent-border)'
+              }}
+            >
+              <img
+                src="./logo.png"
+                alt="Shivaji Mobile Logo"
+                className="w-full h-full object-contain"
                 referrerPolicy="no-referrer"
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-[11px] min-[375px]:text-xs sm:text-sm font-display font-black text-slate-900 dark:text-white tracking-wide uppercase flex items-center gap-0.5 whitespace-nowrap truncate max-w-[130px] sm:max-w-[165px] 2xl:max-w-[200px]">
+              <h1
+                className="text-xs sm:text-sm font-display font-bold tracking-tight uppercase flex items-center gap-1 whitespace-nowrap truncate max-w-[135px] sm:max-w-[175px] 2xl:max-w-[210px]"
+                style={{ color: 'var(--theme-text)' }}
+              >
                 {shopProfile.shopName.toUpperCase() === 'SHIVAJI MOBILE' ? (
                   <>
-                    SHIVAJI<span className="text-orange-600 dark:text-orange-500">MOBILE</span>
+                    SHIVAJI<span style={{ color: 'var(--theme-accent)' }}>MOBILE</span>
                   </>
                 ) : (
                   shopProfile.shopName
                 )}
               </h1>
-              <p className="text-[9px] font-mono text-slate-500 dark:text-slate-400 uppercase tracking-widest font-bold hidden sm:block xl:hidden 2xl:block truncate max-w-[190px]">
+              <p
+                className="text-[10px] font-medium hidden sm:block xl:hidden 2xl:block truncate max-w-[200px]"
+                style={{ color: 'var(--theme-text-muted)' }}
+              >
                 {shopProfile.tagline || 'Repair • Accessories • Software'}
               </p>
             </div>
           </div>
 
-          {/* Center Tabs: Shown on desktop (xl+), tablets & mobile use bottom floating dock */}
-          <nav className="hidden xl:flex items-center gap-0.5 2xl:gap-1 bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-1 rounded-xl shrink-0">
-            {/* TAB 1: DASHBOARD */}
-            <button
-              onClick={() => setActiveTab('dashboard')}
-              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
-                activeTab === 'dashboard' 
-                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
-              }`}
-            >
-              <LayoutDashboard size={13} className="shrink-0" />
-              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Dashboard</span>
-            </button>
-
-            {/* TAB 2: INVENTORY */}
-            <button
-              onClick={() => setActiveTab('inventory')}
-              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
-                activeTab === 'inventory' 
-                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
-              }`}
-            >
-              <Package size={13} className="shrink-0" />
-              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Inventory</span>
-            </button>
-
-            {/* TAB 3: KHATA & GALLA */}
-            <button
-              onClick={() => setActiveTab('khata')}
-              className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
-                activeTab === 'khata'
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
-              }`}
-            >
-              <BookOpen size={13} className="shrink-0" />
-              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Khata</span>
-            </button>
-
-            {/* TAB 4: REPAIRS & SOFTWARE */}
-            <button
-              onClick={() => setActiveTab('frp')}
-              className={`flex items-center gap-1.5 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer relative whitespace-nowrap ${
-                activeTab === 'frp' 
-                  ? 'bg-gradient-to-r from-teal-600 to-sky-600 text-white font-extrabold shadow-xs' 
-                  : 'text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-500/10'
-              }`}
-            >
-              <Wrench size={13} className={`shrink-0 ${activeTab === 'frp' ? 'text-white' : 'text-teal-600 dark:text-teal-400'}`} />
-              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Repairs</span>
-              <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
-                activeTab === 'frp' ? 'bg-white/20 text-white' : 'bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300'
-              }`}>
-                {repairJobs.filter((j) => j.status !== 'Delivered' && j.status !== 'Cancelled').length + frpRecords.length}
-              </span>
-            </button>
-
-            {/* TAB 5: LEDGER */}
-            <button
-              onClick={() => setActiveTab('history')}
-              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
-                activeTab === 'history' 
-                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
-              }`}
-            >
-              <History size={13} className="shrink-0" />
-              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Ledger</span>
-            </button>
-
-            {/* TAB 6: MARKETING */}
-            <button
-              onClick={() => setActiveTab('marketing')}
-              className={`flex items-center gap-1.5 2xl:gap-2 py-1.5 px-2.5 2xl:px-3.5 rounded-lg transition-all active:scale-[0.95] cursor-pointer whitespace-nowrap ${
-                activeTab === 'marketing' 
-                  ? 'bg-blue-600 text-white font-bold shadow-xs' 
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800/60'
-              }`}
-            >
-              <Megaphone size={13} className="shrink-0" />
-              <span className="text-[11px] 2xl:text-xs font-mono uppercase tracking-wider">Marketing</span>
-            </button>
+          {/* Center Tabs: Smooth Rounded-Full Pills (xl+) */}
+          <nav
+            className="hidden xl:flex items-center gap-1 p-1 rounded-full border shrink-0"
+            style={{
+              backgroundColor: 'var(--theme-input)',
+              borderColor: 'var(--theme-border)'
+            }}
+          >
+            {[
+              { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+              { id: 'inventory', label: 'Inventory', icon: Package },
+              { id: 'khata', label: 'Khata', icon: BookOpen },
+              {
+                id: 'frp',
+                label: 'Repairs',
+                icon: Wrench,
+                badge:
+                  repairJobs.filter((j) => j.status !== 'Delivered' && j.status !== 'Cancelled')
+                    .length + frpRecords.length
+              },
+              { id: 'history', label: 'Ledger', icon: History },
+              { id: 'marketing', label: 'Marketing', icon: Megaphone }
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className="flex items-center gap-1.5 py-1.5 px-3 2xl:px-3.5 rounded-full transition-all active:scale-[0.96] cursor-pointer whitespace-nowrap text-[11px] 2xl:text-xs font-semibold"
+                  style={
+                    isActive
+                      ? {
+                          backgroundColor: 'var(--theme-accent)',
+                          color: 'var(--theme-accent-fg)'
+                        }
+                      : { color: 'var(--theme-text-muted)' }
+                  }
+                >
+                  <Icon size={13} className="shrink-0" />
+                  <span>{tab.label}</span>
+                  {typeof tab.badge === 'number' && (
+                    <span
+                      className="text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums"
+                      style={
+                        isActive
+                          ? { backgroundColor: 'rgba(0,0,0,0.16)', color: 'var(--theme-accent-fg)' }
+                          : { backgroundColor: 'var(--theme-accent-soft)', color: 'var(--theme-accent)' }
+                      }
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
           {/* Right Actions (Auth, Owner/Lock, and Desktop Sync/Theme Tools) */}
@@ -1087,33 +1087,42 @@ export default function App() {
               </div>
             )}
 
-            {/* DUAL DARK THEME TOGGLE (Obsidian vs Slate) */}
-            <div className="hidden sm:flex items-center bg-[#090D16] border border-slate-800 p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Switch Theme: Dark (Obsidian) vs Slate">
+            {/* SLEEK PILL THEME SWITCHER: Charcoal Gold vs Midnight Sky */}
+            <div
+              className="hidden sm:flex items-center p-0.5 rounded-full border select-none shrink-0"
+              style={{
+                backgroundColor: 'var(--theme-input)',
+                borderColor: 'var(--theme-border)'
+              }}
+              title="Switch Theme: Charcoal Gold vs Midnight Sky"
+            >
               <button
                 type="button"
-                onClick={() => handleSetTheme('obsidian')}
-                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
-                  themeMode === 'obsidian'
-                    ? 'bg-black text-cyan-300 font-bold shadow-xs border border-cyan-500/40'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title="Obsidian Dark Theme"
+                onClick={() => handleSetTheme('charcoal')}
+                className="flex items-center gap-1 px-2 2xl:px-2.5 py-1 rounded-full transition-all cursor-pointer text-[10px] font-semibold"
+                style={
+                  themeMode === 'charcoal'
+                    ? { backgroundColor: '#F8B88B', color: '#18181B' }
+                    : { color: 'var(--theme-text-muted)' }
+                }
+                title="Charcoal Gold — Luxury Matte Dark Theme"
               >
-                <Moon size={11} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-slate-400'} />
-                <span className="hidden 2xl:inline">Obsidian</span>
+                <Sparkles size={11} />
+                <span className="hidden 2xl:inline">Charcoal Gold</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleSetTheme('slate')}
-                className={`flex items-center gap-1 px-1.5 2xl:px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
-                  themeMode === 'slate'
-                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-xs border border-sky-400/50'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title="Slate Navy Theme"
+                onClick={() => handleSetTheme('midnight')}
+                className="flex items-center gap-1 px-2 2xl:px-2.5 py-1 rounded-full transition-all cursor-pointer text-[10px] font-semibold"
+                style={
+                  themeMode === 'midnight'
+                    ? { backgroundColor: '#38BDF8', color: '#0B132B' }
+                    : { color: 'var(--theme-text-muted)' }
+                }
+                title="Midnight Sky — Navy & Ocean Sky Theme"
               >
-                <Layers size={11} className={themeMode === 'slate' ? 'text-sky-300' : 'text-slate-400'} />
-                <span className="hidden 2xl:inline">Slate</span>
+                <Moon size={11} />
+                <span className="hidden 2xl:inline">Midnight Sky</span>
               </button>
             </div>
 
@@ -1245,30 +1254,39 @@ export default function App() {
                 <Store size={12} />
               </button>
             )}
-            <div className="flex items-center bg-[#111827] border border-slate-800 p-0.5 rounded-lg text-xs font-mono select-none shrink-0" title="Switch Theme: Obsidian vs Slate">
+            <div
+              className="flex items-center p-0.5 rounded-full border select-none shrink-0"
+              style={{
+                backgroundColor: 'var(--theme-input)',
+                borderColor: 'var(--theme-border)'
+              }}
+              title="Switch Theme: Charcoal Gold vs Midnight Sky"
+            >
               <button
                 type="button"
-                onClick={() => handleSetTheme('obsidian')}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
-                  themeMode === 'obsidian'
-                    ? 'bg-black text-cyan-300 font-bold shadow-xs border border-cyan-500/40'
-                    : 'text-slate-400'
-                }`}
+                onClick={() => handleSetTheme('charcoal')}
+                className="flex items-center gap-1 px-2.5 py-0.5 rounded-full transition-all cursor-pointer text-[10px] font-semibold"
+                style={
+                  themeMode === 'charcoal'
+                    ? { backgroundColor: '#F8B88B', color: '#18181B' }
+                    : { color: 'var(--theme-text-muted)' }
+                }
               >
-                <Moon size={10} className={themeMode === 'obsidian' ? 'text-cyan-400' : 'text-slate-400'} />
-                <span>Obsidian</span>
+                <Sparkles size={10} />
+                <span>Charcoal</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleSetTheme('slate')}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition-all cursor-pointer text-[10px] ${
-                  themeMode === 'slate'
-                    ? 'bg-[#1E293B] text-sky-300 font-bold shadow-xs border border-sky-400/50'
-                    : 'text-slate-400'
-                }`}
+                onClick={() => handleSetTheme('midnight')}
+                className="flex items-center gap-1 px-2.5 py-0.5 rounded-full transition-all cursor-pointer text-[10px] font-semibold"
+                style={
+                  themeMode === 'midnight'
+                    ? { backgroundColor: '#38BDF8', color: '#0B132B' }
+                    : { color: 'var(--theme-text-muted)' }
+                }
               >
-                <Layers size={10} className={themeMode === 'slate' ? 'text-sky-300' : 'text-slate-400'} />
-                <span>Slate</span>
+                <Moon size={10} />
+                <span>Midnight</span>
               </button>
             </div>
           </div>
@@ -1646,86 +1664,65 @@ export default function App() {
       </div>
 
       {/* ========================================================= */}
+      {/* FLOATING '+' QUICK BILLING ACTION BUTTON */}
+      {/* ========================================================= */}
+      {activeTab !== 'dashboard' && (
+        <button
+          type="button"
+          onClick={handleOpenNewBill}
+          title="Quick New Sale / Bill (F2)"
+          aria-label="New Quick Sale"
+          className="theme-accent-btn fixed bottom-20 xl:bottom-6 right-4 sm:right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center shadow-xl active:scale-95 transition-transform cursor-pointer"
+        >
+          <Plus size={22} strokeWidth={2.5} />
+        </button>
+      )}
+
+      {/* ========================================================= */}
       {/* MOBILE & TABLET BOTTOM NAVIGATION BAR (Visible below xl) */}
       {/* ========================================================= */}
-      <nav className="xl:hidden fixed bottom-2.5 inset-x-2 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] bg-white/95 dark:bg-[#111827]/95 backdrop-blur-lg border border-slate-200 dark:border-slate-800 py-1.5 px-1.5 flex justify-around items-center select-none z-40 rounded-2xl shadow-lg shadow-slate-900/10 dark:shadow-[0_12px_32px_rgba(0,0,0,0.7)]">
-        {/* TAB 1: DASHBOARD */}
-        <button
-          onClick={() => setActiveTab('dashboard')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'dashboard' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'dashboard' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-            <LayoutDashboard size={17} />
-          </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Home</span>
-        </button>
-
-        {/* TAB 2: INVENTORY */}
-        <button
-          onClick={() => setActiveTab('inventory')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'inventory' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'inventory' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-            <Package size={17} />
-          </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Stock</span>
-        </button>
-
-        {/* TAB 3: KHATA & GALLA */}
-        <button
-          onClick={() => setActiveTab('khata')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'khata' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'khata' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-            <BookOpen size={17} />
-          </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Khata</span>
-        </button>
-
-        {/* TAB 4: REPAIRS & SOFTWARE */}
-        <button
-          onClick={() => setActiveTab('frp')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'frp' ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300'
-          }`}
-        >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'frp' ? 'bg-teal-50 dark:bg-teal-500/15' : ''}`}>
-            <Wrench size={17} />
-          </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Repairs</span>
-        </button>
-
-        {/* TAB 5: LEDGER HISTORY */}
-        <button
-          onClick={() => setActiveTab('history')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'history' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'history' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-            <History size={17} />
-          </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Ledger</span>
-        </button>
-
-        {/* TAB 6: MARKETING */}
-        <button
-          onClick={() => setActiveTab('marketing')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-xl transition-all active:scale-[0.95] relative min-w-0 ${
-            activeTab === 'marketing' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <div className={`p-1.5 rounded-lg transition-colors ${activeTab === 'marketing' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-            <Megaphone size={17} />
-          </div>
-          <span className="text-[8px] font-mono font-bold uppercase tracking-wide">Market</span>
-        </button>
+      <nav
+        className="xl:hidden fixed bottom-2.5 inset-x-2 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[540px] backdrop-blur-lg border py-1.5 px-2 flex justify-around items-center select-none z-40 rounded-full"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--theme-card) 95%, transparent)',
+          borderColor: 'var(--theme-border)',
+          boxShadow: 'var(--theme-shadow)'
+        }}
+      >
+        {[
+          { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+          { id: 'inventory', label: 'Stock', icon: Package },
+          { id: 'khata', label: 'Khata', icon: BookOpen },
+          { id: 'frp', label: 'Repairs', icon: Wrench },
+          { id: 'history', label: 'Ledger', icon: History },
+          { id: 'marketing', label: 'Market', icon: Megaphone }
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className="flex flex-col items-center gap-0.5 py-1 px-2 rounded-full transition-all active:scale-[0.95] relative min-w-0 cursor-pointer"
+              style={{ color: isActive ? 'var(--theme-accent)' : 'var(--theme-text-muted)' }}
+            >
+              <div
+                className="p-1.5 rounded-full transition-colors"
+                style={
+                  isActive
+                    ? {
+                        backgroundColor: 'var(--theme-accent)',
+                        color: 'var(--theme-accent-fg)'
+                      }
+                    : undefined
+                }
+              >
+                <Icon size={16} />
+              </div>
+              <span className="text-[9px] font-semibold tracking-tight">{tab.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       {/* ========================================================= */}

@@ -650,100 +650,103 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
       {/* Top 4 KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
             <span>Active Workshop Jobs</span>
-            <Wrench size={14} className="text-blue-600 dark:text-blue-400" />
+            <Wrench size={15} style={{ color: 'var(--theme-accent)' }} />
           </div>
           <div className="font-mono text-2xl font-bold text-slate-900 dark:text-white tabular-nums">{stats.activeCount}</div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Pending / In Progress / Parts</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Pending / In Progress / Parts</div>
         </div>
 
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
             <span>Ready for Pickup</span>
-            <CheckCircle2 size={14} className="text-emerald-700 dark:text-emerald-400" />
+            <CheckCircle2 size={15} style={{ color: 'var(--theme-positive)' }} />
           </div>
-          <div className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{stats.readyCount}</div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Call / WhatsApp customer</div>
+          <div className="font-mono text-2xl font-bold tabular-nums" style={{ color: 'var(--theme-positive)' }}>{stats.readyCount}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Call / WhatsApp customer</div>
         </div>
 
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
             <span>Delivered Today</span>
-            <IndianRupee size={14} className="text-teal-700 dark:text-teal-300" />
+            <IndianRupee size={15} style={{ color: 'var(--theme-positive)' }} />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-bold text-teal-700 dark:text-teal-300 tabular-nums">
+            <span className="font-mono text-2xl font-bold tabular-nums" style={{ color: 'var(--theme-positive)' }}>
               {stats.deliveredTodayCount}
             </span>
             <span className="font-mono text-xs text-slate-700 dark:text-slate-300 tabular-nums">
               ₹{stats.deliveredTodayAmount.toLocaleString('en-IN')}
             </span>
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Billed into POS Ledger</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Billed into POS Ledger</div>
         </div>
 
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
             <span>Pending Balance Due</span>
-            <Clock size={14} className="text-amber-700 dark:text-amber-400" />
+            <Clock size={15} style={{ color: 'var(--theme-negative)' }} />
           </div>
-          <div className="font-mono text-2xl font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+          <div className="font-mono text-2xl font-bold tabular-nums" style={{ color: 'var(--theme-negative)' }}>
             ₹{stats.pendingBalanceTotal.toLocaleString('en-IN')}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Collectible on delivery</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Collectible on delivery</div>
         </div>
       </div>
 
       {/* Controls Bar */}
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
           {/* Search */}
           <div className="relative flex-1 max-w-md">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Token, Customer, Phone, Model, IMEI..."
-              className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
+              className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-full pl-9 pr-4 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none"
             />
           </div>
 
-          {/* Filter Tabs */}
-          <div className="flex items-center gap-1 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-1 rounded-lg overflow-x-auto">
+          {/* Rounded-Full Filter Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'active', label: 'Active' },
+                { id: 'active', label: 'Pending' },
                 { id: 'ready', label: 'Ready' },
                 { id: 'delivered', label: 'Delivered' },
                 { id: 'cancelled', label: 'Cancelled' }
               ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  statusFilter === tab.id
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ).map((tab) => {
+              const isSelected = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap border ${
+                    isSelected
+                      ? 'theme-accent-btn border-transparent shadow-sm font-bold'
+                      : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-card-hover)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
         <button
           type="button"
           onClick={openCreateModal}
-          className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition-colors cursor-pointer shrink-0"
+          className="theme-accent-btn flex items-center justify-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs transition-all cursor-pointer shrink-0 shadow-sm active:scale-[0.98]"
         >
-          <Plus size={15} />
+          <Plus size={15} strokeWidth={2.5} />
           <span>New Job Card</span>
         </button>
       </div>

@@ -80,23 +80,25 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-1 rounded-xl shrink-0 self-start sm:self-auto">
+        <div
+          className="flex items-center gap-1 border p-1 rounded-full shrink-0 self-start sm:self-auto"
+          style={{ backgroundColor: 'var(--theme-card)', borderColor: 'var(--theme-border)' }}
+        >
           <button
             type="button"
             onClick={() => setSubTab('jobs')}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               subTab === 'jobs'
-                ? 'bg-blue-600 text-white font-bold'
-                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                ? 'theme-accent-btn font-bold shadow-sm'
+                : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
             }`}
           >
             <Wrench size={14} />
             <span>Repair Job Cards</span>
             {activeJobsCount > 0 && (
               <span
-                className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'jobs' ? 'text-white/85' : 'text-emerald-700 dark:text-emerald-400'
-                }`}
+                className="font-mono text-[10px] tabular-nums"
+                style={{ color: subTab === 'jobs' ? 'var(--theme-accent-fg)' : 'var(--theme-positive)' }}
               >
                 {activeJobsCount}
               </span>
@@ -106,19 +108,18 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('frp')}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               subTab === 'frp'
-                ? 'bg-teal-600 text-white font-bold'
-                : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                ? 'theme-accent-btn font-bold shadow-sm'
+                : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
             }`}
           >
             <ShieldCheck size={14} />
             <span>FRP / Software</span>
             {frpRecords.length > 0 && (
               <span
-                className={`font-mono text-[10px] tabular-nums ${
-                  subTab === 'frp' ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
-                }`}
+                className="font-mono text-[10px] tabular-nums"
+                style={{ color: subTab === 'frp' ? 'var(--theme-accent-fg)' : 'var(--theme-text-muted)' }}
               >
                 {frpRecords.length}
               </span>
