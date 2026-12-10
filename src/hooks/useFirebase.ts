@@ -20,9 +20,300 @@ import {
 import { db, auth, googleProvider, isConfigured, handleFirestoreError, OperationType, cleanFirestoreData } from '../lib/firebase';
 import { Category, DEFAULT_CATEGORIES, Product, Transaction, FrpRecord, KhataParty, KhataEntry, ShopExpense, GallaClosing, RepairJob, ShopProfile } from '../types';
 
+export interface PushSyncResult {
+  pushedCount: number;
+  failedCollections: string[];
+  permissionDenied: boolean;
+  errorMessage: string | null;
+}
+
+const VALID_TX_TYPES = new Set(['procurement', 'sale', 'warranty_claim']);
+const VALID_FRP_PAYMENT_MODES = new Set(['Cash', 'UPI', 'Card', 'Pending']);
+const VALID_FRP_STATUSES = new Set(['Completed', 'In-Progress', 'Suspicious / Rejected']);
+const VALID_KHATA_PARTY_TYPES = new Set(['customer', 'dealer', 'shopkeeper']);
+const VALID_KHATA_PAYMENT_MODES = new Set(['Cash', 'UPI', 'Bank Transfer', 'Card', 'Adjustment']);
+const VALID_EXPENSE_PAYMENT_MODES = new Set(['Cash', 'UPI', 'Bank Transfer', 'Card']);
+const VALID_REPAIR_ADVANCE_MODES = new Set(['Cash', 'UPI', 'Card', 'Bank Transfer']);
+const VALID_REPAIR_STATUSES = new Set(['Pending', 'In Progress', 'Waiting Parts', 'Ready', 'Delivered', 'Cancelled']);
+const BASE64_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function clampNumber(val: unknown, min: number, max: number, fallback: number = 0): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+function cleanStr(val: unknown, maxLen: number, fallback: string = ''): string {
+  const str = String(val ?? '').trim();
+  return (str || fallback).slice(0, maxLen);
+}
+
+function isFirestorePermissionError(err: any): boolean {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return code.includes('permission-denied') || msg.includes('missing or insufficient permissions') || msg.includes('permission_denied');
+}
+
+function sanitizeCategoryPayload(cat: Category, userId: string): Record<string, any> | null {
+  const key = cleanStr(cat.key, 80);
+  if (!key) return null;
+  return {
+    key,
+    name: cleanStr(cat.name, 100, key),
+    icon: cleanStr(cat.icon, 60, 'Layers'),
+    gradientFrom: cleanStr(cat.gradientFrom, 32, '#5B8DEF'),
+    gradientTo: cleanStr(cat.gradientTo, 32, '#2DD4BF'),
+    userId
+  };
+}
+
+function sanitizeProductPayload(prod: Product, userId: string): Record<string, any> | null {
+  const id = cleanStr(prod.id, 100);
+  if (!id) return null;
+  const payload: Record<string, any> = {
+    id,
+    name: cleanStr(prod.name, 200, 'Unnamed Product'),
+    sku: cleanStr(prod.sku, 80),
+    categoryKey: cleanStr(prod.categoryKey, 80, 'other'),
+    quantity: clampNumber(prod.quantity, -100000, 1000000, 0),
+    purchaseCost: clampNumber(prod.purchaseCost, 0, 100000000, 0),
+    recommendedSellPrice: clampNumber(prod.recommendedSellPrice, 0, 100000000, 0),
+    lastUpdated: cleanStr(prod.lastUpdated, 64, new Date().toISOString()),
+    userId
+  };
+  if (prod.minSellPrice !== undefined && prod.minSellPrice !== null && Number.isFinite(Number(prod.minSellPrice))) {
+    payload.minSellPrice = clampNumber(prod.minSellPrice, 0, 100000000, 0);
+  }
+  if (prod.warrantyMonths !== undefined && prod.warrantyMonths !== null && Number.isFinite(Number(prod.warrantyMonths))) {
+    payload.warrantyMonths = clampNumber(prod.warrantyMonths, 0, 1200, 0);
+  }
+  if (prod.defectiveQuantity !== undefined && prod.defectiveQuantity !== null && Number.isFinite(Number(prod.defectiveQuantity))) {
+    payload.defectiveQuantity = clampNumber(prod.defectiveQuantity, 0, 1000000, 0);
+  }
+  if (prod.isFolder !== undefined) payload.isFolder = !!prod.isFolder;
+  if (prod.brand) payload.brand = cleanStr(prod.brand, 80);
+  if (prod.primaryModel) payload.primaryModel = cleanStr(prod.primaryModel, 120);
+  if (Array.isArray(prod.variants) && prod.variants.length > 0) {
+    payload.variants = prod.variants.slice(0, 50);
+  }
+  if (Array.isArray(prod.compatibility) && prod.compatibility.length > 0) {
+    payload.compatibility = prod.compatibility.slice(0, 100).map((m) => String(m).slice(0, 120));
+  }
+  if (prod.boxCode) payload.boxCode = cleanStr(prod.boxCode, 40);
+  if (prod.glassType) payload.glassType = cleanStr(prod.glassType, 80);
+  if (prod.compatibleModels) payload.compatibleModels = cleanStr(prod.compatibleModels, 2000);
+  return cleanFirestoreData(payload);
+}
+
+function sanitizeTransactionPayload(tx: Transaction, userId: string): Record<string, any> | null {
+  const id = cleanStr(tx.id, 100);
+  if (!id) return null;
+  const txType = VALID_TX_TYPES.has(tx.type) ? tx.type : 'sale';
+  const payload: Record<string, any> = {
+    id,
+    type: txType,
+    productId: cleanStr(tx.productId, 100, 'manual_item'),
+    productName: cleanStr(tx.productName, 250, 'Shop Item'),
+    categoryKey: cleanStr(tx.categoryKey, 80, 'other'),
+    quantity: clampNumber(tx.quantity, 1, 100000, 1),
+    unitPrice: clampNumber(tx.unitPrice, 0, 100000000, 0),
+    date: cleanStr(tx.date, 64, new Date().toISOString()),
+    userId
+  };
+  if (tx.notes !== undefined) payload.notes = cleanStr(tx.notes, 1000);
+  if (tx.paymentMode !== undefined) payload.paymentMode = cleanStr(tx.paymentMode, 64, 'Cash');
+  if (tx.customerPhone !== undefined) payload.customerPhone = cleanStr(tx.customerPhone, 40);
+  if (tx.customerName !== undefined) payload.customerName = cleanStr(tx.customerName, 150);
+  if (tx.warrantyExpiry) payload.warrantyExpiry = cleanStr(tx.warrantyExpiry, 64);
+  if (tx.frpRecordId) payload.frpRecordId = cleanStr(tx.frpRecordId, 100);
+  if (tx.frpTokenNo) payload.frpTokenNo = cleanStr(tx.frpTokenNo, 64);
+  return cleanFirestoreData(payload);
+}
+
+function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string): Record<string, any> | null {
+  const id = cleanStr(frp.id, 100);
+  if (!id) return null;
+  const customerType = frp.customerType === 'other_shop' ? 'other_shop' : 'direct_customer';
+  const resolvedCustomerName = cleanStr(
+    frp.customerName || frp.shopName || frp.shopkeeperName,
+    150,
+    customerType === 'other_shop' ? 'Dealer Shop' : 'Customer'
+  );
+  const rawPaymentMode = String(frp.paymentMode || 'Cash');
+  const paymentMode = VALID_FRP_PAYMENT_MODES.has(rawPaymentMode)
+    ? rawPaymentMode
+    : rawPaymentMode === 'Store Credit'
+    ? 'Pending'
+    : 'Cash';
+  const status = VALID_FRP_STATUSES.has(frp.status) ? frp.status : 'Completed';
+  const payload: Record<string, any> = {
+    id,
+    tokenNo: cleanStr(frp.tokenNo, 64, `FRP-${id.slice(-4)}`),
+    date: cleanStr(frp.date, 64, new Date().toISOString()),
+    customerType,
+    customerName: resolvedCustomerName,
+    customerMobile: cleanStr(frp.customerMobile, 40),
+    customerAadhar: cleanStr(frp.customerAadhar, 128),
+    customerAddress: cleanStr(frp.customerAddress, 400),
+    idProofType: cleanStr(frp.idProofType, 64, customerType === 'other_shop' ? 'No ID (Shop Dealer)' : 'Aadhaar Card'),
+    idProofNumber: cleanStr(frp.idProofNumber, 128),
+    shopName: cleanStr(frp.shopName, 150),
+    shopkeeperName: cleanStr(frp.shopkeeperName, 150),
+    shopkeeperMobile: cleanStr(frp.shopkeeperMobile, 40),
+    mobileBrand: cleanStr(frp.mobileBrand, 80, 'Mobile'),
+    modelName: cleanStr(frp.modelName, 120, 'Device'),
+    basebandVersion: cleanStr(frp.basebandVersion, 120),
+    androidVersion: cleanStr(frp.androidVersion, 64),
+    imei1: cleanStr(frp.imei1, 128),
+    imei2: cleanStr(frp.imei2, 128),
+    serialNumber: cleanStr(frp.serialNumber, 120),
+    billStatus: cleanStr(frp.billStatus, 64, 'other'),
+    workType: cleanStr(frp.workType, 120, 'FRP Unlock'),
+    charge: clampNumber(frp.charge, 0, 10000000, 0),
+    paymentMode,
+    status,
+    technicianNotes: cleanStr(frp.technicianNotes, 1000),
+    declarationAccepted: !!frp.declarationAccepted,
+    verifiedBy: cleanStr(frp.verifiedBy, 120, 'Counter'),
+    userId
+  };
+  if (
+    typeof frp.customerPhotoUrl === 'string' &&
+    frp.customerPhotoUrl.length > 0 &&
+    frp.customerPhotoUrl.length <= 250000 &&
+    BASE64_IMAGE_RE.test(frp.customerPhotoUrl)
+  ) {
+    payload.customerPhotoUrl = frp.customerPhotoUrl;
+  }
+  return cleanFirestoreData(payload);
+}
+
+function sanitizeKhataPartyPayload(party: KhataParty, userId: string): Record<string, any> | null {
+  const id = cleanStr(party.id, 100);
+  if (!id) return null;
+  const now = new Date().toISOString();
+  return cleanFirestoreData({
+    id,
+    name: cleanStr(party.name, 150, 'Customer'),
+    phone: cleanStr(party.phone, 40),
+    partyType: VALID_KHATA_PARTY_TYPES.has(party.partyType) ? party.partyType : 'customer',
+    shopName: cleanStr(party.shopName, 150),
+    address: cleanStr(party.address, 300),
+    notes: cleanStr(party.notes, 500),
+    dueDate: cleanStr(party.dueDate, 32),
+    createdAt: cleanStr(party.createdAt, 64, now),
+    updatedAt: cleanStr(party.updatedAt, 64, now),
+    userId
+  });
+}
+
+function sanitizeKhataEntryPayload(entry: KhataEntry, userId: string): Record<string, any> | null {
+  const id = cleanStr(entry.id, 100);
+  const partyId = cleanStr(entry.partyId, 100);
+  const amount = clampNumber(entry.amount, 0, 100000000, 0);
+  if (!id || !partyId || amount <= 0) return null;
+  const payload: Record<string, any> = {
+    id,
+    partyId,
+    partyName: cleanStr(entry.partyName, 150, 'Customer'),
+    entryType: entry.entryType === 'payment' ? 'payment' : 'udhaar',
+    amount,
+    description: cleanStr(entry.description, 400),
+    date: cleanStr(entry.date, 64, new Date().toISOString()),
+    recordedBy: cleanStr(entry.recordedBy, 120),
+    userId
+  };
+  if (entry.paymentMode && VALID_KHATA_PAYMENT_MODES.has(entry.paymentMode)) {
+    payload.paymentMode = entry.paymentMode;
+  }
+  if (entry.referenceTxId) {
+    payload.referenceTxId = cleanStr(entry.referenceTxId, 100);
+  }
+  return cleanFirestoreData(payload);
+}
+
+function sanitizeShopExpensePayload(exp: ShopExpense, userId: string): Record<string, any> | null {
+  const id = cleanStr(exp.id, 100);
+  const amount = clampNumber(exp.amount, 0, 100000000, 0);
+  if (!id || amount <= 0) return null;
+  return cleanFirestoreData({
+    id,
+    title: cleanStr(exp.title, 200, 'Shop Expense'),
+    category: cleanStr(exp.category, 80, 'Other'),
+    amount,
+    paymentMode: VALID_EXPENSE_PAYMENT_MODES.has(exp.paymentMode) ? exp.paymentMode : 'Cash',
+    date: cleanStr(exp.date, 64, new Date().toISOString()),
+    notes: cleanStr(exp.notes, 500),
+    recordedBy: cleanStr(exp.recordedBy, 120),
+    userId
+  });
+}
+
+function sanitizeGallaClosingPayload(gc: GallaClosing, userId: string): Record<string, any> | null {
+  const id = cleanStr(gc.id, 100);
+  const dateKey = cleanStr(gc.dateKey, 32);
+  if (!id || !dateKey) return null;
+  return cleanFirestoreData({
+    id,
+    dateKey,
+    openingCash: clampNumber(gc.openingCash, 0, 100000000, 0),
+    cashSales: clampNumber(gc.cashSales, 0, 100000000, 0),
+    upiSales: clampNumber(gc.upiSales, 0, 100000000, 0),
+    creditSales: clampNumber(gc.creditSales, 0, 100000000, 0),
+    khataCashIn: clampNumber(gc.khataCashIn, 0, 100000000, 0),
+    khataUpiIn: clampNumber(gc.khataUpiIn, 0, 100000000, 0),
+    cashExpenses: clampNumber(gc.cashExpenses, 0, 100000000, 0),
+    upiExpenses: clampNumber(gc.upiExpenses, 0, 100000000, 0),
+    expectedCashInDrawer: clampNumber(gc.expectedCashInDrawer, -100000000, 100000000, 0),
+    actualCashCounted: clampNumber(gc.actualCashCounted, 0, 100000000, 0),
+    difference: clampNumber(gc.difference, -100000000, 100000000, 0),
+    notes: cleanStr(gc.notes, 500),
+    closedBy: cleanStr(gc.closedBy, 120),
+    closedAt: cleanStr(gc.closedAt, 64, new Date().toISOString()),
+    userId
+  });
+}
+
+function sanitizeRepairJobPayload(rj: RepairJob, userId: string): Record<string, any> | null {
+  const id = cleanStr(rj.id, 100);
+  if (!id) return null;
+  const now = new Date().toISOString();
+  const payload: Record<string, any> = {
+    id,
+    jobToken: cleanStr(rj.jobToken, 40, `JOB-${id.slice(-4)}`),
+    customerName: cleanStr(rj.customerName, 150, 'Customer'),
+    customerPhone: cleanStr(rj.customerPhone, 40),
+    deviceBrand: cleanStr(rj.deviceBrand, 80, 'Mobile'),
+    deviceModel: cleanStr(rj.deviceModel, 120, 'Device'),
+    imeiOrSerial: cleanStr(rj.imeiOrSerial, 80),
+    passcodeNote: cleanStr(rj.passcodeNote, 80),
+    problemDescription: cleanStr(rj.problemDescription, 500, 'Repair Work'),
+    accessoriesReceived: Array.isArray(rj.accessoriesReceived)
+      ? rj.accessoriesReceived.slice(0, 10).map((a) => String(a).slice(0, 60))
+      : [],
+    estimatedCost: clampNumber(rj.estimatedCost, 0, 10000000, 0),
+    advancePaid: clampNumber(rj.advancePaid, 0, 10000000, 0),
+    finalCost: clampNumber(rj.finalCost, 0, 10000000, 0),
+    status: VALID_REPAIR_STATUSES.has(rj.status) ? rj.status : 'Pending',
+    technicianName: cleanStr(rj.technicianName, 120),
+    technicianNotes: cleanStr(rj.technicianNotes, 600),
+    expectedDeliveryDate: cleanStr(rj.expectedDeliveryDate, 32),
+    deliveredAt: cleanStr(rj.deliveredAt, 64),
+    billedTransactionId: cleanStr(rj.billedTransactionId, 100),
+    createdAt: cleanStr(rj.createdAt, 64, now),
+    updatedAt: cleanStr(rj.updatedAt, 64, now),
+    userId
+  };
+  if (rj.advanceMode && VALID_REPAIR_ADVANCE_MODES.has(rj.advanceMode)) {
+    payload.advanceMode = rj.advanceMode;
+  }
+  return cleanFirestoreData(payload);
+}
+
 export function useFirebase() {
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const activeUnsubsRef = useRef<(() => void)[]>([]);
   const isSigningOutRef = useRef<boolean>(false);
@@ -61,7 +352,6 @@ export function useFirebase() {
     if (cleanCode) {
       localStorage.setItem('accessories_sync_code', cleanCode);
       setSyncCodeState(cleanCode);
-      // Reset loaded state to trigger a re-sync
       setLoadedQueries({
         categories: false,
         products: false,
@@ -77,7 +367,7 @@ export function useFirebase() {
     }
   };
 
-  // Determine active sync ID (prioritize Google UID or fallback to anonymous user UID or syncCode)
+  // Determine active sync ID
   const isGoogleAuth = !!user && !user.isAnonymous;
   const syncId = user ? user.uid : syncCode;
 
@@ -154,6 +444,7 @@ export function useFirebase() {
           });
           setUser(result.user);
           setAuthError(null);
+          setSyncError(null);
         }
       })
       .catch((err: any) => {
@@ -165,6 +456,7 @@ export function useFirebase() {
 
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       if (u && !u.isAnonymous) {
+        setSyncError(null);
         setLoadedQueries({
           categories: false,
           products: false,
@@ -179,8 +471,9 @@ export function useFirebase() {
         });
         setUser(u);
       } else {
-        // Operate locally with SQLite when signed out (Anonymous Auth is disabled in Firebase Console)
+        // Operate locally with SQLite when signed out
         setUser(null);
+        setSyncError(null);
         setLoading(false);
         setLoadedQueries({
           categories: true,
@@ -200,7 +493,7 @@ export function useFirebase() {
     return unsubscribe;
   }, []);
 
-  // Helper to cleanly detach all active Firestore listeners (called before signOut and on cleanup)
+  // Helper to cleanly detach all active Firestore listeners
   const detachAllListeners = () => {
     const unsubs = activeUnsubsRef.current;
     activeUnsubsRef.current = [];
@@ -224,6 +517,14 @@ export function useFirebase() {
       auth.currentUser.uid !== user.uid
     ) {
       setFbCategories([]);
+      setFbProducts([]);
+      setFbTransactions([]);
+      setFbFrpRecords([]);
+      setFbKhataParties([]);
+      setFbKhataEntries([]);
+      setFbShopExpenses([]);
+      setFbGallaClosings([]);
+      setFbRepairJobs([]);
       setFbShopProfile(null);
       setFbFromCache(false);
       setFbHasPendingWrites(false);
@@ -244,6 +545,7 @@ export function useFirebase() {
     }
 
     setLoading(true);
+    setSyncError(null);
     setLoadedQueries({
       categories: false,
       products: false,
@@ -257,7 +559,6 @@ export function useFirebase() {
       shopProfile: false
     });
 
-    // Queries scoped to the active authenticated user with safe upper bounds
     const activeUserId = user.uid;
     const isSessionStillActive = () =>
       !isSigningOutRef.current && !!auth?.currentUser && auth.currentUser.uid === activeUserId;
@@ -272,26 +573,44 @@ export function useFirebase() {
     const gallaClosingsQuery = query(collection(db, 'galla_closings'), where('userId', '==', activeUserId), limit(750));
     const repairJobsQuery = query(collection(db, 'repair_jobs'), where('userId', '==', activeUserId), limit(1500));
 
-    // Track per-listener metadata so the header badge accurately reflects live cache & pending offline writes
-    const syncMeta = {
+    // Track per-listener metadata across ALL 10 collections
+    const syncMeta: Record<string, { fromCache: boolean; hasPendingWrites: boolean }> = {
       categories: { fromCache: false, hasPendingWrites: false },
       products: { fromCache: false, hasPendingWrites: false },
-      transactions: { fromCache: false, hasPendingWrites: false }
+      transactions: { fromCache: false, hasPendingWrites: false },
+      frp_records: { fromCache: false, hasPendingWrites: false },
+      khata_parties: { fromCache: false, hasPendingWrites: false },
+      khata_entries: { fromCache: false, hasPendingWrites: false },
+      shop_expenses: { fromCache: false, hasPendingWrites: false },
+      galla_closings: { fromCache: false, hasPendingWrites: false },
+      repair_jobs: { fromCache: false, hasPendingWrites: false },
+      shop_profiles: { fromCache: false, hasPendingWrites: false }
     };
+    const deniedCollections = new Set<string>();
+
     const updateAggregatedSyncMeta = () => {
-      setFbFromCache(
-        syncMeta.categories.fromCache ||
-        syncMeta.products.fromCache ||
-        syncMeta.transactions.fromCache
-      );
-      setFbHasPendingWrites(
-        syncMeta.categories.hasPendingWrites ||
-        syncMeta.products.hasPendingWrites ||
-        syncMeta.transactions.hasPendingWrites
-      );
+      const vals = Object.values(syncMeta);
+      setFbFromCache(vals.some((v) => v.fromCache));
+      setFbHasPendingWrites(vals.some((v) => v.hasPendingWrites));
     };
 
-    // 1. Sync Categories (includeMetadataChanges for offline cache & pending-write awareness + default category auto-sync)
+    const reportListenerError = (collectionLabel: string, op: OperationType, error: any) => {
+      if (!isSessionStillActive()) return;
+      handleFirestoreError(error, op, collectionLabel);
+      if (isFirestorePermissionError(error)) {
+        deniedCollections.add(collectionLabel);
+        const missingEmailClaim = !auth?.currentUser?.email || !auth?.currentUser?.emailVerified;
+        setSyncError(
+          missingEmailClaim
+            ? `Firebase Rules blocked (${Array.from(deniedCollections).join(', ')}): Google session me email null/unverified hai. Firebase Console (shivaji-20469) > Firestore Rules me request.auth.uid based rule publish karein.`
+            : `Firebase Firestore Rules blocked (${Array.from(deniedCollections).join(', ')}). Firebase Console (shivaji-20469) > Firestore Database > Rules publish karein.`
+        );
+      } else {
+        setSyncError(`Firebase sync error (${collectionLabel}): ${error?.message || 'Connection failed'}`);
+      }
+    };
+
+    // 1. Sync Categories
     const unsubCategories = onSnapshot(
       categoriesQuery,
       { includeMetadataChanges: true },
@@ -322,8 +641,6 @@ export function useFirebase() {
         setFbCategories(items);
         setLoadedQueries(prev => ({ ...prev, categories: true }));
 
-        // Auto-sync any missing default categories (including tempered_glass) non-blockingly into Firestore
-        // When online, wait for server-confirmed snapshot (!fromCache) to avoid redundant writes; when offline, queue immediately
         const canSeedDefaults = !snapshot.metadata.fromCache || (typeof navigator !== 'undefined' && !navigator.onLine);
         if (canSeedDefaults && isSessionStillActive() && db) {
           let deletedKeys = new Set<string>();
@@ -341,7 +658,6 @@ export function useFirebase() {
             if (!existingKeys.has(defaultCat.key) && !syncedDefaultCatsRef.current.has(syncTag)) {
               syncedDefaultCatsRef.current.add(syncTag);
               const docId = `${activeUserId}_${defaultCat.key}`;
-              // Non-blocking setDoc so Firestore's persistentLocalCache queues immediately even offline
               setDoc(
                 doc(db, 'categories', docId),
                 {
@@ -355,18 +671,14 @@ export function useFirebase() {
                 { merge: true }
               ).catch((err) => {
                 syncedDefaultCatsRef.current.delete(syncTag);
-                if (isSessionStillActive()) {
-                  handleFirestoreError(err, OperationType.CREATE, `categories/${docId}`);
-                }
+                reportListenerError('categories', OperationType.CREATE, err);
               });
             }
           });
         }
       },
       (error) => {
-        if (isSessionStillActive()) {
-          handleFirestoreError(error, OperationType.LIST, 'categories');
-        }
+        reportListenerError('categories', OperationType.LIST, error);
         setLoadedQueries(prev => ({ ...prev, categories: true }));
       }
     );
@@ -384,18 +696,13 @@ export function useFirebase() {
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Product;
           const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({
-            ...data,
-            id: data.id || rawId
-          });
+          items.push({ ...data, id: data.id || rawId });
         });
         setFbProducts(items);
         setLoadedQueries(prev => ({ ...prev, products: true }));
       },
       (error) => {
-        if (isSessionStillActive()) {
-          handleFirestoreError(error, OperationType.LIST, 'products');
-        }
+        reportListenerError('products', OperationType.LIST, error);
         setLoadedQueries(prev => ({ ...prev, products: true }));
       }
     );
@@ -413,160 +720,201 @@ export function useFirebase() {
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Transaction;
           const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-          items.push({
-            ...data,
-            id: data.id || rawId
-          });
+          items.push({ ...data, id: data.id || rawId });
         });
         items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setFbTransactions(items);
         setLoadedQueries(prev => ({ ...prev, transactions: true }));
       },
       (error) => {
-        if (isSessionStillActive()) {
-          handleFirestoreError(error, OperationType.LIST, 'transactions');
-        }
+        reportListenerError('transactions', OperationType.LIST, error);
         setLoadedQueries(prev => ({ ...prev, transactions: true }));
       }
     );
 
     // 4. Sync FRP Records
-    const unsubFrp = onSnapshot(frpQuery, (snapshot) => {
-      const items: FrpRecord[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as FrpRecord;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({
-          ...data,
-          id: data.id || rawId
+    const unsubFrp = onSnapshot(
+      frpQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.frp_records.fromCache = snapshot.metadata.fromCache;
+        syncMeta.frp_records.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: FrpRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as FrpRecord;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({ ...data, id: data.id || rawId });
         });
-      });
-      items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      setFbFrpRecords(items);
-      setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'frp_records');
+        items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setFbFrpRecords(items);
+        setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
+      },
+      (error) => {
+        reportListenerError('frp_records', OperationType.LIST, error);
+        setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, frpRecords: true }));
-    });
+    );
 
     // 5. Sync Khata Parties
-    const unsubKhataParties = onSnapshot(khataPartiesQuery, (snapshot) => {
-      const items: KhataParty[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as KhataParty;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({ ...data, id: data.id || rawId });
-      });
-      items.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-      setFbKhataParties(items);
-      setLoadedQueries(prev => ({ ...prev, khataParties: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'khata_parties');
+    const unsubKhataParties = onSnapshot(
+      khataPartiesQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.khata_parties.fromCache = snapshot.metadata.fromCache;
+        syncMeta.khata_parties.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: KhataParty[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as KhataParty;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({ ...data, id: data.id || rawId });
+        });
+        items.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        setFbKhataParties(items);
+        setLoadedQueries(prev => ({ ...prev, khataParties: true }));
+      },
+      (error) => {
+        reportListenerError('khata_parties', OperationType.LIST, error);
+        setLoadedQueries(prev => ({ ...prev, khataParties: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, khataParties: true }));
-    });
+    );
 
     // 6. Sync Khata Entries
-    const unsubKhataEntries = onSnapshot(khataEntriesQuery, (snapshot) => {
-      const items: KhataEntry[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as KhataEntry;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({ ...data, id: data.id || rawId });
-      });
-      items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      setFbKhataEntries(items);
-      setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'khata_entries');
+    const unsubKhataEntries = onSnapshot(
+      khataEntriesQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.khata_entries.fromCache = snapshot.metadata.fromCache;
+        syncMeta.khata_entries.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: KhataEntry[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as KhataEntry;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({ ...data, id: data.id || rawId });
+        });
+        items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setFbKhataEntries(items);
+        setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
+      },
+      (error) => {
+        reportListenerError('khata_entries', OperationType.LIST, error);
+        setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, khataEntries: true }));
-    });
+    );
 
     // 7. Sync Shop Expenses
-    const unsubShopExpenses = onSnapshot(shopExpensesQuery, (snapshot) => {
-      const items: ShopExpense[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as ShopExpense;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({ ...data, id: data.id || rawId });
-      });
-      items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      setFbShopExpenses(items);
-      setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'shop_expenses');
+    const unsubShopExpenses = onSnapshot(
+      shopExpensesQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.shop_expenses.fromCache = snapshot.metadata.fromCache;
+        syncMeta.shop_expenses.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: ShopExpense[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as ShopExpense;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({ ...data, id: data.id || rawId });
+        });
+        items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setFbShopExpenses(items);
+        setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
+      },
+      (error) => {
+        reportListenerError('shop_expenses', OperationType.LIST, error);
+        setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, shopExpenses: true }));
-    });
+    );
 
     // 8. Sync Galla Closings
-    const unsubGallaClosings = onSnapshot(gallaClosingsQuery, (snapshot) => {
-      const items: GallaClosing[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as GallaClosing;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({ ...data, id: data.id || rawId });
-      });
-      items.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-      setFbGallaClosings(items);
-      setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'galla_closings');
+    const unsubGallaClosings = onSnapshot(
+      gallaClosingsQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.galla_closings.fromCache = snapshot.metadata.fromCache;
+        syncMeta.galla_closings.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: GallaClosing[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as GallaClosing;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({ ...data, id: data.id || rawId });
+        });
+        items.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+        setFbGallaClosings(items);
+        setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
+      },
+      (error) => {
+        reportListenerError('galla_closings', OperationType.LIST, error);
+        setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, gallaClosings: true }));
-    });
+    );
 
     // 9. Sync Repair Jobs
-    const unsubRepairJobs = onSnapshot(repairJobsQuery, (snapshot) => {
-      const items: RepairJob[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as RepairJob;
-        const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
-        items.push({ ...data, id: data.id || rawId });
-      });
-      items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setFbRepairJobs(items);
-      setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.LIST, 'repair_jobs');
+    const unsubRepairJobs = onSnapshot(
+      repairJobsQuery,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        syncMeta.repair_jobs.fromCache = snapshot.metadata.fromCache;
+        syncMeta.repair_jobs.hasPendingWrites = snapshot.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        const items: RepairJob[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as RepairJob;
+          const rawId = docSnap.id.startsWith(`${activeUserId}_`) ? docSnap.id.substring(`${activeUserId}_`.length) : docSnap.id;
+          items.push({ ...data, id: data.id || rawId });
+        });
+        items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setFbRepairJobs(items);
+        setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
+      },
+      (error) => {
+        reportListenerError('repair_jobs', OperationType.LIST, error);
+        setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, repairJobs: true }));
-    });
+    );
 
     // 10. Sync Shop Profile
     const shopProfileRef = doc(db, 'shop_profiles', activeUserId);
-    const unsubShopProfile = onSnapshot(shopProfileRef, (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data() as ShopProfile & { userId?: string; updatedAt?: string };
-        setFbShopProfile({
-          shopName: data.shopName || '',
-          tagline: data.tagline || '',
-          address: data.address || '',
-          phone: data.phone || '',
-          gstin: data.gstin || '',
-          upiId: data.upiId || '',
-          receiptFooter: data.receiptFooter || '',
-          instagramHandle: data.instagramHandle || '',
-          instagramUrl: data.instagramUrl || ''
-        });
-      } else {
-        setFbShopProfile(null);
+    const unsubShopProfile = onSnapshot(
+      shopProfileRef,
+      { includeMetadataChanges: true },
+      (docSnap) => {
+        syncMeta.shop_profiles.fromCache = docSnap.metadata.fromCache;
+        syncMeta.shop_profiles.hasPendingWrites = docSnap.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+
+        if (docSnap.exists()) {
+          const data = docSnap.data() as ShopProfile & { userId?: string; updatedAt?: string };
+          setFbShopProfile({
+            shopName: data.shopName || '',
+            tagline: data.tagline || '',
+            address: data.address || '',
+            phone: data.phone || '',
+            gstin: data.gstin || '',
+            upiId: data.upiId || '',
+            receiptFooter: data.receiptFooter || '',
+            instagramHandle: data.instagramHandle || '',
+            instagramUrl: data.instagramUrl || ''
+          });
+        } else {
+          setFbShopProfile(null);
+        }
+        setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
+      },
+      (error) => {
+        reportListenerError('shop_profiles', OperationType.GET, error);
+        setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
       }
-      setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
-    }, (error) => {
-      if (isSessionStillActive()) {
-        handleFirestoreError(error, OperationType.GET, `shop_profiles/${activeUserId}`);
-      }
-      setLoadedQueries(prev => ({ ...prev, shopProfile: true }));
-    });
+    );
 
     activeUnsubsRef.current = [
       unsubCategories,
@@ -581,7 +929,6 @@ export function useFirebase() {
       unsubShopProfile
     ];
 
-    // Set loading false once we get first responses or timeout
     const checkLoadedTimer = setTimeout(() => {
       setLoading(false);
     }, 1500);
@@ -605,6 +952,7 @@ export function useFirebase() {
       return { success: false, error: 'Firebase Auth is not initialized.' };
     }
     setAuthError(null);
+    setSyncError(null);
 
     try {
       const result = await signInWithPopup(auth, googleProvider);
@@ -645,9 +993,9 @@ export function useFirebase() {
     if (!auth) return;
     isSigningOutRef.current = true;
     try {
-      // Detach all Firestore real-time listeners BEFORE clearing auth token to prevent permission-denied errors
       detachAllListeners();
       setFbShopProfile(null);
+      setSyncError(null);
       setUser(null);
       await signOut(auth);
     } catch (error) {
@@ -657,7 +1005,7 @@ export function useFirebase() {
     }
   };
 
-  // --- Push Offline local state to Cloud in safe chunked batches (<= 450 ops/batch) ---
+  // --- Push Offline local state to Cloud: Per-Collection Resilient Batches + Per-Doc Fallback ---
   const pushLocalToCloud = async (
     localCategories: Category[],
     localProducts: Product[],
@@ -669,158 +1017,259 @@ export function useFirebase() {
     localGallaClosings?: GallaClosing[],
     localRepairJobs?: RepairJob[],
     localShopProfile?: ShopProfile
-  ) => {
-    if (!db || !user || user.isAnonymous) return;
+  ): Promise<PushSyncResult> => {
+    const activeUser =
+      user && !user.isAnonymous
+        ? user
+        : auth?.currentUser && !auth.currentUser.isAnonymous
+        ? auth.currentUser
+        : null;
 
-    try {
-      const activeUserId = user.uid;
-      const operations: { ref: ReturnType<typeof doc>; data: Record<string, any> }[] = [];
+    if (!db || !activeUser) {
+      return {
+        pushedCount: 0,
+        failedCollections: [],
+        permissionDenied: false,
+        errorMessage: 'Please sign in with Google first to sync with Firebase.'
+      };
+    }
 
-      // 1. Categories
-      localCategories.forEach((cat) => {
-        const cleanKey = String(cat.key || '').trim().slice(0, 80);
-        if (!cleanKey) return;
-        const docId = `${activeUserId}_${cleanKey}`;
-        operations.push({
-          ref: doc(db, 'categories', docId),
-          data: {
-            key: cleanKey,
-            name: String(cat.name || cleanKey).trim().slice(0, 100),
-            icon: String(cat.icon || 'Layers').trim().slice(0, 60),
-            gradientFrom: String(cat.gradientFrom || '#5B8DEF').trim().slice(0, 32),
-            gradientTo: String(cat.gradientTo || '#2DD4BF').trim().slice(0, 32),
-            userId: activeUserId
-          }
-        });
-      });
+    const activeUserId = activeUser.uid;
+    type SyncOp = { ref: ReturnType<typeof doc>; data: Record<string, any>; label: string };
+    const buckets: { name: string; ops: SyncOp[] }[] = [];
 
-      // 2. Products
-      localProducts.forEach((prod) => {
-        const docId = `${activeUserId}_${prod.id}`;
-        operations.push({
-          ref: doc(db, 'products', docId),
-          data: cleanFirestoreData({ ...prod, userId: activeUserId })
-        });
-      });
+    const addBucket = (name: string, ops: SyncOp[]) => {
+      if (ops.length > 0) buckets.push({ name, ops });
+    };
 
-      // 3. Transactions
-      localTransactions.forEach((tx) => {
-        const docId = `${activeUserId}_${tx.id}`;
-        operations.push({
-          ref: doc(db, 'transactions', docId),
-          data: cleanFirestoreData({ ...tx, userId: activeUserId })
-        });
-      });
+    // 1. Categories
+    addBucket(
+      'categories',
+      localCategories
+        .map((cat) => {
+          const data = sanitizeCategoryPayload(cat, activeUserId);
+          if (!data) return null;
+          return { ref: doc(db, 'categories', `${activeUserId}_${data.key}`), data, label: data.key };
+        })
+        .filter((x): x is SyncOp => !!x)
+    );
 
-      // 4. FRP Records
-      if (localFrpRecords) {
-        localFrpRecords.forEach((frp) => {
-          const docId = `${activeUserId}_${frp.id}`;
-          operations.push({
-            ref: doc(db, 'frp_records', docId),
-            data: cleanFirestoreData({ ...frp, userId: activeUserId })
-          });
-        });
-      }
+    // 2. Products
+    addBucket(
+      'products',
+      localProducts
+        .map((prod) => {
+          const data = sanitizeProductPayload(prod, activeUserId);
+          if (!data) return null;
+          return { ref: doc(db, 'products', `${activeUserId}_${data.id}`), data, label: data.id };
+        })
+        .filter((x): x is SyncOp => !!x)
+    );
 
-      // 5. Khata Parties
-      if (localKhataParties) {
-        localKhataParties.forEach((party) => {
-          const docId = `${activeUserId}_${party.id}`;
-          operations.push({
-            ref: doc(db, 'khata_parties', docId),
-            data: cleanFirestoreData({ ...party, userId: activeUserId })
-          });
-        });
-      }
+    // 3. Transactions
+    addBucket(
+      'transactions',
+      localTransactions
+        .map((tx) => {
+          const data = sanitizeTransactionPayload(tx, activeUserId);
+          if (!data) return null;
+          return { ref: doc(db, 'transactions', `${activeUserId}_${data.id}`), data, label: data.id };
+        })
+        .filter((x): x is SyncOp => !!x)
+    );
 
-      // 6. Khata Entries
-      if (localKhataEntries) {
-        localKhataEntries.forEach((entry) => {
-          const docId = `${activeUserId}_${entry.id}`;
-          operations.push({
-            ref: doc(db, 'khata_entries', docId),
-            data: cleanFirestoreData({ ...entry, userId: activeUserId })
-          });
-        });
-      }
+    // 4. FRP / Software Records
+    if (localFrpRecords && localFrpRecords.length > 0) {
+      addBucket(
+        'frp_records',
+        localFrpRecords
+          .map((frp) => {
+            const data = sanitizeFrpRecordPayload(frp, activeUserId);
+            if (!data) return null;
+            return { ref: doc(db, 'frp_records', `${activeUserId}_${data.id}`), data, label: data.id };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
+    }
 
-      // 7. Shop Expenses
-      if (localShopExpenses) {
-        localShopExpenses.forEach((exp) => {
-          const docId = `${activeUserId}_${exp.id}`;
-          operations.push({
-            ref: doc(db, 'shop_expenses', docId),
-            data: cleanFirestoreData({ ...exp, userId: activeUserId })
-          });
-        });
-      }
+    // 5. Khata Parties
+    if (localKhataParties && localKhataParties.length > 0) {
+      addBucket(
+        'khata_parties',
+        localKhataParties
+          .map((party) => {
+            const data = sanitizeKhataPartyPayload(party, activeUserId);
+            if (!data) return null;
+            return { ref: doc(db, 'khata_parties', `${activeUserId}_${data.id}`), data, label: data.id };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
+    }
 
-      // 8. Galla Closings
-      if (localGallaClosings) {
-        localGallaClosings.forEach((gc) => {
-          const docId = `${activeUserId}_${gc.id}`;
-          operations.push({
-            ref: doc(db, 'galla_closings', docId),
-            data: cleanFirestoreData({ ...gc, userId: activeUserId })
-          });
-        });
-      }
+    // 6. Khata Entries
+    if (localKhataEntries && localKhataEntries.length > 0) {
+      addBucket(
+        'khata_entries',
+        localKhataEntries
+          .map((entry) => {
+            const data = sanitizeKhataEntryPayload(entry, activeUserId);
+            if (!data) return null;
+            return { ref: doc(db, 'khata_entries', `${activeUserId}_${data.id}`), data, label: data.id };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
+    }
 
-      // 9. Repair Jobs
-      if (localRepairJobs) {
-        localRepairJobs.forEach((rj) => {
-          const docId = `${activeUserId}_${rj.id}`;
-          operations.push({
-            ref: doc(db, 'repair_jobs', docId),
-            data: cleanFirestoreData({ ...rj, userId: activeUserId })
-          });
-        });
-      }
+    // 7. Shop Expenses
+    if (localShopExpenses && localShopExpenses.length > 0) {
+      addBucket(
+        'shop_expenses',
+        localShopExpenses
+          .map((exp) => {
+            const data = sanitizeShopExpensePayload(exp, activeUserId);
+            if (!data) return null;
+            return { ref: doc(db, 'shop_expenses', `${activeUserId}_${data.id}`), data, label: data.id };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
+    }
 
-      // 10. Shop Profile
-      if (localShopProfile && localShopProfile.shopName?.trim()) {
-        operations.push({
+    // 8. Galla Closings
+    if (localGallaClosings && localGallaClosings.length > 0) {
+      addBucket(
+        'galla_closings',
+        localGallaClosings
+          .map((gc) => {
+            const data = sanitizeGallaClosingPayload(gc, activeUserId);
+            if (!data) return null;
+            return { ref: doc(db, 'galla_closings', `${activeUserId}_${data.id}`), data, label: data.id };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
+    }
+
+    // 9. Repair Jobs
+    if (localRepairJobs && localRepairJobs.length > 0) {
+      addBucket(
+        'repair_jobs',
+        localRepairJobs
+          .map((rj) => {
+            const data = sanitizeRepairJobPayload(rj, activeUserId);
+            if (!data) return null;
+            return { ref: doc(db, 'repair_jobs', `${activeUserId}_${data.id}`), data, label: data.id };
+          })
+          .filter((x): x is SyncOp => !!x)
+      );
+    }
+
+    // 10. Shop Profile
+    if (localShopProfile && localShopProfile.shopName?.trim()) {
+      addBucket('shop_profiles', [
+        {
           ref: doc(db, 'shop_profiles', activeUserId),
+          label: activeUserId,
           data: cleanFirestoreData({
-            shopName: localShopProfile.shopName.trim().slice(0, 120),
-            tagline: (localShopProfile.tagline || '').trim().slice(0, 200),
-            address: (localShopProfile.address || '').trim().slice(0, 300),
-            phone: (localShopProfile.phone || '').trim().slice(0, 40),
-            gstin: (localShopProfile.gstin || '').trim().slice(0, 32),
-            upiId: (localShopProfile.upiId || '').trim().slice(0, 120),
-            receiptFooter: (localShopProfile.receiptFooter || '').trim().slice(0, 240),
-            instagramHandle: (localShopProfile.instagramHandle || '').trim().slice(0, 80),
-            instagramUrl: (localShopProfile.instagramUrl || '').trim().slice(0, 300),
+            shopName: cleanStr(localShopProfile.shopName, 120, 'Shivaji Mobile'),
+            tagline: cleanStr(localShopProfile.tagline, 200),
+            address: cleanStr(localShopProfile.address, 300),
+            phone: cleanStr(localShopProfile.phone, 40),
+            gstin: cleanStr(localShopProfile.gstin, 32),
+            upiId: cleanStr(localShopProfile.upiId, 120),
+            receiptFooter: cleanStr(localShopProfile.receiptFooter, 240),
+            instagramHandle: cleanStr(localShopProfile.instagramHandle, 80),
+            instagramUrl: cleanStr(localShopProfile.instagramUrl, 300),
             updatedAt: new Date().toISOString(),
             userId: activeUserId
           })
-        });
-      }
-
-      // Commit in safe chunks of 450 (Firestore hard limit is 500 per batch)
-      const CHUNK_SIZE = 450;
-      for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
-        const batch = writeBatch(db);
-        const chunk = operations.slice(i, i + CHUNK_SIZE);
-        chunk.forEach(({ ref, data }) => {
-          batch.set(ref, data, { merge: true });
-        });
-        await batch.commit();
-      }
-
-      console.log(`Successfully pushed ${operations.length} records to Firestore in ${Math.ceil(operations.length / CHUNK_SIZE) || 1} batch(es)!`);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'pushLocalToCloud');
-      console.error("Push Local state to Cloud failed:", error);
-      throw error;
+        }
+      ]);
     }
+
+    const CHUNK_SIZE = 400;
+    let pushedCount = 0;
+    const failedCollections: string[] = [];
+    let permissionDenied = false;
+    let firstErrorMsg: string | null = null;
+
+    // Commit each collection independently so 1 denied/invalid collection NEVER blocks the others!
+    for (const bucket of buckets) {
+      let bucketHadFailure = false;
+      for (let i = 0; i < bucket.ops.length; i += CHUNK_SIZE) {
+        const chunk = bucket.ops.slice(i, i + CHUNK_SIZE);
+        try {
+          const batch = writeBatch(db);
+          chunk.forEach(({ ref, data }) => {
+            batch.set(ref, data, { merge: true });
+          });
+          await batch.commit();
+          pushedCount += chunk.length;
+        } catch (batchErr: any) {
+          // If the entire collection is permission-denied, test the first item; otherwise fall back per-doc
+          handleFirestoreError(batchErr, OperationType.WRITE, `pushLocalToCloud/${bucket.name}`);
+          if (isFirestorePermissionError(batchErr)) {
+            permissionDenied = true;
+          }
+          if (!firstErrorMsg) {
+            firstErrorMsg = batchErr?.message || String(batchErr);
+          }
+
+          // Per-document fallback so valid docs in this collection still sync
+          let consecutivePermErrors = 0;
+          for (const op of chunk) {
+            try {
+              await setDoc(op.ref, op.data, { merge: true });
+              pushedCount += 1;
+              consecutivePermErrors = 0;
+            } catch (docErr: any) {
+              bucketHadFailure = true;
+              handleFirestoreError(docErr, OperationType.WRITE, `${bucket.name}/${op.label}`);
+              if (isFirestorePermissionError(docErr)) {
+                permissionDenied = true;
+                consecutivePermErrors += 1;
+                // Avoid spamming identical permission errors if the whole collection rule is missing
+                if (consecutivePermErrors >= 2) break;
+              }
+            }
+          }
+        }
+      }
+      if (bucketHadFailure && !failedCollections.includes(bucket.name)) {
+        failedCollections.push(bucket.name);
+      }
+    }
+
+    if (failedCollections.length > 0) {
+      const missingEmailClaim = !activeUser.email || !activeUser.emailVerified;
+      const msg = permissionDenied
+        ? missingEmailClaim
+          ? `Firebase Rules blocked (${failedCollections.join(', ')}): Google session me email null/unverified hai. Firebase Console (shivaji-20469) > Firestore Rules me request.auth.uid based rule publish karein.`
+          : `Firebase Firestore Rules blocked: ${failedCollections.join(', ')}. Firebase Console (shivaji-20469) > Firestore Database > Rules publish karein.`
+        : `Sync incomplete for: ${failedCollections.join(', ')} (${firstErrorMsg || 'network/validation error'})`;
+      setSyncError(msg);
+      return {
+        pushedCount,
+        failedCollections,
+        permissionDenied,
+        errorMessage: msg
+      };
+    }
+
+    setSyncError(null);
+    console.log(`Successfully pushed ${pushedCount} records to Firestore across ${buckets.length} collection(s).`);
+    return {
+      pushedCount,
+      failedCollections: [],
+      permissionDenied: false,
+      errorMessage: null
+    };
   };
 
   return {
     user,
     isGoogleAuth,
     authError,
+    syncError,
+    clearSyncError: () => setSyncError(null),
     loading,
     syncCode,
     setSyncCode,
@@ -846,3 +1295,4 @@ export function useFirebase() {
     isConfigured
   };
 }
+

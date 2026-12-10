@@ -37,7 +37,16 @@ const WORK_TYPES: FrpWorkType[] = [
   'Other Software Work'
 ];
 
-const ID_PROOF_TYPES: IdProofType[] = [
+const DIRECT_ID_PROOF_TYPES: IdProofType[] = [
+  'Aadhaar Card',
+  'Driving License',
+  'Voter ID',
+  'PAN Card',
+  'Passport'
+];
+
+const DEALER_ID_PROOF_TYPES: IdProofType[] = [
+  'No ID (Shop Dealer)',
   'Aadhaar Card',
   'Driving License',
   'Voter ID',
@@ -49,6 +58,7 @@ const BILL_STATUS_OPTIONS: { value: BillStatus; label: string }[] = [
   { value: 'bill_available', label: 'Original Bill Available' },
   { value: 'original_box_available', label: 'Original Box Available' },
   { value: 'aadhar_card_proof', label: 'Aadhaar Card Proof Only' },
+  { value: 'shop_dealer_no_id', label: 'Shop / Dealer (No ID Proof Required)' },
   { value: 'no_bill_forgot_pattern', label: 'No Bill (Forgot Pattern/PIN)' },
   { value: 'second_hand_purchase', label: 'Second-Hand Phone' },
   { value: 'voter_id_proof', label: 'Voter ID Proof' },
@@ -100,6 +110,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [customerType, setCustomerType] = useState<CustomerType>('direct_customer');
+  const [dealerProvidedCustomerDetails, setDealerProvidedCustomerDetails] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
   const [idProofType, setIdProofType] = useState<IdProofType>('Aadhaar Card');
@@ -128,6 +139,36 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
   const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
   const [isImeiScannerOpen, setIsImeiScannerOpen] = useState(false);
 
+  const isDealerMode = customerType === 'other_shop';
+  const showCustomerKycFields = !isDealerMode || dealerProvidedCustomerDetails;
+  const isNoIdSelected = idProofType === 'No ID (Shop Dealer)';
+  const availableIdProofTypes = isDealerMode ? DEALER_ID_PROOF_TYPES : DIRECT_ID_PROOF_TYPES;
+
+  const handleCustomerTypeChange = (nextType: CustomerType) => {
+    setCustomerType(nextType);
+    setErrorMsg('');
+    if (nextType === 'other_shop') {
+      setDealerProvidedCustomerDetails(false);
+      setIdProofType('No ID (Shop Dealer)');
+      setIdProofNumber('');
+      setCustomerPhotoUrl('');
+      setBillStatus((prev) => (prev === 'aadhar_card_proof' ? 'shop_dealer_no_id' : prev));
+    } else {
+      setIdProofType((prev) => (prev === 'No ID (Shop Dealer)' ? 'Aadhaar Card' : prev));
+      setBillStatus((prev) => (prev === 'shop_dealer_no_id' ? 'aadhar_card_proof' : prev));
+    }
+  };
+
+  const handleDealerCustomerDetailsToggle = (hasDetails: boolean) => {
+    setDealerProvidedCustomerDetails(hasDetails);
+    setErrorMsg('');
+    if (!hasDetails) {
+      setIdProofType('No ID (Shop Dealer)');
+      setIdProofNumber('');
+      setCustomerPhotoUrl('');
+    }
+  };
+
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -150,6 +191,9 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
 
   const handleAddSoftwareWorkToBill = () => {
     setErrorMsg('');
+    const cleanShopName = shopName.trim();
+    const cleanShopkeeperName = shopkeeperName.trim();
+    const cleanShopkeeperMobile = shopkeeperMobile.replace(/\D/g, '').slice(0, 12);
     const cleanName = customerName.trim();
     const cleanPhone = customerMobile.replace(/\D/g, '').slice(0, 12);
     const cleanIdNum = idProofNumber.trim();
@@ -157,18 +201,32 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
     const cleanImei = imei1.replace(/\D/g, '').slice(0, 16);
     const charge = Math.max(0, parseFloat(chargeInput) || 0);
 
-    if (!cleanName) {
-      setErrorMsg('Customer name is required for FRP / Software register.');
+    const isDealerOnly = isDealerMode && !dealerProvidedCustomerDetails;
+
+    if (isDealerMode && !cleanShopName && !cleanShopkeeperName) {
+      setErrorMsg('Please enter Dealer Shop Name or Shopkeeper Name.');
       return;
     }
-    if (cleanPhone.length < 10) {
-      setErrorMsg('Please enter a valid 10-digit customer mobile number.');
-      return;
+
+    if (!isDealerOnly) {
+      if (!cleanName) {
+        setErrorMsg('Customer name is required for FRP / Software register.');
+        return;
+      }
+      if (!isDealerMode && cleanPhone.length < 10) {
+        setErrorMsg('Please enter a valid 10-digit customer mobile number.');
+        return;
+      }
+      if (isDealerMode && cleanPhone.length > 0 && cleanPhone.length < 10) {
+        setErrorMsg('Please enter a valid 10-digit customer mobile number (or leave blank).');
+        return;
+      }
+      if (!isNoIdSelected && !cleanIdNum) {
+        setErrorMsg(`Please enter ${idProofType} number for KYC compliance.`);
+        return;
+      }
     }
-    if (!cleanIdNum) {
-      setErrorMsg(`Please enter ${idProofType} number for KYC compliance.`);
-      return;
-    }
+
     if (!cleanModel) {
       setErrorMsg('Please enter mobile model name (e.g. A15 5G, Note 12).');
       return;
@@ -182,21 +240,38 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
       return;
     }
     if (!declarationAccepted) {
-      setErrorMsg('Please confirm the customer KYC / Police verification checkbox.');
+      setErrorMsg('Please confirm the KYC / Dealer verification checkbox.');
       return;
     }
 
+    const finalCustomerName = isDealerOnly
+      ? cleanShopkeeperName || cleanShopName || 'Shop Dealer'
+      : cleanName;
+    const finalCustomerMobile = isDealerOnly
+      ? cleanShopkeeperMobile
+      : cleanPhone || cleanShopkeeperMobile;
+    const finalIdProofType: IdProofType = isDealerOnly ? 'No ID (Shop Dealer)' : idProofType;
+    const finalIdNum = isDealerOnly || finalIdProofType === 'No ID (Shop Dealer)' ? '' : cleanIdNum;
+    const finalAadhar =
+      !isDealerOnly && finalIdProofType === 'Aadhaar Card'
+        ? finalIdNum.replace(/\D/g, '').slice(0, 12)
+        : finalIdNum;
+    const finalPhoto =
+      isDealerOnly || finalIdProofType === 'No ID (Shop Dealer)'
+        ? undefined
+        : customerPhotoUrl || undefined;
+
     onSaveAndAddToCart({
       customerType,
-      customerName: cleanName,
-      customerMobile: cleanPhone,
-      customerAadhar: idProofType === 'Aadhaar Card' ? cleanIdNum.replace(/\D/g, '').slice(0, 12) : cleanIdNum,
-      idProofType,
-      idProofNumber: cleanIdNum,
-      customerPhotoUrl: customerPhotoUrl || undefined,
-      shopName: customerType === 'other_shop' ? shopName.trim() : undefined,
-      shopkeeperName: customerType === 'other_shop' ? shopkeeperName.trim() : undefined,
-      shopkeeperMobile: customerType === 'other_shop' ? shopkeeperMobile.trim() : undefined,
+      customerName: finalCustomerName,
+      customerMobile: finalCustomerMobile,
+      customerAadhar: finalAadhar,
+      idProofType: finalIdProofType,
+      idProofNumber: finalIdNum,
+      customerPhotoUrl: finalPhoto,
+      shopName: isDealerMode ? cleanShopName : undefined,
+      shopkeeperName: isDealerMode ? cleanShopkeeperName : undefined,
+      shopkeeperMobile: isDealerMode ? cleanShopkeeperMobile : undefined,
       mobileBrand,
       modelName: cleanModel,
       imei1: cleanImei,
@@ -225,6 +300,10 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
     setChargeInput('');
     setTechnicianNotes('');
     setErrorMsg('');
+    if (isDealerMode) {
+      setDealerProvidedCustomerDetails(false);
+      setIdProofType('No ID (Shop Dealer)');
+    }
   };
 
   return (
@@ -250,7 +329,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            onClick={() => setCustomerType('direct_customer')}
+            onClick={() => handleCustomerTypeChange('direct_customer')}
             className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
               customerType === 'direct_customer'
                 ? 'bg-[#5B8DEF] border-[#5B8DEF] text-[#0F1117] font-bold'
@@ -262,7 +341,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setCustomerType('other_shop')}
+            onClick={() => handleCustomerTypeChange('other_shop')}
             className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
               customerType === 'other_shop'
                 ? 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117] font-bold'
@@ -274,165 +353,220 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
           </button>
         </div>
 
-        {/* Dealer fields if Other Shop */}
-        {customerType === 'other_shop' && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-lg bg-[#171A24] border border-[#202533]">
-            <input
-              type="text"
-              placeholder="Dealer Shop Name"
-              value={shopName}
-              onChange={(e) => setShopName(e.target.value)}
-              className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-[#5B8DEF]"
-            />
-            <input
-              type="text"
-              placeholder="Shopkeeper Name"
-              value={shopkeeperName}
-              onChange={(e) => setShopkeeperName(e.target.value)}
-              className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-[#5B8DEF]"
-            />
-            <input
-              type="tel"
-              placeholder="Shopkeeper Mobile"
-              value={shopkeeperMobile}
-              onChange={(e) => setShopkeeperMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none focus:border-[#5B8DEF]"
-            />
+        {/* Dealer fields + Customer Details Yes/No Toggle */}
+        {isDealerMode && (
+          <div className="space-y-2.5 p-2.5 rounded-lg bg-[#171A24] border border-[#2DD4BF]/30">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                placeholder="Dealer Shop Name *"
+                value={shopName}
+                onChange={(e) => setShopName(e.target.value)}
+                className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-[#2DD4BF]"
+              />
+              <input
+                type="text"
+                placeholder="Shopkeeper / Dealer Name"
+                value={shopkeeperName}
+                onChange={(e) => setShopkeeperName(e.target.value)}
+                className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-[#2DD4BF]"
+              />
+              <input
+                type="tel"
+                placeholder="Dealer Mobile (10-digit)"
+                value={shopkeeperMobile}
+                onChange={(e) => setShopkeeperMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                className="bg-[#0F1117] border border-[#202533] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none focus:border-[#2DD4BF]"
+              />
+            </div>
+
+            {/* Yes / No Option for Customer Details */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#202533]">
+              <span className="text-[10px] font-mono text-gray-300">
+                Customer Details (Name / Mobile / ID) diya hai?
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleDealerCustomerDetailsToggle(false)}
+                  className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                    !dealerProvidedCustomerDetails
+                      ? 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117]'
+                      : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                  }`}
+                >
+                  No (Dealer Only)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDealerCustomerDetailsToggle(true)}
+                  className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                    dealerProvidedCustomerDetails
+                      ? 'bg-[#5B8DEF] border-[#5B8DEF] text-[#0F1117]'
+                      : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                  }`}
+                >
+                  Yes (Fill Customer)
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
-        {/* Customer Name & Mobile */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
-              Customer Name *
-            </label>
-            <input
-              type="text"
-              placeholder="Full name as per ID"
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
-              Mobile Number *
-            </label>
-            <input
-              type="tel"
-              placeholder="10-digit mobile"
-              value={customerMobile}
-              onChange={(e) => setCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
-            />
-          </div>
-        </div>
-
-        {/* ID Proof Type & Number */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
-              ID Proof Type
-            </label>
-            <select
-              value={idProofType}
-              onChange={(e) => setIdProofType(e.target.value as IdProofType)}
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
-            >
-              {ID_PROOF_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
-              {idProofType === 'Aadhaar Card' ? 'Aadhaar Number (12-digit) *' : `${idProofType} Number *`}
-            </label>
-            <input
-              type="text"
-              placeholder={idProofType === 'Aadhaar Card' ? '1234 5678 9012' : 'Enter ID number'}
-              value={idProofNumber}
-              onChange={(e) =>
-                setIdProofNumber(
-                  idProofType === 'Aadhaar Card'
-                    ? e.target.value.replace(/\D/g, '').slice(0, 12)
-                    : e.target.value.slice(0, 30)
-                )
-              }
-              className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Document / ID Photo Capture or Upload */}
-        <div className="bg-[#171A24] border border-[#202533] rounded-lg p-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-mono text-gray-300 uppercase">
-              Document / Customer Photo (Optional)
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={isCompressingPhoto}
-                onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] text-[10px] font-semibold cursor-pointer"
-              >
-                <Camera size={12} />
-                <span>Photo</span>
-              </button>
-              <button
-                type="button"
-                disabled={isCompressingPhoto}
-                onClick={() => uploadInputRef.current?.click()}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0F1117] hover:bg-white/5 border border-[#202533] text-gray-300 text-[10px] font-semibold cursor-pointer"
-              >
-                <Upload size={12} />
-                <span>JPEG</span>
-              </button>
-              <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handlePhotoSelect}
-                className="hidden"
-              />
-              <input
-                ref={uploadInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handlePhotoSelect}
-                className="hidden"
-              />
-            </div>
-          </div>
-
-          {customerPhotoUrl && (
-            <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg p-1.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <img
-                  src={customerPhotoUrl}
-                  alt="KYC Proof"
-                  className="w-10 h-10 rounded object-cover border border-[#202533] shrink-0"
+        {/* Customer Name, Mobile, ID Proof & Document Photo (Hidden when Dealer & No Customer Details) */}
+        {showCustomerKycFields && (
+          <>
+            {/* Customer Name & Mobile */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                  Customer Name *
+                </label>
+                <input
+                  type="text"
+                  placeholder="Full name as per ID"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 outline-none"
                 />
-                <span className="text-[10px] text-emerald-400 font-medium truncate">
-                  Document photo attached &amp; compressed
-                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setCustomerPhotoUrl('')}
-                className="p-1 text-rose-400 hover:bg-rose-500/15 rounded cursor-pointer"
-                title="Remove photo"
-              >
-                <Trash2 size={13} />
-              </button>
+              <div>
+                <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                  Mobile Number {isDealerMode ? '(Optional)' : '*'}
+                </label>
+                <input
+                  type="tel"
+                  placeholder="10-digit mobile"
+                  value={customerMobile}
+                  onChange={(e) => setCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                />
+              </div>
             </div>
-          )}
-        </div>
+
+            {/* ID Proof Type & Number */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                  ID Proof Type
+                </label>
+                <select
+                  value={idProofType}
+                  onChange={(e) => {
+                    const next = e.target.value as IdProofType;
+                    setIdProofType(next);
+                    if (next === 'No ID (Shop Dealer)') {
+                      setIdProofNumber('');
+                      setCustomerPhotoUrl('');
+                    }
+                  }}
+                  className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none"
+                >
+                  {availableIdProofTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {isNoIdSelected ? (
+                <div className="flex items-end">
+                  <div className="w-full bg-[#171A24] border border-[#2DD4BF]/30 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#2DD4BF]">
+                    Shop Dealer — No Aadhaar / Document Required
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">
+                    {idProofType === 'Aadhaar Card' ? 'Aadhaar Number (12-digit) *' : `${idProofType} Number *`}
+                  </label>
+                  <input
+                    type="text"
+                    placeholder={idProofType === 'Aadhaar Card' ? '1234 5678 9012' : 'Enter ID number'}
+                    value={idProofNumber}
+                    onChange={(e) =>
+                      setIdProofNumber(
+                        idProofType === 'Aadhaar Card'
+                          ? e.target.value.replace(/\D/g, '').slice(0, 12)
+                          : e.target.value.slice(0, 30)
+                      )
+                    }
+                    className="w-full bg-[#171A24] border border-[#202533] focus:border-[#5B8DEF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white placeholder-gray-500 outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Document / ID Photo Capture or Upload (Hidden when No ID Shop Dealer) */}
+            {!isNoIdSelected && (
+              <div className="bg-[#171A24] border border-[#202533] rounded-lg p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono text-gray-300 uppercase">
+                    Document / Customer Photo (Optional)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isCompressingPhoto}
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/35 text-[#8AB4FF] text-[10px] font-semibold cursor-pointer"
+                    >
+                      <Camera size={12} />
+                      <span>Photo</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isCompressingPhoto}
+                      onClick={() => uploadInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0F1117] hover:bg-white/5 border border-[#202533] text-gray-300 text-[10px] font-semibold cursor-pointer"
+                    >
+                      <Upload size={12} />
+                      <span>JPEG</span>
+                    </button>
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handlePhotoSelect}
+                      className="hidden"
+                    />
+                    <input
+                      ref={uploadInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handlePhotoSelect}
+                      className="hidden"
+                    />
+                  </div>
+                </div>
+
+                {customerPhotoUrl && (
+                  <div className="flex items-center justify-between gap-2 bg-[#0F1117] border border-[#202533] rounded-lg p-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <img
+                        src={customerPhotoUrl}
+                        alt="KYC Proof"
+                        className="w-10 h-10 rounded object-cover border border-[#202533] shrink-0"
+                      />
+                      <span className="text-[10px] text-emerald-400 font-medium truncate">
+                        Document photo attached &amp; compressed
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCustomerPhotoUrl('')}
+                      className="p-1 text-rose-400 hover:bg-rose-500/15 rounded cursor-pointer"
+                      title="Remove photo"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
 
         {/* Device Brand, Model & IMEI */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

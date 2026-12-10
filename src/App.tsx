@@ -93,6 +93,7 @@ export default function App() {
     user,
     isGoogleAuth,
     authError,
+    syncError,
     loading: fbLoading,
     syncCode,
     setSyncCode,
@@ -516,8 +517,20 @@ export default function App() {
     const fbTxIds = new Set(fbTransactions.map((t) => t.id));
     const missingTransactions = transactions.filter((t) => !fbTxIds.has(t.id));
 
-    const fbFrpIds = new Set((fbFrpRecords || []).map((r) => r.id));
-    const missingFrpRecords = frpRecords.filter((r) => !fbFrpIds.has(r.id));
+    const fbFrpMap = new Map<string, (typeof frpRecords)[number]>();
+    (fbFrpRecords || []).forEach((r) => fbFrpMap.set(r.id, r));
+    const missingFrpRecords = frpRecords.filter((r) => {
+      const fr = fbFrpMap.get(r.id);
+      if (!fr) return true;
+      return (
+        fr.paymentMode !== r.paymentMode ||
+        fr.charge !== r.charge ||
+        fr.status !== r.status ||
+        fr.customerName !== r.customerName ||
+        fr.workType !== r.workType ||
+        (fr.technicianNotes || '') !== (r.technicianNotes || '')
+      );
+    });
 
     const fbPartyMap = new Map<string, (typeof khataParties)[number]>();
     (fbKhataParties || []).forEach((p) => fbPartyMap.set(p.id, p));
@@ -590,7 +603,7 @@ export default function App() {
     (async () => {
       try {
         setCloudSyncState('syncing');
-        await pushLocalToCloud(
+        const result = await pushLocalToCloud(
           missingOrModifiedCategories,
           missingOrModifiedProducts,
           missingTransactions,
@@ -602,13 +615,17 @@ export default function App() {
           missingOrModifiedRepairJobs,
           needsProfileSync ? shopProfile : undefined
         );
-        markAsSynced();
-        setCloudSyncState('synced');
-        setTimeout(() => setCloudSyncState('idle'), 2000);
+        if (result && result.failedCollections.length > 0) {
+          setCloudSyncState('error');
+        } else {
+          markAsSynced();
+          setCloudSyncState('synced');
+          setTimeout(() => setCloudSyncState('idle'), 2000);
+        }
       } catch (err) {
         console.warn('Automatic offline-to-cloud scan & sync deferred:', err);
         lastAutoSyncSigRef.current = '';
-        setCloudSyncState('idle');
+        setCloudSyncState('error');
       } finally {
         autoSyncInFlightRef.current = false;
       }
@@ -658,7 +675,7 @@ export default function App() {
     }
     try {
       setCloudSyncState('syncing');
-      await pushLocalToCloud(
+      const result = await pushLocalToCloud(
         categories,
         products,
         transactions,
@@ -670,11 +687,23 @@ export default function App() {
         repairJobs,
         shopProfile
       );
-      setCloudSyncState('synced');
-      setTimeout(() => setCloudSyncState('idle'), 2500);
-    } catch {
+      if (result && result.failedCollections.length > 0) {
+        setCloudSyncState('error');
+        notify(result.errorMessage || `Firebase sync blocked on: ${result.failedCollections.join(', ')}`, 'error');
+      } else {
+        markAsSynced();
+        setCloudSyncState('synced');
+        notify(
+          result && result.pushedCount > 0
+            ? `Firebase Cloud Sync Complete (${result.pushedCount} records synced)`
+            : 'All records are already synced with Firebase Cloud.',
+          'success'
+        );
+        setTimeout(() => setCloudSyncState('idle'), 2500);
+      }
+    } catch (err: any) {
       setCloudSyncState('error');
-      setTimeout(() => setCloudSyncState('idle'), 3000);
+      notify(err?.message || 'Firebase cloud sync failed.', 'error');
     }
   };
 
@@ -907,11 +936,12 @@ export default function App() {
           <div className="flex items-center gap-1.5 2xl:gap-2 shrink-0">
             {/* Live Offline-First / Cloud Sync Status Badge (uses navigator.onLine + Firestore fromCache & hasPendingWrites) */}
             {(() => {
+              const hasSyncError = cloudSyncState === 'error' || !!syncError;
               const isPendingUpload = isOnline && isGoogleAuth && (fbHasPendingWrites || cloudSyncState === 'syncing');
-              const isOnlineSynced = isOnline && isGoogleAuth && !fbFromCache && !fbHasPendingWrites && cloudSyncState !== 'error';
+              const isOnlineSynced = isOnline && isGoogleAuth && !fbFromCache && !fbHasPendingWrites && !hasSyncError;
 
               const dotColor =
-                cloudSyncState === 'error'
+                hasSyncError
                   ? 'bg-rose-400'
                   : isOnlineSynced
                   ? 'bg-emerald-400'
@@ -920,7 +950,7 @@ export default function App() {
                   : 'bg-amber-400';
 
               const textColor =
-                cloudSyncState === 'error'
+                hasSyncError
                   ? 'text-rose-400'
                   : isOnlineSynced
                   ? 'text-emerald-300'
@@ -929,7 +959,7 @@ export default function App() {
                   : 'text-amber-300';
 
               const borderClass =
-                cloudSyncState === 'error'
+                hasSyncError
                   ? 'border-rose-500/35'
                   : isOnlineSynced
                   ? 'border-emerald-500/30'
@@ -938,8 +968,8 @@ export default function App() {
                   : 'border-amber-500/35';
 
               const desktopLabel =
-                cloudSyncState === 'error'
-                  ? 'Sync Error'
+                hasSyncError
+                  ? 'Sync Error (Tap to Retry)'
                   : !isOnline
                   ? 'Offline Mode (Saved Locally)'
                   : !isGoogleAuth
@@ -951,8 +981,8 @@ export default function App() {
                   : 'Online & Synced';
 
               const mobileLabel =
-                cloudSyncState === 'error'
-                  ? 'Error'
+                hasSyncError
+                  ? 'Sync Err'
                   : !isOnline || !isGoogleAuth
                   ? 'Offline'
                   : isPendingUpload
@@ -961,7 +991,9 @@ export default function App() {
                   ? 'Cached'
                   : 'Synced';
 
-              const tooltipText = !isOnline
+              const tooltipText = hasSyncError
+                ? syncError || 'Firebase Cloud Sync Error — Click to retry'
+                : !isOnline
                 ? 'Offline Mode — Changes are saved locally in IndexedDB and will auto-sync when internet returns'
                 : !isGoogleAuth
                 ? 'Saved Locally — Sign in with Google to sync automatically to Firebase'
@@ -1132,7 +1164,7 @@ export default function App() {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2DD4BF] opacity-75"></span>
               )}
               <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
-                cloudSyncState === 'error'
+                cloudSyncState === 'error' || !!syncError
                   ? 'bg-rose-400'
                   : isGoogleAuth
                   ? 'bg-[#2DD4BF]'
@@ -1140,7 +1172,7 @@ export default function App() {
               }`}></span>
             </span>
             <span className={`text-[9px] font-mono font-bold tracking-wider uppercase truncate ${
-              cloudSyncState === 'error'
+              cloudSyncState === 'error' || !!syncError
                 ? 'text-rose-400'
                 : isGoogleAuth
                 ? 'text-[#2DD4BF]'
@@ -1148,10 +1180,10 @@ export default function App() {
             }`}>
               {cloudSyncState === 'syncing'
                 ? 'SYNCING...'
+                : cloudSyncState === 'error' || !!syncError
+                ? 'SYNC ERR (TAP)'
                 : cloudSyncState === 'synced'
                 ? 'SYNCED ✓'
-                : cloudSyncState === 'error'
-                ? 'SYNC ERR'
                 : isGoogleAuth
                 ? `CLOUD: ${user?.displayName?.split(' ')[0] || 'LIVE'}`
                 : 'LOCAL MODE'}
@@ -1385,11 +1417,23 @@ export default function App() {
             </div>
           </div>
 
-          {/* Inline Firebase Auth Error Banner (Replaces blocking browser alert) */}
-          {authError && (
-            <div className="mt-1.5 pt-1.5 border-t border-rose-500/30 flex items-center gap-2 text-[10px] font-mono text-rose-300">
-              <AlertTriangle size={12} className="text-rose-400 shrink-0" />
-              <span className="truncate">{authError}</span>
+          {/* Inline Firebase Auth / Cloud Sync Error Banner */}
+          {(authError || syncError) && (
+            <div className="mt-1.5 pt-1.5 border-t border-rose-500/30 flex items-center justify-between gap-2 text-[10px] font-mono text-rose-300">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle size={12} className="text-rose-400 shrink-0" />
+                <span className="break-words">{authError || syncError}</span>
+              </div>
+              {syncError && isGoogleAuth && (
+                <button
+                  type="button"
+                  onClick={handleManualCloudSync}
+                  disabled={cloudSyncState === 'syncing'}
+                  className="shrink-0 px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Retry Sync
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1448,6 +1492,7 @@ export default function App() {
                 repairJobs={repairJobs}
                 updateRepairJob={updateRepairJob}
                 addFrpRecord={addFrpRecord}
+                updateFrpRecord={updateFrpRecord}
                 khataParties={khataParties}
                 khataEntries={khataEntries}
               />

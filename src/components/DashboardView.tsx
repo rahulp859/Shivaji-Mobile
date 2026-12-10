@@ -101,7 +101,7 @@ interface DashboardViewProps {
   fbTransactions: Transaction[];
   fbLogin: () => Promise<void>;
   fbLogout: () => Promise<void>;
-  pushLocalToCloud: (categories: Category[], products: Product[], transactions: Transaction[]) => Promise<void>;
+  pushLocalToCloud: (categories: Category[], products: Product[], transactions: Transaction[]) => Promise<any>;
   selectedMonth?: number;
   setSelectedMonth?: React.Dispatch<React.SetStateAction<number>>;
   selectedYear?: number;
@@ -129,6 +129,7 @@ interface DashboardViewProps {
     record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
     addToLedger?: boolean
   ) => FrpRecord;
+  updateFrpRecord?: (id: string, updates: Partial<FrpRecord>) => void;
   khataParties?: KhataParty[];
   khataEntries?: KhataEntry[];
 }
@@ -176,6 +177,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   repairJobs = [],
   updateRepairJob,
   addFrpRecord,
+  updateFrpRecord,
   khataParties = [],
   khataEntries = []
 }) => {
@@ -1337,11 +1339,19 @@ _Visit again soon!_`;
       }
     ]);
 
-    if (!customerName.trim() && recordInput.customerName) {
-      setCustomerName(recordInput.customerName);
+    if (!customerName.trim() && (recordInput.shopName || recordInput.customerName)) {
+      const displayLabel =
+        recordInput.customerType === 'other_shop' && recordInput.shopName
+          ? recordInput.customerName &&
+            recordInput.customerName.trim().toLowerCase() !== recordInput.shopName.trim().toLowerCase()
+            ? `${recordInput.shopName} (${recordInput.customerName})`
+            : recordInput.shopName
+          : recordInput.customerName;
+      setCustomerName(displayLabel);
     }
-    if (!customerPhone.trim() && recordInput.customerMobile) {
-      setCustomerPhone(recordInput.customerMobile.replace(/\D/g, '').slice(-10));
+    if (!customerPhone.trim() && (recordInput.customerMobile || recordInput.shopkeeperMobile)) {
+      const phone = recordInput.customerMobile || recordInput.shopkeeperMobile || '';
+      setCustomerPhone(phone.replace(/\D/g, '').slice(-10));
     }
 
     setSaleSuccessMessage(
@@ -1490,27 +1500,88 @@ _Visit again soon!_`;
     return { totalReceivable: Math.round(totalReceivable), activeParties };
   }, [khataParties, khataEntries]);
 
+  // Split any sale transaction into Paid (Cash/UPI) vs Udhaar (Store Credit / Pending)
+  const getSaleSettlementBreakdown = (t: Transaction) => {
+    const gross = Math.max(0, (Number(t.quantity) || 0) * (Number(t.unitPrice) || 0));
+    const mode = (t.paymentMode || 'Cash').toLowerCase();
+    const isCredit =
+      mode.includes('credit') ||
+      mode.includes('udhaar') ||
+      mode.includes('udhar') ||
+      mode === 'pending';
+
+    if (!isCredit) {
+      const isDigital =
+        mode.includes('upi') ||
+        mode.includes('online') ||
+        mode.includes('bank') ||
+        mode.includes('card');
+      return {
+        gross,
+        paidAmount: gross,
+        creditAmount: 0,
+        cashAmount: isDigital ? 0 : gross,
+        upiAmount: isDigital ? gross : 0
+      };
+    }
+
+    // For Partial + Udhaar bills, only count the immediately received Jama portion in Paid Sales
+    const jamaMatch = (t.notes || '').match(/Jama:?\s*₹\s*([0-9]+(?:\.[0-9]+)?)\s*\(([^)]+)\)/i);
+    if (jamaMatch) {
+      const paidAmount = Math.min(gross, Math.max(0, parseFloat(jamaMatch[1]) || 0));
+      const creditAmount = Math.max(0, gross - paidAmount);
+      const jamaMode = (jamaMatch[2] || 'Cash').toLowerCase();
+      const isDigital =
+        jamaMode.includes('upi') ||
+        jamaMode.includes('online') ||
+        jamaMode.includes('bank') ||
+        jamaMode.includes('card');
+      return {
+        gross,
+        paidAmount,
+        creditAmount,
+        cashAmount: isDigital ? 0 : paidAmount,
+        upiAmount: isDigital ? paidAmount : 0
+      };
+    }
+
+    // Full Udhaar / Store Credit / Pending -> ₹0 in Paid Sales, 100% in Udhaar
+    return {
+      gross,
+      paidAmount: 0,
+      creditAmount: gross,
+      cashAmount: 0,
+      upiAmount: 0
+    };
+  };
+
   const stats = useMemo(() => {
     const periodSales = filteredTransactionsForStats.filter(t => t.type === 'sale');
 
-    // 1. Revenue = Quantity Sold * Actual Sale Price
-    const revenue = periodSales.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
-
-    // Cash vs UPI split for quick counter visibility
+    // 1. Paid Revenue ONLY (Excludes Full Udhaar / Store Credit / Pending so Udhaar only shows in Udhaar/Khata)
+    let revenue = 0;
     let cashSales = 0;
     let upiSales = 0;
+    let creditSales = 0;
+    let paidBillCount = 0;
+
     periodSales.forEach((t) => {
-      const amt = t.quantity * t.unitPrice;
-      const mode = (t.paymentMode || 'Cash').toLowerCase();
-      if (mode.includes('upi') || mode.includes('online') || mode.includes('bank') || mode.includes('card')) {
-        upiSales += amt;
-      } else if (!mode.includes('credit') && !mode.includes('udhaar')) {
-        cashSales += amt;
+      const split = getSaleSettlementBreakdown(t);
+      revenue += split.paidAmount;
+      cashSales += split.cashAmount;
+      upiSales += split.upiAmount;
+      creditSales += split.creditAmount;
+      if (split.paidAmount > 0) {
+        paidBillCount += 1;
       }
     });
 
-    // 2. Net Profit = (Actual Sale Price - Unit Purchase Cost) * Quantity Sold (Shop Expenses NOT deducted)
+    // 2. Net Profit on Paid Sales only (Udhaar profit excluded until collected; Shop Expenses NOT deducted)
     const netProfit = periodSales.reduce((sum, t) => {
+      const split = getSaleSettlementBreakdown(t);
+      if (split.paidAmount <= 0 || split.gross <= 0) return sum;
+      const paidRatio = split.paidAmount / split.gross;
+
       const prod = products.find(p => p.id === t.productId);
       let purchaseCost = prod ? prod.purchaseCost : 0;
       if (!prod) {
@@ -1531,7 +1602,7 @@ _Visit again soon!_`;
           }
         }
       }
-      return sum + ((t.unitPrice - purchaseCost) * t.quantity);
+      return sum + ((t.unitPrice - purchaseCost) * t.quantity) * paidRatio;
     }, 0);
 
     // 3. Stock Valuation = Remaining Quantity * Unit Purchase Cost
@@ -1544,11 +1615,12 @@ _Visit again soon!_`;
     const totalInventoryCount = products.reduce((sum, p) => sum + p.quantity, 0);
 
     return {
-      revenue,
-      cashSales,
-      upiSales,
-      billCount: periodSales.length,
-      netProfit,
+      revenue: Math.round(revenue * 100) / 100,
+      cashSales: Math.round(cashSales * 100) / 100,
+      upiSales: Math.round(upiSales * 100) / 100,
+      creditSales: Math.round(creditSales * 100) / 100,
+      billCount: paidBillCount,
+      netProfit: Math.round(netProfit * 100) / 100,
       valuation,
       lowStockCount: lowStockItems.length,
       lowStockItems,
@@ -1641,15 +1713,29 @@ _Visit again soon!_`;
         ? 'Store Credit (Udhaar)'
         : effectiveTxPaymentMode;
 
-    const splitNoteSuffix =
-      balanceDueAmount > 0 && paidNowAmount > 0
-        ? ` | Jama: ₹${paidNowAmount} (${partialPaidMode}), Udhaar Baaki: ₹${balanceDueAmount}`
-        : balanceDueAmount > 0
-        ? ` | Full Udhaar: ₹${balanceDueAmount}`
-        : '';
+    // Process transactions sequentially (allocate partial Jama cleanly across items to avoid double-counting)
+    let remainingPaidToAllocate = balanceDueAmount > 0 && paidNowAmount > 0 ? paidNowAmount : 0;
+    cart.forEach((item, idx) => {
+      const itemTotal = Math.round((item.quantity * item.unitPrice) * 100) / 100;
+      let itemPaid = 0;
+      if (balanceDueAmount > 0 && paidNowAmount > 0 && remainingPaidToAllocate > 0) {
+        if (idx === cart.length - 1) {
+          itemPaid = Math.min(itemTotal, Math.round(remainingPaidToAllocate * 100) / 100);
+        } else {
+          const share = grandTotal > 0 ? (itemTotal / grandTotal) * paidNowAmount : 0;
+          itemPaid = Math.min(itemTotal, Math.min(remainingPaidToAllocate, Math.round(share * 100) / 100));
+        }
+        remainingPaidToAllocate = Math.max(0, Math.round((remainingPaidToAllocate - itemPaid) * 100) / 100);
+      }
+      const itemUdhaar = Math.max(0, Math.round((itemTotal - itemPaid) * 100) / 100);
 
-    // Process transactions sequentially
-    cart.forEach((item) => {
+      const itemSplitNoteSuffix =
+        balanceDueAmount > 0 && itemPaid > 0
+          ? ` | Jama: ₹${itemPaid} (${partialPaidMode}), Udhaar Baaki: ₹${itemUdhaar}`
+          : balanceDueAmount > 0
+          ? ` | Full Udhaar: ₹${itemUdhaar}`
+          : '';
+
       const warrantyExpiryDate = (!item.isRepair && item.warrantyMonths) 
         ? (() => {
             const d = new Date();
@@ -1669,7 +1755,7 @@ _Visit again soon!_`;
         categoryKey: item.categoryKey,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        notes: `${baseNote}${splitNoteSuffix}`.slice(0, 480),
+        notes: `${baseNote}${itemSplitNoteSuffix}`.slice(0, 480),
         paymentMode: effectiveTxPaymentMode,
         customerPhone: customerPhone.trim() || undefined,
         customerName: customerName.trim() || undefined,
@@ -1678,6 +1764,19 @@ _Visit again soon!_`;
         frpTokenNo: item.frpTokenNo,
         skipProductQuantityUpdate: item.isRepair
       });
+
+      // Keep linked FRP / Software Register entry's paymentMode in sync with POS checkout (e.g. Pending for Udhaar)
+      if (item.frpRecordId && updateFrpRecord) {
+        const frpPaymentMode: 'Cash' | 'UPI' | 'Card' | 'Pending' =
+          balanceDueAmount > 0
+            ? 'Pending'
+            : effectiveTxPaymentMode === 'UPI' || effectiveTxPaymentMode === 'Bank Transfer'
+            ? 'UPI'
+            : effectiveTxPaymentMode === 'Card'
+            ? 'Card'
+            : 'Cash';
+        updateFrpRecord(item.frpRecordId, { paymentMode: frpPaymentMode });
+      }
     });
 
     // Auto-log Full Udhaar OR Partial Payment + Udhaar directly into Khata Book
@@ -1767,13 +1866,14 @@ _Visit again soon!_`;
       const rawDate = d.toDateString();
       
       const dayTx = transactions.filter(t => t.type === 'sale' && new Date(t.date).toDateString() === rawDate);
-      const dailySales = dayTx.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
+      const dailySales = dayTx.reduce((sum, t) => sum + getSaleSettlementBreakdown(t).paidAmount, 0);
+      const paidCount = dayTx.filter((t) => getSaleSettlementBreakdown(t).paidAmount > 0).length;
         
       days.push({
         name: i === 0 ? 'Aaj' : dateString,
         fullDate: i === 0 ? `Aaj (${fullDate})` : fullDate,
-        amount: dailySales,
-        billCount: dayTx.length,
+        amount: Math.round(dailySales * 100) / 100,
+        billCount: paidCount,
         isToday: i === 0
       });
     }
@@ -1892,11 +1992,15 @@ _Visit again soon!_`;
             <span className="text-[#2DD4BF] bg-[#2DD4BF]/10 px-1.5 py-0.5 rounded-md border border-emerald-500/15 truncate">
               {stats.billCount} {stats.billCount === 1 ? 'bill' : 'bills'}
             </span>
-            {(stats.cashSales > 0 || stats.upiSales > 0) && (
+            {stats.cashSales > 0 || stats.upiSales > 0 ? (
               <span className="text-gray-400 truncate">
                 C {formatCompactInr(stats.cashSales)} · U {formatCompactInr(stats.upiSales)}
               </span>
-            )}
+            ) : stats.creditSales > 0 ? (
+              <span className="text-amber-300 truncate">
+                Udhaar {formatCompactInr(stats.creditSales)}
+              </span>
+            ) : null}
           </div>
         </div>
 

@@ -601,13 +601,13 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                             <h5 className="text-xs font-bold text-white truncate">{t.productName}</h5>
                             {t.paymentMode && (
                               <span className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded ${
-                                (t.paymentMode === 'Credit (Udhar)' || t.paymentMode === 'Store Credit') 
+                                (t.paymentMode === 'Credit (Udhar)' || t.paymentMode === 'Store Credit' || t.paymentMode === 'Pending') 
                                   ? 'bg-rose-500/10 text-rose-400 border border-rose-500/25' 
                                   : t.paymentMode === 'Free Swap'
                                     ? 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
                                     : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/15'
                               }`}>
-                                {t.paymentMode}
+                                {t.paymentMode === 'Store Credit' || t.paymentMode === 'Pending' ? 'Udhaar (Credit)' : t.paymentMode}
                               </span>
                             )}
                           </div>

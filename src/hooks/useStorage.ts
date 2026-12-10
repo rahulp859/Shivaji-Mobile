@@ -1547,6 +1547,17 @@ export function useStorage(
     syncToFirestore('frp_records', newFrp.id, newFrp, OperationType.CREATE);
 
     if (addToLedger && newFrp.charge > 0) {
+      const displayCustomerName =
+        newFrp.customerType === 'other_shop'
+          ? newFrp.shopName &&
+            newFrp.customerName &&
+            newFrp.shopName.trim().toLowerCase() !== newFrp.customerName.trim().toLowerCase()
+            ? `${newFrp.shopName} (${newFrp.customerName})`
+            : newFrp.shopName || newFrp.customerName
+          : newFrp.customerName;
+      const displayCustomerPhone = newFrp.customerMobile || newFrp.shopkeeperMobile || '';
+      const isPendingUdhaar = newFrp.paymentMode === 'Pending';
+
       const repairTx: Transaction = {
         id: `tx_frp_${newFrp.id}`,
         type: 'sale',
@@ -1556,11 +1567,12 @@ export function useStorage(
         quantity: 1,
         unitPrice: newFrp.charge,
         date: newFrp.date,
-        customerName: newFrp.customerType === 'other_shop' ? `${newFrp.shopName || ''} (${newFrp.customerName})` : newFrp.customerName,
-        customerPhone: newFrp.customerMobile,
-        paymentMode: newFrp.paymentMode,
-        notes: `IMEI: ${maskImei(newFrp.imei1)}${newFrp.imei2 ? ' / ' + maskImei(newFrp.imei2) : ''} • Token: ${newFrp.tokenNo} • Baseband: ${newFrp.basebandVersion || 'N/A'}`,
-        frpRecordId: newFrp.id
+        customerName: displayCustomerName,
+        customerPhone: displayCustomerPhone,
+        paymentMode: isPendingUdhaar ? 'Store Credit' : newFrp.paymentMode,
+        notes: `IMEI: ${maskImei(newFrp.imei1)}${newFrp.imei2 ? ' / ' + maskImei(newFrp.imei2) : ''} • Token: ${newFrp.tokenNo} • Baseband: ${newFrp.basebandVersion || 'N/A'}${isPendingUdhaar ? ` | Full Udhaar: ₹${newFrp.charge}` : ''}`,
+        frpRecordId: newFrp.id,
+        frpTokenNo: newFrp.tokenNo
       };
       setTransactions((prev) => {
         const next = [repairTx, ...prev];
@@ -1568,6 +1580,17 @@ export function useStorage(
         return next;
       });
       syncToFirestore('transactions', repairTx.id, repairTx, OperationType.CREATE);
+
+      if (isPendingUdhaar) {
+        recordCreditSaleToKhata({
+          customerName: displayCustomerName || 'Walk-in Credit Customer',
+          customerPhone: displayCustomerPhone,
+          amount: newFrp.charge,
+          description: `Software / FRP (${newFrp.tokenNo}): ${newFrp.mobileBrand} ${newFrp.modelName} - ${newFrp.workType}`,
+          referenceTxId: repairTx.id,
+          recordedBy: newFrp.verifiedBy || 'Counter'
+        });
+      }
     }
 
     refreshDbStats();

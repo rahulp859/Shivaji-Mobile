@@ -728,9 +728,15 @@ export class DbRepository {
         params: [
           txId,
           `FRP-${record.tokenNo}`,
-          record.customerMobile,
-          record.customerType === 'other_shop' ? `${record.shopName || ''} (${record.customerName})` : record.customerName,
-          record.customerMobile,
+          record.customerMobile || record.shopkeeperMobile || '',
+          record.customerType === 'other_shop'
+            ? record.shopName &&
+              record.customerName &&
+              record.shopName.trim().toLowerCase() !== record.customerName.trim().toLowerCase()
+              ? `${record.shopName} (${record.customerName})`
+              : record.shopName || record.customerName
+            : record.customerName,
+          record.customerMobile || record.shopkeeperMobile || '',
           record.charge,
           0,
           record.charge,

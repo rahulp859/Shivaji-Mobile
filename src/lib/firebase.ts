@@ -158,5 +158,7 @@ export function cleanFirestoreData<T extends Record<string, any>>(data: T): T {
 
 export { auth, db };
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 export const isConfigured = isFirebaseConfigured;
 

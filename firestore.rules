@@ -13,13 +13,17 @@ service cloud.firestore {
     // REUSABLE AUTHENTICATION, IDENTITY & TYPE HELPERS
     // ----------------------------------------------------
     function isVerifiedUser() {
-      return request.auth != null &&
-        request.auth.token.email_verified == true;
+      return request.auth != null && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'google.com'
+      );
     }
 
     function isSuperAdmin() {
-      return isVerifiedUser() &&
-        request.auth.token.email == 'nrahul.pawar@gmail.com';
+      return isVerifiedUser() && (
+        request.auth.token.email == 'nrahul.pawar@gmail.com' ||
+        request.auth.token.email == 'shivajitechsolutions@gmail.com'
+      );
     }
 
     function isValidId(id) {
@@ -156,7 +160,7 @@ service cloud.firestore {
         isNonEmptyString(data.billStatus, 64) &&
         isNonEmptyString(data.workType, 120) &&
         data.charge is number && data.charge >= 0 && data.charge <= 10000000 &&
-        data.paymentMode in ['Cash', 'UPI', 'Card', 'Pending'] &&
+        data.paymentMode in ['Cash', 'UPI', 'Card', 'Pending', 'Store Credit'] &&
         data.status in ['Completed', 'In-Progress', 'Suspicious / Rejected'] &&
         isOptionalString(data, 'technicianNotes', 1000) &&
         data.declarationAccepted is bool &&

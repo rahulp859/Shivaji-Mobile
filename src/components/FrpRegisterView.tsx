@@ -32,7 +32,8 @@ import {
   Timer,
   Camera,
   Upload,
-  Image as ImageIcon
+  Image as ImageIcon,
+  ScanBarcode
 } from 'lucide-react';
 import { FrpRecord, CustomerType, FrpWorkType, BillStatus, IdProofType, ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
 import { 
@@ -45,6 +46,7 @@ import {
   AUTO_HIDE_SECONDS 
 } from '../utils/security';
 import { useAppDialog } from './AppDialogProvider';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 interface FrpRegisterViewProps {
   isAdmin?: boolean;
@@ -73,6 +75,23 @@ export const WORK_TYPES: FrpWorkType[] = [
   'Other Software Work'
 ];
 
+export const DIRECT_ID_PROOF_TYPES: IdProofType[] = [
+  'Aadhaar Card',
+  'Driving License',
+  'Voter ID',
+  'PAN Card',
+  'Passport'
+];
+
+export const DEALER_ID_PROOF_TYPES: IdProofType[] = [
+  'No ID (Shop Dealer)',
+  'Aadhaar Card',
+  'Driving License',
+  'Voter ID',
+  'PAN Card',
+  'Passport'
+];
+
 export const BILL_STATUS_OPTIONS: { value: BillStatus; label: string; shortLabel: string; badgeColor: string }[] = [
   { 
     value: 'bill_available', 
@@ -91,6 +110,12 @@ export const BILL_STATUS_OPTIONS: { value: BillStatus; label: string; shortLabel
     label: '🆔 Aadhaar Card ID Proof (आधार कार्ड प्रमाण पत्र - बिल नहीं है)', 
     shortLabel: 'Aadhaar Card — ID Proof',
     badgeColor: 'bg-blue-500/15 border-blue-500/30 text-blue-300'
+  },
+  { 
+    value: 'shop_dealer_no_id', 
+    label: '🏪 Shop / Dealer — No ID Proof Required (दुकानदार / डीलर)', 
+    shortLabel: 'Shop / Dealer — Verified',
+    badgeColor: 'bg-purple-500/15 border-purple-500/30 text-purple-300'
   },
   { 
     value: 'voter_id_proof', 
@@ -142,6 +167,7 @@ export function getBillStatusInfo(status: BillStatus | string) {
  */
 export function getProofSummary(record: {
   billStatus: BillStatus | string;
+  customerType?: CustomerType | string;
   customerAadhar?: string;
   idProofType?: string;
   idProofNumber?: string;
@@ -161,6 +187,11 @@ export function getProofSummary(record: {
       ownershipProofName = 'Original Mobile Box';
       ownershipStatus = 'Available';
       ownershipBadgeColor = 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300';
+      break;
+    case 'shop_dealer_no_id':
+      ownershipProofName = 'Shop / Dealer Reference';
+      ownershipStatus = 'Dealer Verified';
+      ownershipBadgeColor = 'bg-purple-500/15 border-purple-500/30 text-purple-300';
       break;
     case 'second_hand_purchase':
       ownershipProofName = 'Second-Hand Purchase / Old Device';
@@ -197,21 +228,32 @@ export function getProofSummary(record: {
   // --- 2. ID PROOF (STRICT CHECK: NEVER FALSELY SHOW "VERIFIED") ---
   const cleanAadhar = record.customerAadhar ? record.customerAadhar.trim() : '';
   const cleanCustomId = record.idProofNumber ? record.idProofNumber.trim() : '';
+  const isShopDealerNoId =
+    record.idProofType === 'No ID (Shop Dealer)' ||
+    record.billStatus === 'shop_dealer_no_id' ||
+    (record.customerType === 'other_shop' && !cleanAadhar && !cleanCustomId);
   
   let idProofName = 'None';
   let isIdProvided = false;
+  let isDealerNoId = false;
   let idStatus = 'Not Provided (Declaration Only)';
   let idBadgeColor = 'bg-gray-500/15 border-gray-500/30 text-gray-400';
 
-  if (cleanAadhar.length >= 8) {
+  if (cleanAadhar.length >= 8 && record.idProofType !== 'No ID (Shop Dealer)') {
     idProofName = `Aadhaar (${isMasked ? maskAadhaar(cleanAadhar) : cleanAadhar})`;
     isIdProvided = true;
     idStatus = 'Verified';
     idBadgeColor = 'bg-blue-500/15 border-blue-500/30 text-blue-300';
-  } else if (cleanCustomId.length >= 4) {
+  } else if (cleanCustomId.length >= 4 && record.idProofType !== 'No ID (Shop Dealer)') {
     idProofName = `${record.idProofType || 'Govt ID'} (${isMasked ? maskIdNumber(cleanCustomId) : cleanCustomId})`;
     isIdProvided = true;
     idStatus = 'Verified';
+    idBadgeColor = 'bg-purple-500/15 border-purple-500/30 text-purple-300';
+  } else if (isShopDealerNoId) {
+    idProofName = 'No ID (Shop Dealer)';
+    isIdProvided = false;
+    isDealerNoId = true;
+    idStatus = 'Dealer Verified';
     idBadgeColor = 'bg-purple-500/15 border-purple-500/30 text-purple-300';
   } else if (record.billStatus === 'aadhar_card_proof') {
     idProofName = 'Aadhaar Card';
@@ -237,8 +279,13 @@ export function getProofSummary(record: {
     ownershipBadgeColor,
     idProofName,
     isIdProvided,
+    isDealerNoId,
     idStatus,
-    idDisplay: isIdProvided ? `ID Proof: ${idProofName} — ${idStatus}` : `ID Proof: Not Provided (Declaration Only)`,
+    idDisplay: isIdProvided
+      ? `ID Proof: ${idProofName} — ${idStatus}`
+      : isDealerNoId
+      ? 'ID Proof: No ID (Shop Dealer)'
+      : 'ID Proof: Not Provided (Declaration Only)',
     idBadgeColor
   };
 }
@@ -310,6 +357,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
   // Form State
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [dealerProvidedCustomerDetails, setDealerProvidedCustomerDetails] = useState<boolean>(false);
+  const [isImeiScannerOpen, setIsImeiScannerOpen] = useState<boolean>(false);
   const [photoProcessing, setPhotoProcessing] = useState<boolean>(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
@@ -605,8 +654,54 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   };
 
   // --- FORM HANDLERS ---
+  const isDealerMode = formData.customerType === 'other_shop';
+  const showCustomerKycFields = !isDealerMode || dealerProvidedCustomerDetails;
+  const isNoIdSelected = formData.idProofType === 'No ID (Shop Dealer)';
+  const availableIdProofTypes = isDealerMode ? DEALER_ID_PROOF_TYPES : DIRECT_ID_PROOF_TYPES;
+
+  const handleCustomerTypeSwitch = (nextType: CustomerType) => {
+    setFormError(null);
+    if (nextType === 'other_shop') {
+      setDealerProvidedCustomerDetails(false);
+      setFormData((prev) => ({
+        ...prev,
+        customerType: 'other_shop',
+        idProofType: 'No ID (Shop Dealer)',
+        idProofNumber: '',
+        customerAadhar: '',
+        customerPhotoUrl: '',
+        billStatus:
+          prev.billStatus === 'original_box_available' || prev.billStatus === 'aadhar_card_proof'
+            ? 'shop_dealer_no_id'
+            : prev.billStatus
+      }));
+    } else {
+      setFormData((prev) => ({
+        ...prev,
+        customerType: 'direct_customer',
+        idProofType: prev.idProofType === 'No ID (Shop Dealer)' ? 'Aadhaar Card' : prev.idProofType,
+        billStatus: prev.billStatus === 'shop_dealer_no_id' ? 'aadhar_card_proof' : prev.billStatus
+      }));
+    }
+  };
+
+  const handleDealerCustomerToggle = (hasDetails: boolean) => {
+    setDealerProvidedCustomerDetails(hasDetails);
+    setFormError(null);
+    if (!hasDetails) {
+      setFormData((prev) => ({
+        ...prev,
+        idProofType: 'No ID (Shop Dealer)',
+        idProofNumber: '',
+        customerAadhar: '',
+        customerPhotoUrl: ''
+      }));
+    }
+  };
+
   const resetForm = () => {
     setEditingRecordId(null);
+    setDealerProvidedCustomerDetails(false);
     setFormError(null);
     setPhotoError(null);
     stopCameraStream();
@@ -630,7 +725,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       imei1: '',
       imei2: '',
       serialNumber: '',
-      billStatus: 'original_box_available',
+      billStatus: 'aadhar_card_proof',
       workType: 'FRP Unlock',
       charge: 350,
       paymentMode: 'Cash',
@@ -658,14 +753,35 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     setFormError(null);
     setPhotoError(null);
     setEditingRecordId(record.id);
+
+    const hasDistinctCustomerDetails =
+      record.customerType !== 'other_shop' ||
+      Boolean(
+        record.customerAadhar ||
+        record.idProofNumber ||
+        record.customerPhotoUrl ||
+        record.customerAddress ||
+        (record.customerName &&
+          record.customerName !== record.shopName &&
+          record.customerName !== record.shopkeeperName &&
+          record.customerName !== 'Shop Dealer')
+      );
+    setDealerProvidedCustomerDetails(hasDistinctCustomerDetails);
+
+    const resolvedIdProofType: IdProofType =
+      record.idProofType ||
+      (record.customerType === 'other_shop' && !record.customerAadhar && !record.idProofNumber
+        ? 'No ID (Shop Dealer)'
+        : 'Aadhaar Card');
+
     setFormData({
       customerType: record.customerType,
-      customerName: record.customerName,
-      customerMobile: record.customerMobile,
+      customerName: hasDistinctCustomerDetails ? record.customerName : '',
+      customerMobile: hasDistinctCustomerDetails ? record.customerMobile : '',
       customerAadhar: record.customerAadhar || '',
       customerAddress: record.customerAddress || '',
-      idProofType: record.idProofType || 'Aadhaar Card',
-      idProofNumber: record.idProofNumber || '',
+      idProofType: resolvedIdProofType,
+      idProofNumber: record.idProofNumber || record.customerAadhar || '',
       customerPhotoUrl: record.customerPhotoUrl || '',
       shopName: record.shopName || '',
       shopkeeperName: record.shopkeeperName || '',
@@ -694,40 +810,81 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     e.preventDefault();
     setFormError(null);
 
+    const isDealer = formData.customerType === 'other_shop';
+    const isDealerOnly = isDealer && !dealerProvidedCustomerDetails;
+    const noIdSelected = formData.idProofType === 'No ID (Shop Dealer)';
+
+    const cleanShopName = formData.shopName.trim();
+    const cleanShopkeeperName = formData.shopkeeperName.trim();
+    const cleanShopkeeperMobile = formData.shopkeeperMobile.replace(/\D/g, '').slice(0, 12);
     const cName = formData.customerName.trim();
-    if (!cName) {
-      setFormError('⚠️ Please enter Customer / Bringer Name (ग्राहक का नाम दर्ज करें)');
+    const cMobile = formData.customerMobile.replace(/\D/g, '').slice(0, 12);
+    const cleanIdNum = (formData.idProofNumber || formData.customerAadhar).trim();
+
+    if (isDealer && !cleanShopName && !cleanShopkeeperName) {
+      setFormError('⚠️ Please enter Dealer Shop Name or Shopkeeper Name (दुकान / डीलर का नाम दर्ज करें)');
       return;
     }
-    const cMobile = formData.customerMobile.trim();
-    if (!cMobile || cMobile.replace(/\D/g, '').length < 10) {
-      setFormError('⚠️ Please enter a valid 10-digit Mobile Number (10 अंकों का वैध मोबाइल नंबर दर्ज करें)');
-      return;
+
+    if (!isDealerOnly) {
+      if (!cName) {
+        setFormError('⚠️ Please enter Customer / Bringer Name (ग्राहक का नाम दर्ज करें)');
+        return;
+      }
+      if (!isDealer && cMobile.length < 10) {
+        setFormError('⚠️ Please enter a valid 10-digit Mobile Number (10 अंकों का वैध मोबाइल नंबर दर्ज करें)');
+        return;
+      }
+      if (isDealer && cMobile.length > 0 && cMobile.length < 10) {
+        setFormError('⚠️ Please enter a valid 10-digit Customer Mobile Number (or leave blank)');
+        return;
+      }
     }
+
     const mModel = formData.modelName.trim();
     if (!mModel) {
       setFormError('⚠️ Please enter Mobile Model Name (मोबाइल का मॉडल नाम दर्ज करें)');
       return;
     }
 
+    const cleanImei1 = formData.imei1.replace(/\D/g, '').slice(0, 16);
+    if (cleanImei1.length < 10) {
+      setFormError('⚠️ Please enter or scan a valid IMEI 1 (15-digit IMEI दर्ज करें)');
+      return;
+    }
+
+    const finalCustomerName = isDealerOnly
+      ? cleanShopkeeperName || cleanShopName || 'Shop Dealer'
+      : cName;
+    const finalCustomerMobile = isDealerOnly
+      ? cleanShopkeeperMobile
+      : cMobile || cleanShopkeeperMobile;
+    const finalIdProofType: IdProofType = isDealerOnly ? 'No ID (Shop Dealer)' : formData.idProofType;
+    const finalIdNum = isDealerOnly || noIdSelected ? '' : cleanIdNum;
+    const finalAadhar =
+      !isDealerOnly && !noIdSelected && finalIdProofType === 'Aadhaar Card'
+        ? finalIdNum.replace(/\D/g, '').slice(0, 12)
+        : finalIdNum;
+    const finalPhoto = isDealerOnly || noIdSelected ? undefined : formData.customerPhotoUrl || undefined;
+
     const payload = {
       customerType: formData.customerType,
-      customerName: cName,
-      customerMobile: cMobile,
-      customerAadhar: formData.customerAadhar.trim(),
-      customerAddress: formData.customerAddress.trim(),
-      idProofType: formData.idProofType,
-      idProofNumber: formData.idProofNumber.trim() || formData.customerAadhar.trim(),
-      customerPhotoUrl: formData.customerPhotoUrl || undefined,
-      shopName: formData.customerType === 'other_shop' ? formData.shopName.trim() : '',
-      shopkeeperName: formData.customerType === 'other_shop' ? formData.shopkeeperName.trim() : '',
-      shopkeeperMobile: formData.customerType === 'other_shop' ? formData.shopkeeperMobile.trim() : '',
+      customerName: finalCustomerName,
+      customerMobile: finalCustomerMobile,
+      customerAadhar: finalAadhar,
+      customerAddress: isDealerOnly ? '' : formData.customerAddress.trim(),
+      idProofType: finalIdProofType,
+      idProofNumber: finalIdNum,
+      customerPhotoUrl: finalPhoto,
+      shopName: isDealer ? cleanShopName : '',
+      shopkeeperName: isDealer ? cleanShopkeeperName : '',
+      shopkeeperMobile: isDealer ? cleanShopkeeperMobile : '',
       mobileBrand: formData.mobileBrand,
       modelName: mModel,
       basebandVersion: formData.basebandVersion.trim(),
       androidVersion: formData.androidVersion.trim(),
-      imei1: formData.imei1.trim() || 'N/A',
-      imei2: formData.imei2.trim() || '',
+      imei1: cleanImei1,
+      imei2: formData.imei2.replace(/\D/g, '').slice(0, 16) || '',
       serialNumber: formData.serialNumber.trim() || '',
       billStatus: formData.billStatus,
       workType: formData.workType,
@@ -1318,18 +1475,24 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                           </span>
                         )}
 
-                        {/* Customer Mobile with Show/Hide Control */}
-                        <div className="flex items-center gap-1 bg-[#0F1117] px-2 py-0.5 rounded border border-[#202533] text-xs font-mono">
-                          <Phone size={11} className="text-gray-500" />
-                          <span className="text-gray-300">{displayedMobile}</span>
-                          <button
-                            onClick={() => toggleFieldReveal(mobileKey, 'mobile')}
-                            className="text-gray-500 hover:text-[#2DD4BF] ml-1 cursor-pointer"
-                            title={isMobileRevealed ? 'Hide mobile' : 'Show full mobile (10s)'}
-                          >
-                            {isMobileRevealed ? <EyeOff size={11} /> : <Eye size={11} />}
-                          </button>
-                        </div>
+                        {/* Customer / Dealer Mobile with Show/Hide Control */}
+                        {(record.customerMobile || record.shopkeeperMobile) && (
+                          <div className="flex items-center gap-1 bg-[#0F1117] px-2 py-0.5 rounded border border-[#202533] text-xs font-mono">
+                            <Phone size={11} className="text-gray-500" />
+                            <span className="text-gray-300">
+                              {isMobileRevealed
+                                ? record.customerMobile || record.shopkeeperMobile
+                                : maskMobile(record.customerMobile || record.shopkeeperMobile || '')}
+                            </span>
+                            <button
+                              onClick={() => toggleFieldReveal(mobileKey, 'mobile')}
+                              className="text-gray-500 hover:text-[#2DD4BF] ml-1 cursor-pointer"
+                              title={isMobileRevealed ? 'Hide mobile' : 'Show full mobile (10s)'}
+                            >
+                              {isMobileRevealed ? <EyeOff size={11} /> : <Eye size={11} />}
+                            </button>
+                          </div>
+                        )}
 
                         {/* Aadhaar Number with Layer 2 Show/Hide Control */}
                         {displayedAadhar && (
@@ -1382,7 +1545,11 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                         {/* ID Proof Badge */}
                         <span className={`text-[9px] font-mono px-2 py-0.5 rounded border ${proof.idBadgeColor}`}>
-                          {proof.isIdProvided ? `🆔 ${proof.idProofName} (Verified)` : '⚠️ No ID Attached'}
+                          {proof.isIdProvided
+                            ? `🆔 ${proof.idProofName} (Verified)`
+                            : proof.isDealerNoId
+                            ? '🏪 No ID (Shop Dealer)'
+                            : '⚠️ No ID Attached'}
                         </span>
 
                         {/* Attached Document Photo Badge */}
@@ -1570,264 +1737,338 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
               <form id="frp-entry-form" onSubmit={handleSaveEntry} className="space-y-6">
                 
-                {/* SECTION 1: CUSTOMER & SOURCE TYPE */}
+                {/* SECTION 1: CUSTOMER & SOURCE TYPE (Unified with Software Tab) */}
                 <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
-                  <div className="flex items-center justify-between border-b border-[#202533] pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#202533] pb-2">
                     <span className="text-xs font-bold font-mono text-[#5B8DEF] uppercase flex items-center gap-1.5">
-                      <UserCheck size={14} /> 1. Customer & Bringer Identity (ग्राहक / दुकानदार पहचान)
+                      <UserCheck size={14} /> 1. Customer &amp; Bringer Identity (ग्राहक / दुकानदार पहचान)
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setFormData(prev => ({ ...prev, customerType: 'direct_customer' }))}
-                        className={`px-3 py-1 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
+                        onClick={() => handleCustomerTypeSwitch('direct_customer')}
+                        className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
                           formData.customerType === 'direct_customer'
-                            ? 'bg-[#5B8DEF] text-white font-bold border-[#5B8DEF]'
+                            ? 'bg-[#5B8DEF] text-[#0F1117] font-bold border-[#5B8DEF]'
                             : 'bg-[#171A24] text-gray-400 border-[#202533] hover:text-white'
                         }`}
                       >
-                        Direct Customer
+                        <UserCheck size={13} />
+                        <span>Direct Customer</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setFormData(prev => ({ ...prev, customerType: 'other_shop' }))}
-                        className={`px-3 py-1 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
+                        onClick={() => handleCustomerTypeSwitch('other_shop')}
+                        className={`flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded-lg border transition-all cursor-pointer ${
                           formData.customerType === 'other_shop'
-                            ? 'bg-purple-600 text-white font-bold border-purple-500'
+                            ? 'bg-[#2DD4BF] text-[#0F1117] font-bold border-[#2DD4BF]'
                             : 'bg-[#171A24] text-gray-400 border-[#202533] hover:text-white'
                         }`}
                       >
-                        Other Mobile Shop
+                        <Building2 size={13} />
+                        <span>Other Shop / Dealer</span>
                       </button>
                     </div>
                   </div>
 
-                  {formData.customerType === 'other_shop' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-purple-500/10 border border-purple-500/30 p-3.5 rounded-xl">
-                      <div>
-                        <label className="block text-[11px] font-mono text-purple-300 font-bold mb-1">Shop / Dealer Name *</label>
-                        <input
-                          type="text"
-                          value={formData.shopName}
-                          onChange={(e) => setFormData(prev => ({ ...prev, shopName: e.target.value }))}
-                          placeholder="e.g. Balaji Telecom"
-                          className="w-full bg-[#0F1117] border border-purple-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400"
-                        />
+                  {/* Dealer fields + Customer Details Yes/No Toggle */}
+                  {isDealerMode && (
+                    <div className="space-y-3 bg-[#171A24] border border-[#2DD4BF]/35 p-3.5 rounded-xl">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono text-[#2DD4BF] font-bold mb-1">Dealer Shop Name *</label>
+                          <input
+                            type="text"
+                            value={formData.shopName}
+                            onChange={(e) => setFormData(prev => ({ ...prev, shopName: e.target.value }))}
+                            placeholder="e.g. Balaji Telecom"
+                            className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono text-[#2DD4BF] font-bold mb-1">Shopkeeper / Dealer Name</label>
+                          <input
+                            type="text"
+                            value={formData.shopkeeperName}
+                            onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperName: e.target.value }))}
+                            placeholder="e.g. Mukesh Bhai"
+                            className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono text-[#2DD4BF] font-bold mb-1">Dealer Mobile (10-digit)</label>
+                          <input
+                            type="tel"
+                            value={formData.shopkeeperMobile}
+                            onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperMobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                            placeholder="10-digit mobile"
+                            className="w-full bg-[#0F1117] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-mono text-purple-300 font-bold mb-1">Shopkeeper / Tech Name</label>
-                        <input
-                          type="text"
-                          value={formData.shopkeeperName}
-                          onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperName: e.target.value }))}
-                          placeholder="e.g. Mukesh Bhai"
-                          className="w-full bg-[#0F1117] border border-purple-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-mono text-purple-300 font-bold mb-1">Shopkeeper Mobile</label>
-                        <input
-                          type="tel"
-                          value={formData.shopkeeperMobile}
-                          onChange={(e) => setFormData(prev => ({ ...prev, shopkeeperMobile: e.target.value }))}
-                          placeholder="10-digit mobile"
-                          className="w-full bg-[#0F1117] border border-purple-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-400"
-                        />
+
+                      {/* Yes / No Option for Customer Details */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t border-[#202533]">
+                        <span className="text-xs font-mono text-gray-300">
+                          Customer Details (Name / Mobile / ID) diya hai?
+                        </span>
+                        <div className="grid grid-cols-2 gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleDealerCustomerToggle(false)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
+                              !dealerProvidedCustomerDetails
+                                ? 'bg-[#2DD4BF] border-[#2DD4BF] text-[#0F1117]'
+                                : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            No (Dealer Only)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDealerCustomerToggle(true)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
+                              dealerProvidedCustomerDetails
+                                ? 'bg-[#5B8DEF] border-[#5B8DEF] text-[#0F1117]'
+                                : 'bg-[#0F1117] border-[#202533] text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            Yes (Fill Customer)
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
-                        Customer / Owner Full Name *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={formData.customerName}
-                        onChange={(e) => setFormData(prev => ({ ...prev, customerName: e.target.value }))}
-                        placeholder="e.g. Ramesh Kumar"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
-                      />
-                    </div>
+                  {/* Customer Name, Mobile, ID Proof, Address & Document Photo (Hidden when Dealer Only) */}
+                  {showCustomerKycFields && (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                            Customer / Owner Full Name *
+                          </label>
+                          <input
+                            type="text"
+                            value={formData.customerName}
+                            onChange={(e) => setFormData(prev => ({ ...prev, customerName: e.target.value }))}
+                            placeholder="e.g. Ramesh Kumar"
+                            className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                          />
+                        </div>
 
-                    <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
-                        Mobile Number (10 Digits) *
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        value={formData.customerMobile}
-                        onChange={(e) => setFormData(prev => ({ ...prev, customerMobile: e.target.value }))}
-                        placeholder="98XXXXXXXX"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
-                        12-Digit Aadhaar Card Number
-                      </label>
-                      <input
-                        type="text"
-                        value={formData.customerAadhar}
-                        onChange={(e) => setFormData(prev => ({ ...prev, customerAadhar: e.target.value }))}
-                        placeholder="1234 5678 9012"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
-                        Customer Residential Address (पता)
-                      </label>
-                      <input
-                        type="text"
-                        value={formData.customerAddress}
-                        onChange={(e) => setFormData(prev => ({ ...prev, customerAddress: e.target.value }))}
-                        placeholder="e.g. Ward No. 4, Shivaji Chowk, City"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
-                        Secondary ID Proof (Voter ID / DL / PAN)
-                      </label>
-                      <input
-                        type="text"
-                        value={formData.idProofNumber}
-                        onChange={(e) => setFormData(prev => ({ ...prev, idProofNumber: e.target.value }))}
-                        placeholder="ID number if not Aadhaar"
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
-                      />
-                    </div>
-                  </div>
-
-                  {/* DOCUMENT PHOTO CAPTURE / JPEG UPLOAD */}
-                  <div className="pt-3 border-t border-[#202533]/80 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <label className="text-[11px] font-mono text-[#2DD4BF] font-bold flex items-center gap-1.5">
-                          <Camera size={13} />
-                          <span>Customer Document / ID Proof Photo (दस्तावेज़ की फोटो या JPEG अपलोड करें)</span>
-                        </label>
-                        <p className="text-[10px] text-gray-400 mt-0.5">
-                          Capture Aadhaar / Govt ID / Purchase Bill directly with camera or upload JPEG (auto-compressed & encrypted).
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleOpenCamera}
-                          disabled={photoProcessing}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
-                        >
-                          <Camera size={13} />
-                          <span>Take Photo</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => uploadInputRef.current?.click()}
-                          disabled={photoProcessing}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 text-[#5B8DEF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
-                        >
-                          <Upload size={13} />
-                          <span>Upload JPEG</span>
-                        </button>
-
-                        <input
-                          ref={uploadInputRef}
-                          type="file"
-                          accept="image/jpeg,image/jpg,image/png,image/webp"
-                          onChange={handleDocumentFileChange}
-                          className="hidden"
-                        />
-                        <input
-                          ref={cameraFallbackInputRef}
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={handleDocumentFileChange}
-                          className="hidden"
-                        />
-                      </div>
-                    </div>
-
-                    {photoProcessing && (
-                      <div className="text-[11px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">
-                        Compressing & optimizing JPEG photo...
-                      </div>
-                    )}
-
-                    {photoError && (
-                      <div className="text-[11px] font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-3 py-2 rounded-xl">
-                        {photoError}
-                      </div>
-                    )}
-
-                    {formData.customerPhotoUrl && (
-                      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-[#171A24] border border-[#2DD4BF]/35 p-3 rounded-xl">
-                        <img
-                          src={formData.customerPhotoUrl}
-                          alt="Attached Document Proof"
-                          className="w-full sm:w-36 h-24 object-cover rounded-lg border border-[#202533] bg-black"
-                        />
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-xs font-bold text-white flex items-center gap-1">
-                              <CheckCircle2 size={13} className="text-emerald-400" />
-                              Document Photo Ready
-                            </span>
-                            <span className="text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">
-                              {getEstimatedKb(formData.customerPhotoUrl)} KB JPEG
-                            </span>
-                          </div>
-                          <p className="text-[10px] text-gray-400">
-                            Stored encrypted in local database and synced securely with this FRP token.
-                          </p>
-                          <div className="flex items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={handleOpenCamera}
-                              className="text-[10px] font-mono text-[#2DD4BF] hover:underline cursor-pointer"
-                            >
-                              Retake Photo
-                            </button>
-                            <span className="text-gray-600">•</span>
-                            <button
-                              type="button"
-                              onClick={() => uploadInputRef.current?.click()}
-                              className="text-[10px] font-mono text-[#5B8DEF] hover:underline cursor-pointer"
-                            >
-                              Replace JPEG
-                            </button>
-                            <span className="text-gray-600">•</span>
-                            <button
-                              type="button"
-                              onClick={() => setFormData((prev) => ({ ...prev, customerPhotoUrl: '' }))}
-                              className="text-[10px] font-mono text-rose-400 hover:underline cursor-pointer"
-                            >
-                              Remove Photo
-                            </button>
-                          </div>
+                        <div>
+                          <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                            Mobile Number (10 Digits) {isDealerMode ? '(Optional)' : '*'}
+                          </label>
+                          <input
+                            type="tel"
+                            value={formData.customerMobile}
+                            onChange={(e) => setFormData(prev => ({ ...prev, customerMobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                            placeholder="98XXXXXXXX"
+                            className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                          />
                         </div>
                       </div>
-                    )}
-                  </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                            ID Proof Type
+                          </label>
+                          <select
+                            value={formData.idProofType}
+                            onChange={(e) => {
+                              const next = e.target.value as IdProofType;
+                              setFormData(prev => ({
+                                ...prev,
+                                idProofType: next,
+                                ...(next === 'No ID (Shop Dealer)'
+                                  ? { idProofNumber: '', customerAadhar: '', customerPhotoUrl: '' }
+                                  : {})
+                              }));
+                            }}
+                            className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                          >
+                            {availableIdProofTypes.map((t) => (
+                              <option key={t} value={t}>
+                                {t}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {isNoIdSelected ? (
+                          <div className="flex items-end">
+                            <div className="w-full bg-[#171A24] border border-[#2DD4BF]/35 rounded-xl px-3 py-2 text-xs font-mono text-[#2DD4BF]">
+                              Shop Dealer — No Aadhaar / Document Required
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                              {formData.idProofType === 'Aadhaar Card'
+                                ? '12-Digit Aadhaar Card Number'
+                                : `${formData.idProofType} Number`}
+                            </label>
+                            <input
+                              type="text"
+                              value={formData.idProofNumber}
+                              onChange={(e) => {
+                                const val =
+                                  formData.idProofType === 'Aadhaar Card'
+                                    ? e.target.value.replace(/\D/g, '').slice(0, 12)
+                                    : e.target.value.slice(0, 30);
+                                setFormData(prev => ({
+                                  ...prev,
+                                  idProofNumber: val,
+                                  customerAadhar: prev.idProofType === 'Aadhaar Card' ? val : ''
+                                }));
+                              }}
+                              placeholder={formData.idProofType === 'Aadhaar Card' ? '1234 5678 9012' : 'Enter ID number'}
+                              className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#2DD4BF]"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                          Customer Residential Address (पता - Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={formData.customerAddress}
+                          onChange={(e) => setFormData(prev => ({ ...prev, customerAddress: e.target.value }))}
+                          placeholder="e.g. Ward No. 4, Shivaji Chowk, City"
+                          className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#2DD4BF]"
+                        />
+                      </div>
+
+                      {/* DOCUMENT PHOTO CAPTURE / JPEG UPLOAD (Hidden when No ID Shop Dealer) */}
+                      {!isNoIdSelected && (
+                        <div className="pt-3 border-t border-[#202533]/80 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <label className="text-[11px] font-mono text-[#2DD4BF] font-bold flex items-center gap-1.5">
+                                <Camera size={13} />
+                                <span>Customer Document / ID Proof Photo (दस्तावेज़ की फोटो या JPEG अपलोड करें)</span>
+                              </label>
+                              <p className="text-[10px] text-gray-400 mt-0.5">
+                                Capture Aadhaar / Govt ID / Purchase Bill directly with camera or upload JPEG (auto-compressed &amp; encrypted).
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={handleOpenCamera}
+                                disabled={photoProcessing}
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/40 text-[#2DD4BF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                              >
+                                <Camera size={13} />
+                                <span>Take Photo</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => uploadInputRef.current?.click()}
+                                disabled={photoProcessing}
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 text-[#5B8DEF] rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
+                              >
+                                <Upload size={13} />
+                                <span>Upload JPEG</span>
+                              </button>
+
+                              <input
+                                ref={uploadInputRef}
+                                type="file"
+                                accept="image/jpeg,image/jpg,image/png,image/webp"
+                                onChange={handleDocumentFileChange}
+                                className="hidden"
+                              />
+                              <input
+                                ref={cameraFallbackInputRef}
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                onChange={handleDocumentFileChange}
+                                className="hidden"
+                              />
+                            </div>
+                          </div>
+
+                          {photoProcessing && (
+                            <div className="text-[11px] font-mono text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-2 rounded-xl">
+                              Compressing &amp; optimizing JPEG photo...
+                            </div>
+                          )}
+
+                          {photoError && (
+                            <div className="text-[11px] font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 px-3 py-2 rounded-xl">
+                              {photoError}
+                            </div>
+                          )}
+
+                          {formData.customerPhotoUrl && (
+                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-[#171A24] border border-[#2DD4BF]/35 p-3 rounded-xl">
+                              <img
+                                src={formData.customerPhotoUrl}
+                                alt="Attached Document Proof"
+                                className="w-full sm:w-36 h-24 object-cover rounded-lg border border-[#202533] bg-black"
+                              />
+                              <div className="flex-1 min-w-0 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-bold text-white flex items-center gap-1">
+                                    <CheckCircle2 size={13} className="text-emerald-400" />
+                                    Document Photo Ready
+                                  </span>
+                                  <span className="text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">
+                                    {getEstimatedKb(formData.customerPhotoUrl)} KB JPEG
+                                  </span>
+                                </div>
+                                <p className="text-[10px] text-gray-400">
+                                  Stored encrypted in local database and synced securely with this FRP token.
+                                </p>
+                                <div className="flex items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={handleOpenCamera}
+                                    className="text-[10px] font-mono text-[#2DD4BF] hover:underline cursor-pointer"
+                                  >
+                                    Retake Photo
+                                  </button>
+                                  <span className="text-gray-600">•</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => uploadInputRef.current?.click()}
+                                    className="text-[10px] font-mono text-[#5B8DEF] hover:underline cursor-pointer"
+                                  >
+                                    Replace JPEG
+                                  </button>
+                                  <span className="text-gray-600">•</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setFormData((prev) => ({ ...prev, customerPhotoUrl: '' }))}
+                                    className="text-[10px] font-mono text-rose-400 hover:underline cursor-pointer"
+                                  >
+                                    Remove Photo
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
 
                 {/* SECTION 2: DEVICE & HARDWARE TECHNICAL DETAILS */}
                 <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
                   <div className="border-b border-[#202533] pb-2">
                     <span className="text-xs font-bold font-mono text-[#2DD4BF] uppercase flex items-center gap-1.5">
-                      <Smartphone size={14} /> 2. Device Technical & Hardware Identity (मोबाइल विवरण)
+                      <Smartphone size={14} /> 2. Device Technical &amp; Hardware Identity (मोबाइल विवरण)
                     </span>
                   </div>
 
@@ -1849,7 +2090,6 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">Model Name / Number *</label>
                       <input
                         type="text"
-                        required
                         value={formData.modelName}
                         onChange={(e) => setFormData(prev => ({ ...prev, modelName: e.target.value }))}
                         placeholder="e.g. Galaxy A52 (SM-A525F)"
@@ -1874,15 +2114,25 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       <label className="block text-[11px] font-mono text-amber-300 font-bold mb-1">
                         15-Digit Primary IMEI 1 *
                       </label>
-                      <input
-                        type="text"
-                        required
-                        value={formData.imei1}
-                        onChange={(e) => setFormData(prev => ({ ...prev, imei1: e.target.value.replace(/[^0-9]/g, '') }))}
-                        placeholder="86542105XXXXXXXX"
-                        maxLength={15}
-                        className="w-full bg-[#171A24] border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white font-mono font-bold tracking-wider focus:outline-none focus:border-amber-400"
-                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={formData.imei1}
+                          onChange={(e) => setFormData(prev => ({ ...prev, imei1: e.target.value.replace(/[^0-9]/g, '') }))}
+                          placeholder="Enter or scan IMEI 1"
+                          maxLength={15}
+                          className="flex-1 min-w-0 bg-[#171A24] border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white font-mono font-bold tracking-wider focus:outline-none focus:border-amber-400"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setIsImeiScannerOpen(true)}
+                          title="Scan IMEI Barcode"
+                          className="px-2.5 py-2 rounded-xl bg-[#5B8DEF]/15 hover:bg-[#5B8DEF]/25 border border-[#5B8DEF]/40 text-[#8AB4FF] cursor-pointer shrink-0 flex items-center gap-1 text-[11px] font-mono font-bold"
+                        >
+                          <ScanBarcode size={14} />
+                          <span className="hidden sm:inline">Scan</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div>
@@ -1905,39 +2155,45 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 <div className="bg-[#0F1117] border border-[#202533] p-4 rounded-2xl space-y-4">
                   <div className="border-b border-[#202533] pb-2">
                     <span className="text-xs font-bold font-mono text-emerald-400 uppercase flex items-center gap-1.5">
-                      <FileCheck size={14} /> 3. Ownership Proof & Service Details (स्वामित्व प्रमाण एवं कार्य)
+                      <FileCheck size={14} /> 3. Ownership Proof &amp; Service Details (स्वामित्व प्रमाण एवं कार्य)
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
-                        Device Ownership Proof Status *
-                      </label>
-                      <select
-                        value={formData.billStatus}
-                        onChange={(e) => setFormData(prev => ({ ...prev, billStatus: e.target.value as BillStatus }))}
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
-                      >
-                        {BILL_STATUS_OPTIONS.map(opt => (
-                          <option key={opt.value} value={opt.value}>{opt.label}</option>
-                        ))}
-                      </select>
-                    </div>
+                  <div>
+                    <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
+                      Device Ownership Proof Status *
+                    </label>
+                    <select
+                      value={formData.billStatus}
+                      onChange={(e) => setFormData(prev => ({ ...prev, billStatus: e.target.value as BillStatus }))}
+                      className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
+                    >
+                      {BILL_STATUS_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
 
-                    <div>
-                      <label className="block text-[11px] font-mono text-gray-300 font-bold mb-1">
-                        Service / Work Type *
-                      </label>
-                      <select
-                        value={formData.workType}
-                        onChange={(e) => setFormData(prev => ({ ...prev, workType: e.target.value }))}
-                        className="w-full bg-[#171A24] border border-[#202533] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
-                      >
-                        {WORK_TYPES.map(w => (
-                          <option key={w} value={w}>{w}</option>
-                        ))}
-                      </select>
+                  {/* Work Type 1-tap chips (Matching Software Tab) */}
+                  <div>
+                    <span className="block text-[11px] font-mono text-gray-300 font-bold mb-1.5">
+                      Software / Unlock Work Type *
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WORK_TYPES.map((wt) => (
+                        <button
+                          key={wt}
+                          type="button"
+                          onClick={() => setFormData(prev => ({ ...prev, workType: wt }))}
+                          className={`px-2.5 py-1.5 text-[11px] rounded-xl border transition-colors cursor-pointer ${
+                            formData.workType === wt
+                              ? 'bg-[#2DD4BF]/15 border-[#2DD4BF] text-[#2DD4BF] font-bold'
+                              : 'bg-[#171A24] border-[#202533] text-gray-400 hover:text-white'
+                          }`}
+                        >
+                          {wt}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -2131,8 +2387,11 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               {selectedRecordForView.customerType === 'other_shop' && (
                 <div className="bg-purple-500/10 border border-purple-500/30 p-3 rounded-2xl text-purple-200">
                   <span className="text-[10px] font-mono uppercase font-bold text-purple-300 block">Dealer / Shop Details</span>
-                  <p className="font-bold text-white">{selectedRecordForView.shopName}</p>
-                  <p className="text-xs">Technician: {selectedRecordForView.shopkeeperName || 'N/A'}</p>
+                  <p className="font-bold text-white">{selectedRecordForView.shopName || 'Shop Dealer'}</p>
+                  <p className="text-xs">
+                    Shopkeeper / Tech: {selectedRecordForView.shopkeeperName || 'N/A'}
+                    {selectedRecordForView.shopkeeperMobile ? ` • Mob: ${isMasterRevealed ? selectedRecordForView.shopkeeperMobile : maskMobile(selectedRecordForView.shopkeeperMobile)}` : ''}
+                  </p>
                 </div>
               )}
 
@@ -2157,6 +2416,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   <span className={`font-bold font-mono text-[11px] px-2 py-0.5 rounded inline-block mt-0.5 border ${getProofSummary(selectedRecordForView).idBadgeColor}`}>
                     {getProofSummary(selectedRecordForView).isIdProvided 
                       ? `${getProofSummary(selectedRecordForView).idProofName} — Verified` 
+                      : getProofSummary(selectedRecordForView).isDealerNoId
+                      ? 'No ID (Shop Dealer)'
                       : 'Not Provided (Declaration Only)'}
                   </span>
                 </div>
@@ -2434,6 +2695,10 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       <span className="font-semibold text-emerald-800">
                         {getProofSummary(selectedRecordForPrint, printSlipMode === 'safe_masked').idProofName} — Verified
                       </span>
+                    ) : getProofSummary(selectedRecordForPrint, printSlipMode === 'safe_masked').isDealerNoId ? (
+                      <span className="font-semibold text-purple-900">
+                        No ID (Shop Dealer)
+                      </span>
                     ) : (
                       <span className="text-gray-500 italic">
                         Not Provided (Self Undertaking Only)
@@ -2648,7 +2913,13 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                           <td className="p-1.5 border border-black font-bold">{r.mobileBrand} {r.modelName}</td>
                           <td className="p-1.5 border border-black font-mono font-semibold">{imei1}</td>
                           <td className="p-1.5 border border-black font-mono">{p.ownershipProofName} — {p.ownershipStatus}</td>
-                          <td className="p-1.5 border border-black font-mono">{p.isIdProvided ? `${p.idProofName} (Verified)` : 'Not Provided'}</td>
+                          <td className="p-1.5 border border-black font-mono">
+                            {p.isIdProvided
+                              ? `${p.idProofName} (Verified)`
+                              : p.isDealerNoId
+                              ? 'No ID (Shop Dealer)'
+                              : 'Not Provided'}
+                          </td>
                           <td className="p-1.5 border border-black">{r.workType}</td>
                           <td className="p-1.5 border border-black font-mono font-bold">₹{r.charge}</td>
                         </tr>
@@ -2849,6 +3120,18 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
           </div>
         </div>
       )}
+      <BarcodeScannerModal
+        isOpen={isImeiScannerOpen}
+        onClose={() => setIsImeiScannerOpen(false)}
+        onScanSuccess={(code) =>
+          setFormData((prev) => ({
+            ...prev,
+            imei1: code.replace(/\D/g, '').slice(0, 15)
+          }))
+        }
+        title="Scan Device IMEI Barcode"
+        helperText="Scan IMEI 1 barcode from phone box or sticker."
+      />
     </div>
   );
 };

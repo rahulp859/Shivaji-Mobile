@@ -113,11 +113,12 @@ export type BillStatus =
   | 'aadhar_card_proof'
   | 'voter_id_proof'
   | 'driving_license_proof'
+  | 'shop_dealer_no_id'
   | 'no_bill_forgot_pattern' 
   | 'second_hand_purchase' 
   | 'other';
 
-export type IdProofType = 'Aadhaar Card' | 'Driving License' | 'Voter ID' | 'PAN Card' | 'Passport';
+export type IdProofType = 'No ID (Shop Dealer)' | 'Aadhaar Card' | 'Driving License' | 'Voter ID' | 'PAN Card' | 'Passport';
 
 export interface FrpRecord {
   id: string;
