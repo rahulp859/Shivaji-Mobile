@@ -1,6 +1,18 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Product, Category, MOBILE_BRANDS, FOLDER_QUALITIES, GLASS_TYPES, FolderVariant, Transaction } from '../types';
+import {
+  Product,
+  Category,
+  MOBILE_BRANDS,
+  FOLDER_QUALITIES,
+  GLASS_TYPES,
+  WARRANTY_OPTIONS,
+  formatWarrantyDuration,
+  FolderVariant,
+  Transaction
+} from '../types';
 import { CategoryIcon } from './CategoryIcon';
+import { CategoryManagerModal } from './CategoryManagerModal';
+import { SubTagManagerModal } from './SubTagManagerModal';
 import { 
   Search, 
   Plus, 
@@ -22,6 +34,9 @@ import {
   Database,
   ScanBarcode,
   Shield,
+  ShieldCheck,
+  Tag,
+  ExternalLink,
   Box
 } from 'lucide-react';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
@@ -45,14 +60,19 @@ interface InventoryViewProps {
     icon: string,
     gradientFrom: string,
     gradientTo: string,
-    onCloudError?: (errorMessage: string) => void
+    onCloudError?: (errorMessage: string) => void,
+    options?: { subTags?: string[]; isServiceOnly?: boolean }
   ) => Promise<{ category: Category; cloudSynced: boolean; queuedOffline: boolean; cloudError?: string } | null>;
   updateCategory?: (
     key: string,
     updatedFields: Partial<Category>,
     onCloudError?: (errorMessage: string) => void
   ) => Promise<{ cloudSynced: boolean; queuedOffline: boolean; cloudError?: string }>;
-  deleteCategory?: (key: string) => void;
+  deleteCategory?: (key: string, moveTargetKey?: string) => void;
+  addCategorySubTag?: (categoryKey: string, tag: string) => Promise<boolean>;
+  renameCategorySubTag?: (categoryKey: string, oldTag: string, newTag: string) => Promise<number>;
+  deleteCategorySubTag?: (categoryKey: string, tag: string) => Promise<number>;
+  onOpenFrpRegister?: (openNewEntryForm?: boolean) => void;
   addTransaction: (tx: Omit<Transaction, 'id'> & { date?: string; skipProductQuantityUpdate?: boolean }) => Transaction;
   selectedProductForEdit?: Product | null;
   clearSelectedProductForEdit?: () => void;
@@ -167,6 +187,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   addNewCategory,
   updateCategory,
   deleteCategory,
+  addCategorySubTag,
+  renameCategorySubTag,
+  deleteCategorySubTag,
+  onOpenFrpRegister,
   addTransaction,
   selectedProductForEdit,
   clearSelectedProductForEdit
@@ -184,6 +208,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   // --- SEARCH AND CHIPS FILTERS ---
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>('all');
+  const [selectedSubTag, setSelectedSubTag] = useState<string>('all');
+  const [subTagManagerCatKey, setSubTagManagerCatKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedSubTag('all');
+  }, [selectedCategoryKey]);
 
   // --- ADD / EDIT PRODUCT FORM STATE ---
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
@@ -192,11 +222,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [prodName, setProdName] = useState<string>('');
   const [prodSku, setProdSku] = useState<string>('');
   const [prodCategory, setProdCategory] = useState<string>('charger');
+  const [prodSubTag, setProdSubTag] = useState<string>('');
+  const [quickNewSubTag, setQuickNewSubTag] = useState<string>('');
+  const [isQuickAddTagOpen, setIsQuickAddTagOpen] = useState<boolean>(false);
   const [prodQuantity, setProdQuantity] = useState<string>('10');
   const [prodCost, setProdCost] = useState<string>('100');
   const [prodMinPrice, setProdMinPrice] = useState<string>(''); // string to support blank
   const [prodRecPrice, setProdRecPrice] = useState<string>('199');
-  const [prodWarranty, setProdWarranty] = useState<string>(''); // in months
+  const [prodWarranty, setProdWarranty] = useState<string>('0'); // in months ('0' = No Warranty)
   
   // Folder specific states
   const [isFolder, setIsFolder] = useState<boolean>(false);
@@ -408,11 +441,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       setProdName(selectedProductForEdit.name);
       setProdSku(selectedProductForEdit.sku);
       setProdCategory(selectedProductForEdit.categoryKey);
+      setProdSubTag(selectedProductForEdit.subTag || '');
+      setIsQuickAddTagOpen(false);
+      setQuickNewSubTag('');
       setProdQuantity(selectedProductForEdit.quantity.toString());
       setProdCost(selectedProductForEdit.purchaseCost.toString());
       setProdMinPrice(selectedProductForEdit.minSellPrice !== null ? selectedProductForEdit.minSellPrice.toString() : '');
       setProdRecPrice(selectedProductForEdit.recommendedSellPrice.toString());
-      setProdWarranty(selectedProductForEdit.warrantyMonths !== undefined ? selectedProductForEdit.warrantyMonths.toString() : '');
+      setProdWarranty(
+        selectedProductForEdit.warrantyMonths !== undefined && selectedProductForEdit.warrantyMonths > 0
+          ? selectedProductForEdit.warrantyMonths.toString()
+          : '0'
+      );
       setIsFolder(selectedProductForEdit.isFolder || false);
       setProdBrand(selectedProductForEdit.brand || MOBILE_BRANDS[0]);
       setProdPrimaryModel(selectedProductForEdit.primaryModel || '');
@@ -441,11 +481,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setProdName('');
     setProdSku(`SKU-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
     setProdCategory(initialCat);
+    setProdSubTag(selectedSubTag !== 'all' ? selectedSubTag : '');
+    setIsQuickAddTagOpen(false);
+    setQuickNewSubTag('');
     setProdQuantity(isTempered ? '20' : '10');
     setProdCost(isTempered ? '25' : '150');
     setProdMinPrice('');
     setProdRecPrice(isTempered ? '100' : '299');
-    setProdWarranty('');
+    setProdWarranty('0');
     setIsFolder(startAsFolder);
     setProdBrand(MOBILE_BRANDS[0]);
     setProdPrimaryModel('');
@@ -469,7 +512,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const handleCloseForm = () => {
     setIsFormOpen(false);
     setEditingId(null);
-    setProdWarranty('');
+    setProdSubTag('');
+    setIsQuickAddTagOpen(false);
+    setQuickNewSubTag('');
+    setProdWarranty('0');
     if (clearSelectedProductForEdit) clearSelectedProductForEdit();
   };
 
@@ -634,10 +680,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       ? Math.max(...cleanVariants.map(v => v.sellingPrice))
       : parsedRecPrice;
 
+    const cleanSubTag = prodSubTag.trim() ? prodSubTag.trim().slice(0, 60) : undefined;
+
     const productData: Omit<Product, 'id' | 'lastUpdated'> = {
       name: finalName,
       sku: finalSku,
       categoryKey: effectiveCategoryKey,
+      subTag: cleanSubTag,
       quantity: finalQuantity,
       purchaseCost: finalCost,
       minSellPrice: minPriceValue,
@@ -760,16 +809,37 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     );
   }, [editingId, prodName, prodCategory, isFolder, products]);
 
+  const activeSelectedCategory = useMemo(
+    () => (selectedCategoryKey !== 'all' ? categories.find((c) => c.key === selectedCategoryKey) || null : null),
+    [categories, selectedCategoryKey]
+  );
+
+  const activeFormCategory = useMemo(
+    () => categories.find((c) => c.key === (isFolder ? 'folder' : prodCategory)) || null,
+    [categories, isFolder, prodCategory]
+  );
+
+  const subTagManagerCategory = useMemo(
+    () => (subTagManagerCatKey ? categories.find((c) => c.key === subTagManagerCatKey) || null : null),
+    [categories, subTagManagerCatKey]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
       const matchCategory = selectedCategoryKey === 'all' || p.categoryKey === selectedCategoryKey;
       if (!matchCategory) return false;
+      if (selectedCategoryKey !== 'all' && selectedSubTag !== 'all') {
+        if ((p.subTag || '').trim().toLowerCase() !== selectedSubTag.trim().toLowerCase()) {
+          return false;
+        }
+      }
       if (!q) return true;
 
       const matchQuery =
         p.name.toLowerCase().includes(q) ||
         (p.sku || '').toLowerCase().includes(q) ||
+        (p.subTag || '').toLowerCase().includes(q) ||
         (p.boxCode || '').toLowerCase().includes(q) ||
         (p.glassType || '').toLowerCase().includes(q) ||
         (p.brand || '').toLowerCase().includes(q) ||
@@ -779,18 +849,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       return matchQuery;
     });
-  }, [products, searchQuery, selectedCategoryKey]);
+  }, [products, searchQuery, selectedCategoryKey, selectedSubTag]);
 
   const handleEditClick = (p: Product) => {
     setEditingId(p.id);
     setProdName(p.name);
     setProdSku(p.sku || `SKU-${Math.random().toString(36).substring(2, 7).toUpperCase()}`);
     setProdCategory(p.categoryKey);
+    setProdSubTag(p.subTag || '');
+    setIsQuickAddTagOpen(false);
+    setQuickNewSubTag('');
     setProdQuantity(p.quantity.toString());
     setProdCost(p.purchaseCost.toString());
     setProdMinPrice(p.minSellPrice !== null && p.minSellPrice !== undefined ? p.minSellPrice.toString() : '');
     setProdRecPrice(p.recommendedSellPrice.toString());
-    setProdWarranty(p.warrantyMonths !== undefined ? p.warrantyMonths.toString() : '');
+    setProdWarranty(p.warrantyMonths !== undefined && p.warrantyMonths > 0 ? p.warrantyMonths.toString() : '0');
     setIsFolder(p.isFolder || false);
     setProdBrand(p.brand && MOBILE_BRANDS.includes(p.brand) ? p.brand : (p.brand || MOBILE_BRANDS[0]));
     setProdPrimaryModel(p.primaryModel || '');
@@ -847,7 +920,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       )}
 
       {/* SEARCH BAR & CHIPS HEADER */}
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-3.5">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3 sm:p-4 rounded-2xl space-y-3.5 min-w-0 max-w-full overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
           <div className="flex items-center gap-2 flex-1">
             <div className="relative flex-1">
@@ -900,21 +973,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
             {canManage && (
               <>
                 <button
+                  type="button"
                   onClick={() => {
-                    setIsCategoryManagerOpen(!isCategoryManagerOpen);
+                    setIsCategoryManagerOpen(true);
                     setIsFormOpen(false);
                   }}
-                  className={`font-semibold text-xs py-2 px-3.5 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer ${
-                    isCategoryManagerOpen
-                      ? 'theme-accent-soft font-bold'
-                      : 'bg-[var(--theme-card)] hover:bg-[var(--theme-card-hover)] text-[var(--theme-text-secondary)] border-[var(--theme-border)]'
-                  }`}
+                  className="font-semibold text-xs py-2 px-3 sm:px-3.5 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer whitespace-nowrap bg-[var(--theme-card)] hover:bg-[var(--theme-card-hover)] text-[var(--theme-text-secondary)] border-[var(--theme-border)]"
                 >
-                  <Layers size={14} /> Categories
+                  <Layers size={14} className="shrink-0" /> Manage Categories
                 </button>
 
                 <button
@@ -922,9 +992,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     openAddForm();
                     setIsCategoryManagerOpen(false);
                   }}
-                  className="theme-accent-btn font-bold text-xs py-2 px-4 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all flex-1 sm:flex-initial justify-center shadow-sm cursor-pointer"
+                  className="theme-accent-btn font-bold text-xs py-2 px-3.5 sm:px-4 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all flex-1 sm:flex-initial justify-center shadow-sm cursor-pointer whitespace-nowrap"
                 >
-                  <Plus size={16} strokeWidth={2.5} /> Add Asset
+                  <Plus size={16} strokeWidth={2.5} className="shrink-0" /> Add Asset
                 </button>
               </>
             )}
@@ -932,11 +1002,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
 
         {/* LIVE CATEGORY FILTER PILLS */}
-        <div className="pt-1.5">
+        <div className="pt-1.5 min-w-0 max-w-full">
           <span className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--theme-text-muted)] mb-2 ml-1">
             Categories
           </span>
-          <div className="flex gap-2 overflow-x-auto pb-2 px-1 -mx-1 no-scrollbar">
+          <div className="w-full max-w-full min-w-0 flex gap-2 overflow-x-auto pb-2 no-scrollbar">
             <button
               onClick={() => setSelectedCategoryKey('all')}
               className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap active:scale-95 transition-all flex items-center gap-1.5 border flex-shrink-0 cursor-pointer ${
@@ -996,190 +1066,92 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               );
             })}
           </div>
-        </div>
-      </div>
 
-      {/* DYNAMIC POP-UP: CATEGORY MANAGER DRAWER */}
-      {isCategoryManagerOpen && (
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4 shadow-2xl relative">
-          <button 
-            onClick={() => {
-              setIsCategoryManagerOpen(false);
-              setEditingCategoryKey(null);
-              setCatName('');
-            }}
-            className="absolute top-4 right-4 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white active:scale-95"
-          >
-            <X size={18} />
-          </button>
-
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-2">
-            <h4 className="font-display font-bold text-slate-900 dark:text-white text-sm">
-              Manage System Categories
-            </h4>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Create custom product categories with beautiful gradients and custom icons</p>
-          </div>
-
-          {/* LIST OF CATEGORIES */}
-          <div className="space-y-2">
-            <span className="block text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Current Active Categories</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-              {categories.map((cat) => {
-                const count = products.filter(p => p.categoryKey === cat.key).length;
-                const isSystemDefault = ['charger', 'cable', 'headphone', 'cover', 'other'].includes(cat.key);
-                return (
-                  <div 
-                    key={cat.key} 
-                    className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-2.5 rounded-xl flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-2">
-                      <div 
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-white"
-                        style={{ background: `linear-gradient(135deg, ${cat.gradientFrom}, ${cat.gradientTo})` }}
-                      >
-                        <CategoryIcon name={cat.icon} size={14} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{cat.name}</p>
-                        <p className="text-[9px] text-slate-500 dark:text-slate-400">{count} products</p>
-                      </div>
-                    </div>
-                    
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingCategoryKey(cat.key);
-                          setCatName(cat.name);
-                          setCatIcon(cat.icon);
-                          // find matching gradient idx
-                          const idx = PRESET_GRADIENTS.findIndex(g => g.from === cat.gradientFrom);
-                          if (idx !== -1) setSelectedGradientIdx(idx);
-                        }}
-                        className="p-1 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md text-slate-500 dark:text-slate-400 hover:text-[#5B8DEF] transition-colors"
-                        title="Edit Category"
-                      >
-                        <Edit3 size={13} />
-                      </button>
-                      
-                      {!isSystemDefault && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const ok = await confirmAction({
-                              title: 'Delete Category',
-                              message: `Are you sure you want to delete the "${cat.name}" category? All ${count} products in this category will be automatically moved to the "Other" category.`,
-                              confirmLabel: 'Delete Category',
-                              destructive: true
-                            });
-                            if (ok) {
-                              deleteCategory?.(cat.key);
-                              setStatusMessage(`Category "${cat.name}" removed successfully.`);
-                              setTimeout(() => setStatusMessage(''), 3000);
-                            }
-                          }}
-                          className="p-1 hover:bg-red-950/30 rounded-md text-slate-500 dark:text-slate-400 hover:text-red-400 transition-colors"
-                          title="Delete Category"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
+          {/* 1-TAP HORIZONTAL SUB-TAG FILTER CHIPS + OWNER 'MANAGE TAGS' BUTTON */}
+          {activeSelectedCategory && (
+            <div className="mt-2 pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              {(activeSelectedCategory.isServiceOnly || activeSelectedCategory.key === 'software_frp') && (
+                <div className="bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/30 rounded-xl px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                      <ShieldCheck size={14} className="text-sky-600 dark:text-sky-400 shrink-0" />
+                      <span>Software &amp; FRP — Service-Only Category (Zero Stock Deduction)</span>
+                    </p>
+                    <p className="text-[10px] text-sky-700/80 dark:text-sky-300/80 mt-0.5">
+                      Log FRP / Unlocking KYC entries directly with police register &amp; Google Sheet sync.
+                    </p>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  {onOpenFrpRegister && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenFrpRegister(true)}
+                      className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
+                    >
+                      <span>Open Software &amp; FRP Entry</span>
+                      <ExternalLink size={12} />
+                    </button>
+                  )}
+                </div>
+              )}
 
-          {/* ADD / EDIT CATEGORY FORM */}
-          <form onSubmit={handleSaveCategory} className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl space-y-3">
-            <div className="flex justify-between items-center pb-1 border-b border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400 font-semibold">
-                {editingCategoryKey ? 'Edit Selected Category' : 'Create Custom Category'}
-              </span>
-              {editingCategoryKey && (
-                <button 
-                  type="button" 
-                  onClick={() => {
-                    setEditingCategoryKey(null);
-                    setCatName('');
-                  }} 
-                  className="text-[10px] text-red-700 dark:text-red-400 hover:underline"
-                >
-                  Cancel Edit
-                </button>
+              {((activeSelectedCategory.subTags && activeSelectedCategory.subTags.length > 0) || canManage) && (
+                <div className="w-full max-w-full min-w-0 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0 flex items-center gap-1">
+                    <Tag size={10} />
+                    Sub-Tags:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubTag('all')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all border shrink-0 cursor-pointer ${
+                      selectedSubTag === 'all'
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent font-bold'
+                        : 'bg-slate-100/80 dark:bg-[#090D16] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-blue-400'
+                    }`}
+                  >
+                    All ({products.filter((p) => p.categoryKey === activeSelectedCategory.key).length})
+                  </button>
+                  {(activeSelectedCategory.subTags || []).map((tag) => {
+                    const tagCount = products.filter(
+                      (p) =>
+                        p.categoryKey === activeSelectedCategory.key &&
+                        (p.subTag || '').toLowerCase() === tag.toLowerCase()
+                    ).length;
+                    const isTagActive = selectedSubTag.toLowerCase() === tag.toLowerCase();
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setSelectedSubTag(isTagActive ? 'all' : tag)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all border shrink-0 cursor-pointer flex items-center gap-1 ${
+                          isTagActive
+                            ? 'bg-blue-600 text-white border-blue-600 font-bold shadow-xs'
+                            : 'bg-slate-100/80 dark:bg-[#090D16] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-blue-400'
+                        }`}
+                      >
+                        <span>{tag}</span>
+                        <span className={`text-[9.5px] font-mono ${isTagActive ? 'text-white/85' : 'text-slate-400'}`}>
+                          {tagCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {canManage && addCategorySubTag && renameCategorySubTag && deleteCategorySubTag && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTagManagerCatKey(activeSelectedCategory.key)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all border border-dashed border-amber-400 dark:border-amber-500/50 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/20 shrink-0 cursor-pointer flex items-center gap-1 ml-auto"
+                    >
+                      <Tag size={11} />
+                      <span>Manage Tags</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
-
-            <div className="space-y-2.5">
-              <div>
-                <label className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">Category Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Tempered Glass"
-                  value={catName}
-                  onChange={(e) => setCatName(e.target.value)}
-                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
-                  required
-                />
-              </div>
-
-              {/* Icon selector */}
-              <div>
-                <label className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1.5">Pick System Signatures</label>
-                <div className="grid grid-cols-5 gap-1">
-                  {NATIVE_ICONS.map((ico) => (
-                    <button
-                      key={ico.name}
-                      type="button"
-                      onClick={() => setCatIcon(ico.name)}
-                      className={`p-1.5 rounded-md flex items-center justify-center transition-all ${
-                        catIcon === ico.name ? 'bg-blue-600 text-white' : 'bg-white dark:bg-[#111827] text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800'
-                      }`}
-                      title={ico.label}
-                    >
-                      <CategoryIcon name={ico.name} size={14} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Gradient color selector */}
-              <div>
-                <label className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1.5">Aesthetic Gradient Pair</label>
-                <div className="flex gap-1.5 overflow-x-auto pb-1">
-                  {PRESET_GRADIENTS.map((g, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => setSelectedGradientIdx(i)}
-                      className={`w-6 h-6 rounded-full flex-shrink-0 relative ${
-                        selectedGradientIdx === i ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0F1117]' : ''
-                      }`}
-                      style={{ background: `linear-gradient(135deg, ${g.from}, ${g.to})` }}
-                      title={g.label}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="submit"
-                  disabled={!catName.trim() || isSavingCategory}
-                  className="bg-[#2DD4BF] hover:bg-[#2DD4BF]/80 disabled:opacity-40 disabled:cursor-not-allowed text-[#0F1117] font-semibold text-xs py-2 px-3 rounded-lg flex-1 transition-all"
-                >
-                  {isSavingCategory
-                    ? 'Saving to Cloud...'
-                    : editingCategoryKey
-                      ? 'Update Category'
-                      : 'Integrate Category'}
-                </button>
-              </div>
-            </div>
-          </form>
+          )}
         </div>
-      )}
+      </div>
 
       {/* MOBILE FLOATING ACTION BUTTON (FOR QUICK ADD) */}
       {!isFormOpen && canManage && (
@@ -1691,6 +1663,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   onChange={(e) => {
                     const val = e.target.value;
                     setProdCategory(val);
+                    setProdSubTag('');
                     if (val === 'folder') {
                       setIsFolder(true);
                       if (prodVariants.length === 0) {
@@ -1711,6 +1684,86 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </select>
               </div>
             </div>
+
+            {/* OPTIONAL SUB-TAG / TYPE SELECTOR */}
+            {activeFormCategory && (
+              <div className="bg-slate-100/70 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-mono uppercase text-slate-600 dark:text-slate-300 font-semibold flex items-center gap-1">
+                    <Tag size={11} className="text-blue-600 dark:text-blue-400" />
+                    <span>Sub-Tag / Type (Optional) — {activeFormCategory.name}</span>
+                  </label>
+                  {canManage && addCategorySubTag && (
+                    <button
+                      type="button"
+                      onClick={() => setIsQuickAddTagOpen((prev) => !prev)}
+                      className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      {isQuickAddTagOpen ? 'Cancel' : '+ New Tag'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <select
+                    value={prodSubTag}
+                    onChange={(e) => setProdSubTag(e.target.value)}
+                    className="flex-1 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                  >
+                    <option value="">-- No Sub-Tag (Optional) --</option>
+                    {prodSubTag &&
+                      !(activeFormCategory.subTags || []).some(
+                        (t) => t.toLowerCase() === prodSubTag.toLowerCase()
+                      ) && <option value={prodSubTag}>{prodSubTag}</option>}
+                    {(activeFormCategory.subTags || []).map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                  {canManage && addCategorySubTag && renameCategorySubTag && deleteCategorySubTag && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTagManagerCatKey(activeFormCategory.key)}
+                      className="px-2.5 py-2 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-300 hover:border-amber-400 shrink-0 cursor-pointer"
+                      title="Manage Sub-Tags for this Category"
+                    >
+                      Manage
+                    </button>
+                  )}
+                </div>
+
+                {isQuickAddTagOpen && canManage && addCategorySubTag && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={quickNewSubTag}
+                      onChange={(e) => setQuickNewSubTag(e.target.value)}
+                      placeholder="e.g. Fast Charger, Type-C OTG, T-7000 Glue..."
+                      maxLength={60}
+                      className="flex-1 bg-white dark:bg-[#111827] border border-blue-300 dark:border-blue-500/40 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const trimmed = quickNewSubTag.trim();
+                        if (!trimmed) return;
+                        const ok = await addCategorySubTag(activeFormCategory.key, trimmed);
+                        if (ok) {
+                          setProdSubTag(trimmed);
+                          setQuickNewSubTag('');
+                          setIsQuickAddTagOpen(false);
+                          notify(`Added sub-tag "${trimmed}" to ${activeFormCategory.name}.`, 'success');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shrink-0"
+                    >
+                      Save Tag
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* DYNAMIC FORM INLINE: ADD CUSTOM CATEGORY */}
             {isCatFormOpen && (
@@ -1969,31 +2022,42 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
             )}
 
-            {/* WARRANTY DETAILS SELECTOR */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* UNIVERSAL OPTIONAL WARRANTY SELECTOR */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
-                  Warranty Period (वारंटी अवधि)
+                  Warranty Period (वारंटी अवधि · Optional)
                 </label>
                 <select
-                  value={prodWarranty}
+                  value={prodWarranty || '0'}
                   onChange={(e) => setProdWarranty(e.target.value)}
                   className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                 >
-                  <option value="">No Warranty (कोई वारंटी नहीं)</option>
-                  <option value="1">1 Month (1 महीना)</option>
-                  <option value="3">3 Months (3 महीने)</option>
-                  <option value="6">6 Months (6 महीने)</option>
-                  <option value="12">12 Months (1 साल)</option>
-                  <option value="18">18 Months (1.5 साल)</option>
-                  <option value="24">24 Months (2 साल)</option>
+                  {WARRANTY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={String(opt.value)}>
+                      {opt.label} ({opt.hindi})
+                    </option>
+                  ))}
+                  {prodWarranty &&
+                    parseInt(prodWarranty) > 0 &&
+                    !WARRANTY_OPTIONS.some((o) => String(o.value) === prodWarranty) && (
+                      <option value={prodWarranty}>{prodWarranty} Months (Legacy)</option>
+                    )}
                 </select>
               </div>
               <div className="flex flex-col justify-end">
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono bg-slate-100/80 dark:bg-[#090D16] p-2 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 h-[34px]">
+                <div
+                  className={`text-[10px] font-mono p-2 rounded-xl border flex items-center gap-1.5 h-[36px] ${
+                    parseInt(prodWarranty) > 0
+                      ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-bold'
+                      : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
                   <span>🛡️</span>
                   <span>
-                    {prodWarranty ? `${prodWarranty} Months Coverage` : "No standard warranty"}
+                    {parseInt(prodWarranty) > 0
+                      ? `${formatWarrantyDuration(parseInt(prodWarranty))} Auto-Printed on Bills`
+                      : 'No Warranty (Standard Sale)'}
                   </span>
                 </div>
               </div>
@@ -2289,6 +2353,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </span>
                           )}
                           <h5 className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white truncate max-w-[165px] sm:max-w-[280px] lg:max-w-[400px]">{p.name}</h5>
+                          {p.subTag && (
+                            <span className="text-[8px] font-mono font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-500/35 shrink-0">
+                              {p.subTag}
+                            </span>
+                          )}
+                          {p.warrantyMonths && p.warrantyMonths > 0 ? (
+                            <span className="text-[8px] font-mono font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-500/35 shrink-0">
+                              🛡️ {formatWarrantyDuration(p.warrantyMonths)}
+                            </span>
+                          ) : null}
                           {p.isFolder && p.brand && (
                             <span className="text-[8px] font-mono font-bold bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 px-1.5 py-0.5 rounded border border-teal-200 dark:border-teal-500/40 uppercase shrink-0">
                               {p.brand}
@@ -2309,13 +2383,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                           <span className="text-[8.5px] font-mono text-blue-600 dark:text-blue-400 font-medium tracking-tight">{cat?.name || 'Unsorted'}</span>
                           <span className="text-gray-700 text-[8px]">•</span>
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <span className={`text-[8.5px] font-mono font-bold ${p.quantity < 5 ? 'text-amber-500 animate-pulse' : 'text-slate-500 dark:text-slate-400'}`}>
                               {p.quantity} IN STOCK
                             </span>
                             {p.defectiveQuantity && p.defectiveQuantity > 0 ? (
-                              <span className="text-[7px] text-rose-500 font-bold font-mono bg-rose-50 dark:bg-rose-500/15 px-1 rounded border border-rose-500/10">
-                                {p.defectiveQuantity} BAD ⚠️
+                              <span
+                                className="text-[8px] text-rose-700 dark:text-rose-300 font-bold font-mono bg-rose-50 dark:bg-rose-500/15 px-1.5 py-0.5 rounded border border-rose-200 dark:border-rose-500/35"
+                                title="Defective units swapped under warranty awaiting supplier replacement claim"
+                              >
+                                {p.defectiveQuantity} Defective / Supplier Claim
                               </span>
                             ) : null}
                           </div>
@@ -2435,6 +2512,33 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             : 'Captured barcode will filter your inventory immediately.'
         }
       />
+
+      {canManage && updateCategory && deleteCategory && (
+        <CategoryManagerModal
+          isOpen={isCategoryManagerOpen}
+          onClose={() => setIsCategoryManagerOpen(false)}
+          categories={categories}
+          products={products}
+          onAddCategory={addNewCategory}
+          onUpdateCategory={updateCategory}
+          onDeleteCategory={deleteCategory}
+          onOpenSubTags={(cat) => {
+            setIsCategoryManagerOpen(false);
+            setSubTagManagerCatKey(cat.key);
+          }}
+        />
+      )}
+
+      {canManage && addCategorySubTag && renameCategorySubTag && deleteCategorySubTag && (
+        <SubTagManagerModal
+          category={subTagManagerCategory}
+          products={products}
+          onClose={() => setSubTagManagerCatKey(null)}
+          onAddSubTag={addCategorySubTag}
+          onRenameSubTag={renameCategorySubTag}
+          onDeleteSubTag={deleteCategorySubTag}
+        />
+      )}
     </div>
   );
 };

@@ -33,9 +33,26 @@ import {
   Camera,
   Upload,
   Image as ImageIcon,
-  ScanBarcode
+  ScanBarcode,
+  FileSpreadsheet,
+  ExternalLink,
+  RefreshCw,
+  Cloud,
+  CloudOff,
+  Share2,
+  Loader2,
+  PenTool
 } from 'lucide-react';
-import { FrpRecord, CustomerType, FrpWorkType, BillStatus, IdProofType, ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
+import {
+  FrpRecord,
+  CustomerType,
+  FrpWorkType,
+  BillStatus,
+  IdProofType,
+  ShopProfile,
+  ShopBrandingSettings,
+  DEFAULT_SHOP_PROFILE
+} from '../types';
 import { 
   maskAadhaar, 
   maskImei, 
@@ -43,19 +60,71 @@ import {
   maskIdNumber, 
   AppUserRole, 
   ROLE_PERMISSIONS, 
-  AUTO_HIDE_SECONDS 
+  AUTO_HIDE_SECONDS,
+  escapeCsvCell
 } from '../utils/security';
-import { useAppDialog } from './AppDialogProvider';
+import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { TouchSignaturePad } from './TouchSignaturePad';
+import { LiveCounterCameraModal } from './LiveCounterCameraModal';
+import { LegalUndertakingSlipCard } from './LegalUndertakingSlipCard';
+import {
+  FrpLocalAssetBundle,
+  deleteFrpLocalAssets,
+  getAllFrpLocalAssetsMap,
+  getHindiLegalUndertaking,
+  saveFrpLocalAssets
+} from '../services/frpLocalAssets';
+import {
+  captureElementAsCompressedJpeg,
+  downloadElementAsPng,
+  shareElementAsWhatsAppImage
+} from '../utils/shareReceiptImage';
+import {
+  compressFrpDocumentToJpeg,
+  getDriveDisplayImageUrl,
+  getDriveFallbackImageUrl,
+  getOpenableFrpSheetUrl,
+  isBase64ImageUrl,
+  isRemoteHttpUrl,
+  testFrpDriveConnection,
+  FrpDriveTestResult
+} from '../services/frpDriveSync';
 
 interface FrpRegisterViewProps {
   isAdmin?: boolean;
+  activeUserName?: string;
   frpRecords: FrpRecord[];
-  addFrpRecord: (record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string }, addToLedger?: boolean) => FrpRecord;
-  updateFrpRecord: (id: string, updates: Partial<FrpRecord>) => void;
+  addFrpRecord: (
+    record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
+    addToLedger?: boolean,
+    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+  ) => FrpRecord;
+  updateFrpRecord: (
+    id: string,
+    updates: Partial<FrpRecord>,
+    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+  ) => void;
   deleteFrpRecord: (id: string) => void;
+  pendingFrpDriveCount?: number;
+  pendingFrpPreviews?: Record<string, string>;
+  retryFrpDriveSync?: (recordId?: string) => Promise<{ syncedCount: number; remainingCount: number; lastError?: string }>;
+  uploadFrpSlipToDrive?: (
+    record: FrpRecord,
+    slipImageBase64?: string,
+    docImageBase64?: string
+  ) => Promise<{
+    status: 'synced' | 'pending' | 'failed';
+    fileUrl?: string;
+    slipDriveUrl?: string;
+    docDriveUrl?: string;
+    sheetUrl?: string;
+    error?: string;
+  }>;
   formatCurrency?: (val: number) => string;
   shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
+  autoOpenNewEntryNonce?: number;
 }
 
 const COMMON_BRANDS = [
@@ -292,14 +361,200 @@ export function getProofSummary(record: {
 
 export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   isAdmin = false,
+  activeUserName,
   frpRecords,
   addFrpRecord,
   updateFrpRecord,
   deleteFrpRecord,
+  pendingFrpDriveCount = 0,
+  pendingFrpPreviews = {},
+  retryFrpDriveSync,
+  uploadFrpSlipToDrive,
   formatCurrency = (val) => `₹${val.toLocaleString('en-IN')}`,
-  shopProfile
+  shopProfile,
+  brandingSettings,
+  autoOpenNewEntryNonce = 0
 }) => {
   const { notify } = useAppDialog();
+  const lastHandledAutoOpenNonceRef = useRef<number>(0);
+  const [retryingDriveId, setRetryingDriveId] = useState<string | null>(null);
+  const [testingDriveSync, setTestingDriveSync] = useState<boolean>(false);
+  const [driveTestResult, setDriveTestResult] = useState<FrpDriveTestResult | null>(null);
+  const [localAssetsMap, setLocalAssetsMap] = useState<Record<string, FrpLocalAssetBundle>>({});
+  const [slipActionBusy, setSlipActionBusy] = useState<'whatsapp' | 'download' | 'drive' | null>(null);
+  const [pendingSlipAutoUpload, setPendingSlipAutoUpload] = useState<{
+    record: FrpRecord;
+    livePhotoUrl?: string;
+    docPhotoDataUrl?: string;
+    signatureDataUrl?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getAllFrpLocalAssetsMap()
+      .then((map) => {
+        if (active) setLocalAssetsMap(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const sheetLinkInfo = useMemo(
+    () => getOpenableFrpSheetUrl(frpRecords),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [frpRecords, driveTestResult]
+  );
+
+  const resolveRecordPhoto = (record: FrpRecord): string => {
+    return (
+      localAssetsMap[record.id]?.livePhotoDataUrl ||
+      localAssetsMap[record.id]?.docPhotoDataUrl ||
+      record.docDriveUrl ||
+      record.fileUrl ||
+      record.slipDriveUrl ||
+      record.customerPhotoUrl ||
+      pendingFrpPreviews[record.id] ||
+      ''
+    );
+  };
+
+  const resolveRecordDocPhoto = (record: FrpRecord): string => {
+    return (
+      localAssetsMap[record.id]?.docPhotoDataUrl ||
+      record.docDriveUrl ||
+      ''
+    );
+  };
+
+  const resolveRecordSignature = (record: FrpRecord): string => {
+    return localAssetsMap[record.id]?.signatureDataUrl || '';
+  };
+
+  // Automatically capture & upload BOTH the Branded Legal Undertaking Slip JPEG and attached ID/Box Doc JPEG in a single POST
+  useEffect(() => {
+    if (!pendingSlipAutoUpload || !uploadFrpSlipToDrive) return;
+    let cancelled = false;
+
+    const runSlipUpload = async () => {
+      const attachedDocBase64 = isBase64ImageUrl(pendingSlipAutoUpload.docPhotoDataUrl)
+        ? pendingSlipAutoUpload.docPhotoDataUrl
+        : undefined;
+
+      try {
+        // Give the offscreen LegalUndertakingSlipCard a moment to mount and load logo/photo/signature
+        await new Promise((resolve) => window.setTimeout(resolve, 260));
+        if (cancelled) return;
+        const slipJpeg = await captureElementAsCompressedJpeg({
+          elementId: 'shivaji-legal-slip-auto-upload',
+          maxWidth: 1024,
+          quality: 0.8,
+          pixelRatio: 2,
+          backgroundColor: '#F7F5F0'
+        });
+        if (cancelled) return;
+        const outcome = await uploadFrpSlipToDrive(
+          pendingSlipAutoUpload.record,
+          slipJpeg,
+          attachedDocBase64
+        );
+        if (!cancelled) {
+          if (outcome.status === 'synced') {
+            notify(
+              attachedDocBase64
+                ? 'Legal Undertaking Slip & ID Document archived to Google Drive & FRP Sheet!'
+                : 'Legal Undertaking Slip archived to Google Drive & FRP Google Sheet!',
+              'success'
+            );
+          } else if (outcome.status === 'pending') {
+            notify('Offline: Legal Undertaking Slip queued safely for Google Drive sync.', 'info');
+          } else if (outcome.error) {
+            notify(`Drive Sync Failed: ${outcome.error}`, 'error');
+          }
+        }
+      } catch (err: any) {
+        // Fallback: still sync any attached ID doc / live photo if DOM slip capture fails
+        const fallbackDoc =
+          attachedDocBase64 ||
+          (isBase64ImageUrl(pendingSlipAutoUpload.livePhotoUrl)
+            ? pendingSlipAutoUpload.livePhotoUrl
+            : undefined);
+        if (!cancelled && fallbackDoc) {
+          await uploadFrpSlipToDrive(
+            pendingSlipAutoUpload.record,
+            '',
+            fallbackDoc
+          ).catch(() => {});
+        } else if (!cancelled) {
+          console.error('Legal slip auto-upload error:', err);
+        }
+      } finally {
+        if (!cancelled) {
+          setPendingSlipAutoUpload(null);
+        }
+      }
+    };
+
+    runSlipUpload();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingSlipAutoUpload, uploadFrpSlipToDrive, notify]);
+
+  const handleTestDriveSync = async () => {
+    if (testingDriveSync) return;
+    setTestingDriveSync(true);
+    setDriveTestResult(null);
+    try {
+      const result = await testFrpDriveConnection(isAdmin ? 'Owner' : 'Staff');
+      setDriveTestResult(result);
+      if (result.ok) {
+        notify(result.message, 'success');
+      } else {
+        notify(result.message, 'error');
+      }
+    } catch (err: any) {
+      const errMsg = err?.message || 'Test request failed';
+      setDriveTestResult({
+        ok: false,
+        mode: 'error',
+        message: `Sync Failed: ${errMsg}`,
+        error: errMsg,
+        latencyMs: 0
+      });
+      notify(`Sync Failed: ${errMsg}`, 'error');
+    } finally {
+      setTestingDriveSync(false);
+    }
+  };
+
+  const handleTriggerDriveSync = async (recordId?: string) => {
+    if (!retryFrpDriveSync) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      notify('Shop internet is offline. Queued FRP records will auto-sync as soon as connection returns.', 'warning');
+      return;
+    }
+    const key = recordId || '__ALL__';
+    setRetryingDriveId(key);
+    try {
+      const res = await retryFrpDriveSync(recordId);
+      if (res.syncedCount > 0) {
+        notify(`Synced ${res.syncedCount} FRP record${res.syncedCount > 1 ? 's' : ''} to Google Drive & FRP Sheet!`, 'success');
+      } else if (res.lastError) {
+        notify(`Sync Failed: ${res.lastError}`, 'error');
+      } else if (res.remainingCount > 0) {
+        notify('Still pending Drive/Sheet sync. Will retry automatically when network is stable.', 'info');
+      } else {
+        notify('All FRP records are already synced with Google Drive & Sheet.', 'success');
+      }
+    } catch (err: any) {
+      notify(`Sync Failed: ${err?.message || 'Retry deferred — queued safely'}`, 'error');
+    } finally {
+      setRetryingDriveId(null);
+    }
+  };
+
   const resolvedShop = useMemo(
     () => ({ ...DEFAULT_SHOP_PROFILE, ...(shopProfile || {}) }),
     [shopProfile]
@@ -357,16 +612,28 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
   // Form State
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [includeLegalSlip, setIncludeLegalSlip] = useState<boolean>(true);
   const [dealerProvidedCustomerDetails, setDealerProvidedCustomerDetails] = useState<boolean>(false);
   const [isImeiScannerOpen, setIsImeiScannerOpen] = useState<boolean>(false);
   const [photoProcessing, setPhotoProcessing] = useState<boolean>(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
+  const [isLiveCameraOpen, setIsLiveCameraOpen] = useState<boolean>(false);
+  const [signatureDataUrl, setSignatureDataUrl] = useState<string>('');
+  const [docPhotoDataUrl, setDocPhotoDataUrl] = useState<string>('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+  const cameraSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const cameraFallbackInputRef = useRef<HTMLInputElement | null>(null);
+  const slipPreviewContainerRef = useRef<HTMLDivElement | null>(null);
+  const slipPreviewCardWrapRef = useRef<HTMLDivElement | null>(null);
+  const [slipPreviewScale, setSlipPreviewScale] = useState(0.5);
+  const [slipPreviewHeight, setSlipPreviewHeight] = useState(560);
+
+  const defaultVerifierName = (activeUserName || brandingSettings?.authorizedSignatureName || 'Rahul (Owner)').trim();
 
   const [formData, setFormData] = useState({
     customerType: 'direct_customer' as CustomerType,
@@ -394,60 +661,87 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     status: 'Completed' as 'Completed' | 'In-Progress' | 'Suspicious / Rejected',
     technicianNotes: '',
     declarationAccepted: true,
-    verifiedBy: 'Rahul (Owner)',
+    verifiedBy: defaultVerifierName,
     addToLedger: true
   });
 
-  // --- DOCUMENT PHOTO COMPRESSION & CAMERA HELPERS ---
-  const MAX_PHOTO_DATAURL_CHARS = 220000;
-
+  // --- DOCUMENT PHOTO COMPRESSION & CAMERA HELPERS (1024px JPEG, quality 0.75 for Google Drive) ---
   const compressSourceToJpeg = (
     source: HTMLImageElement | HTMLVideoElement,
     naturalW: number,
     naturalH: number
   ): string => {
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas context unavailable');
-
-    let maxDim = 960;
-    const qualities = [0.74, 0.62, 0.5, 0.4];
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH, 1));
-      canvas.width = Math.max(1, Math.round(naturalW * scale));
-      canvas.height = Math.max(1, Math.round(naturalH * scale));
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-
-      for (const q of qualities) {
-        const dataUrl = canvas.toDataURL('image/jpeg', q);
-        if (dataUrl.length <= MAX_PHOTO_DATAURL_CHARS) {
-          return dataUrl;
-        }
-      }
-      maxDim = 680;
-    }
-
-    return canvas.toDataURL('image/jpeg', 0.35);
+    return compressFrpDocumentToJpeg(source, naturalW, naturalH, 1024, 0.75);
   };
 
   const stopCameraStream = () => {
+    cameraSeqRef.current += 1;
     if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
       cameraStreamRef.current = null;
     }
     if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+      } catch {
+        // ignore
+      }
       videoRef.current.srcObject = null;
     }
   };
 
   useEffect(() => {
+    isMountedRef.current = true;
+    const handleVisibilityOrHide = () => {
+      if (document.visibilityState === 'hidden') {
+        stopCameraStream();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    window.addEventListener('pagehide', stopCameraStream);
     return () => {
+      isMountedRef.current = false;
+      document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      window.removeEventListener('pagehide', stopCameraStream);
       stopCameraStream();
     };
   }, []);
+
+  // Dynamically measure Legal Undertaking Slip preview width so 720px card fits cleanly on 360px phones & desktops
+  useEffect(() => {
+    if (!selectedRecordForPrint) return;
+    const measure = () => {
+      const containerW = slipPreviewContainerRef.current?.clientWidth || 340;
+      const availableW = Math.max(220, containerW - 16);
+      const nextScale = Math.min(1, Math.max(0.32, availableW / 720));
+      setSlipPreviewScale(nextScale);
+      const rawH = slipPreviewCardWrapRef.current?.scrollHeight || 1080;
+      setSlipPreviewHeight(Math.ceil(rawH * nextScale));
+    };
+    measure();
+    const t1 = window.setTimeout(measure, 120);
+    const t2 = window.setTimeout(measure, 420);
+    window.addEventListener('resize', measure);
+    const ro =
+      typeof ResizeObserver !== 'undefined' && slipPreviewContainerRef.current
+        ? new ResizeObserver(measure)
+        : null;
+    if (ro && slipPreviewContainerRef.current) {
+      ro.observe(slipPreviewContainerRef.current);
+    }
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, [selectedRecordForPrint, printSlipMode]);
 
   const handleOpenCamera = async () => {
     setPhotoError(null);
@@ -459,15 +753,28 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       return;
     }
 
+    stopCameraStream();
+    const mySeq = cameraSeqRef.current;
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
         audio: false
       });
+      if (!isMountedRef.current || cameraSeqRef.current !== mySeq) {
+        stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+        return;
+      }
       cameraStreamRef.current = stream;
       setIsCameraOpen(true);
       setTimeout(() => {
-        if (videoRef.current) {
+        if (videoRef.current && cameraStreamRef.current === stream) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
         }
@@ -487,7 +794,11 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     try {
       setPhotoProcessing(true);
       const jpegDataUrl = compressSourceToJpeg(video, video.videoWidth, video.videoHeight);
-      setFormData((prev) => ({ ...prev, customerPhotoUrl: jpegDataUrl }));
+      setDocPhotoDataUrl(jpegDataUrl);
+      setFormData((prev) => ({
+        ...prev,
+        customerPhotoUrl: prev.customerPhotoUrl || jpegDataUrl
+      }));
       stopCameraStream();
       setIsCameraOpen(false);
     } catch {
@@ -526,7 +837,11 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       img.onload = () => {
         try {
           const compressed = compressSourceToJpeg(img, img.naturalWidth, img.naturalHeight);
-          setFormData((prev) => ({ ...prev, customerPhotoUrl: compressed }));
+          setDocPhotoDataUrl(compressed);
+          setFormData((prev) => ({
+            ...prev,
+            customerPhotoUrl: prev.customerPhotoUrl || compressed
+          }));
         } catch {
           setPhotoError('⚠️ Could not process image. Please try another JPEG photo.');
         } finally {
@@ -547,15 +862,20 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   };
 
   const handleDownloadDocumentPhoto = (record: FrpRecord) => {
-    if (!record.customerPhotoUrl) return;
+    const photoSrc = resolveRecordPhoto(record);
+    if (!photoSrc) return;
     if (!ROLE_PERMISSIONS[currentUserRole].canViewFullAadhaar) {
       setStatusMessage('⚠️ Only Owner / Manager can download customer ID document photos.');
       setTimeout(() => setStatusMessage(null), 3500);
       return;
     }
+    if (isRemoteHttpUrl(photoSrc)) {
+      openSafeUrl(record.fileUrl || photoSrc);
+      return;
+    }
     const link = document.createElement('a');
-    link.href = record.customerPhotoUrl;
-    link.download = `${record.tokenNo}_Document.jpg`;
+    link.href = photoSrc;
+    link.download = record.driveFileName || `${record.tokenNo}_Document.jpg`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -662,6 +982,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const handleCustomerTypeSwitch = (nextType: CustomerType) => {
     setFormError(null);
     if (nextType === 'other_shop') {
+      setIncludeLegalSlip(false);
       setDealerProvidedCustomerDetails(false);
       setFormData((prev) => ({
         ...prev,
@@ -669,13 +990,13 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
         idProofType: 'No ID (Shop Dealer)',
         idProofNumber: '',
         customerAadhar: '',
-        customerPhotoUrl: '',
         billStatus:
           prev.billStatus === 'original_box_available' || prev.billStatus === 'aadhar_card_proof'
             ? 'shop_dealer_no_id'
             : prev.billStatus
       }));
     } else {
+      setIncludeLegalSlip(true);
       setFormData((prev) => ({
         ...prev,
         customerType: 'direct_customer',
@@ -693,19 +1014,22 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
         ...prev,
         idProofType: 'No ID (Shop Dealer)',
         idProofNumber: '',
-        customerAadhar: '',
-        customerPhotoUrl: ''
+        customerAadhar: ''
       }));
     }
   };
 
   const resetForm = () => {
     setEditingRecordId(null);
+    setIncludeLegalSlip(true);
     setDealerProvidedCustomerDetails(false);
     setFormError(null);
     setPhotoError(null);
+    setSignatureDataUrl('');
+    setDocPhotoDataUrl('');
     stopCameraStream();
     setIsCameraOpen(false);
+    setIsLiveCameraOpen(false);
     setFormData({
       customerType: 'direct_customer',
       customerName: '',
@@ -732,7 +1056,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       status: 'Completed',
       technicianNotes: '',
       declarationAccepted: true,
-      verifiedBy: 'Rahul (Owner)',
+      verifiedBy: defaultVerifierName,
       addToLedger: true
     });
   };
@@ -741,6 +1065,15 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     resetForm();
     setIsNewEntryOpen(true);
   };
+
+  useEffect(() => {
+    if (autoOpenNewEntryNonce > 0 && autoOpenNewEntryNonce !== lastHandledAutoOpenNonceRef.current) {
+      lastHandledAutoOpenNonceRef.current = autoOpenNewEntryNonce;
+      resetForm();
+      setIsNewEntryOpen(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenNewEntryNonce]);
 
   const handleEditRecord = (record: FrpRecord) => {
     const perms = ROLE_PERMISSIONS[currentUserRole];
@@ -753,13 +1086,20 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     setFormError(null);
     setPhotoError(null);
     setEditingRecordId(record.id);
+    const existingPhoto = resolveRecordPhoto(record);
+    const existingDocPhoto = resolveRecordDocPhoto(record);
+    const existingSig = resolveRecordSignature(record);
+    setSignatureDataUrl(existingSig);
+    setDocPhotoDataUrl(existingDocPhoto);
+    setIncludeLegalSlip(
+      Boolean(existingPhoto || existingSig || record.customerType === 'direct_customer')
+    );
 
     const hasDistinctCustomerDetails =
       record.customerType !== 'other_shop' ||
       Boolean(
         record.customerAadhar ||
         record.idProofNumber ||
-        record.customerPhotoUrl ||
         record.customerAddress ||
         (record.customerName &&
           record.customerName !== record.shopName &&
@@ -782,7 +1122,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       customerAddress: record.customerAddress || '',
       idProofType: resolvedIdProofType,
       idProofNumber: record.idProofNumber || record.customerAadhar || '',
-      customerPhotoUrl: record.customerPhotoUrl || '',
+      customerPhotoUrl: resolveRecordPhoto(record),
       shopName: record.shopName || '',
       shopkeeperName: record.shopkeeperName || '',
       shopkeeperMobile: record.shopkeeperMobile || '',
@@ -800,7 +1140,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       status: record.status as any,
       technicianNotes: record.technicianNotes || '',
       declarationAccepted: record.declarationAccepted,
-      verifiedBy: record.verifiedBy || 'Rahul (Owner)',
+      verifiedBy: record.verifiedBy || defaultVerifierName,
       addToLedger: false
     });
     setIsNewEntryOpen(true);
@@ -853,6 +1193,11 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       return;
     }
 
+    if (includeLegalSlip && !formData.declarationAccepted) {
+      setFormError('⚠️ Please confirm the Legal Undertaking declaration checkbox before saving.');
+      return;
+    }
+
     const finalCustomerName = isDealerOnly
       ? cleanShopkeeperName || cleanShopName || 'Shop Dealer'
       : cName;
@@ -865,7 +1210,12 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       !isDealerOnly && !noIdSelected && finalIdProofType === 'Aadhaar Card'
         ? finalIdNum.replace(/\D/g, '').slice(0, 12)
         : finalIdNum;
-    const finalPhoto = isDealerOnly || noIdSelected ? undefined : formData.customerPhotoUrl || undefined;
+
+    // Capture live counter photo & signature when Legal Undertaking Slip toggle is ON,
+    // and preserve any uploaded ID/Box document photo (docBase64) in both modes
+    const capturedPhoto = includeLegalSlip ? formData.customerPhotoUrl || undefined : undefined;
+    const capturedSignature = includeLegalSlip ? signatureDataUrl || undefined : undefined;
+    const attachedDocJpeg = isBase64ImageUrl(docPhotoDataUrl) ? docPhotoDataUrl : undefined;
 
     const payload = {
       customerType: formData.customerType,
@@ -875,7 +1225,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       customerAddress: isDealerOnly ? '' : formData.customerAddress.trim(),
       idProofType: finalIdProofType,
       idProofNumber: finalIdNum,
-      customerPhotoUrl: finalPhoto,
+      customerPhotoUrl: capturedPhoto,
       shopName: isDealer ? cleanShopName : '',
       shopkeeperName: isDealer ? cleanShopkeeperName : '',
       shopkeeperMobile: isDealer ? cleanShopkeeperMobile : '',
@@ -892,25 +1242,202 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       paymentMode: formData.paymentMode,
       status: formData.status,
       technicianNotes: formData.technicianNotes.trim(),
-      declarationAccepted: formData.declarationAccepted,
-      verifiedBy: formData.verifiedBy.trim() || 'Rahul (Owner)'
+      declarationAccepted: includeLegalSlip ? formData.declarationAccepted : false,
+      verifiedBy: formData.verifiedBy.trim() || defaultVerifierName
     };
 
     if (editingRecordId) {
-      updateFrpRecord(editingRecordId, payload);
+      const existingRec = frpRecords.find((r) => r.id === editingRecordId);
+      const editPayload = includeLegalSlip
+        ? payload
+        : { ...payload, customerPhotoUrl: existingRec?.customerPhotoUrl };
+      updateFrpRecord(editingRecordId, editPayload, {
+        deferDriveSync: Boolean(includeLegalSlip && uploadFrpSlipToDrive),
+        docImageBase64: attachedDocJpeg
+      });
+
+      if ((includeLegalSlip && (capturedPhoto || capturedSignature)) || attachedDocJpeg) {
+        saveFrpLocalAssets(editingRecordId, {
+          livePhotoDataUrl: capturedPhoto,
+          docPhotoDataUrl: attachedDocJpeg,
+          signatureDataUrl: capturedSignature
+        }).catch(() => {});
+        setLocalAssetsMap((prev) => ({
+          ...prev,
+          [editingRecordId]: {
+            recordId: editingRecordId,
+            livePhotoDataUrl: capturedPhoto || prev[editingRecordId]?.livePhotoDataUrl,
+            docPhotoDataUrl: attachedDocJpeg || prev[editingRecordId]?.docPhotoDataUrl,
+            signatureDataUrl: capturedSignature || prev[editingRecordId]?.signatureDataUrl,
+            capturedAt: prev[editingRecordId]?.capturedAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          }
+        }));
+      }
+
+      const updatedRec = existingRec ? { ...existingRec, ...editPayload } : null;
+      if (includeLegalSlip && updatedRec) {
+        if (uploadFrpSlipToDrive) {
+          setPendingSlipAutoUpload({
+            record: updatedRec,
+            livePhotoUrl: capturedPhoto,
+            docPhotoDataUrl: attachedDocJpeg,
+            signatureDataUrl: capturedSignature
+          });
+        }
+        setJustSavedRecord(updatedRec);
+        setPrintSlipMode('full_audit');
+        setSelectedRecordForPrint(updatedRec);
+      }
+
       setIsNewEntryOpen(false);
       resetForm();
-      setStatusMessage(`✅ Software entry for "${payload.customerName}" (${payload.modelName}) successfully updated!`);
+      setStatusMessage(
+        includeLegalSlip
+          ? `✅ Software entry for "${payload.customerName}" (${payload.modelName}) updated & Legal Slip ready!`
+          : `✅ Software entry for "${payload.customerName}" (${payload.modelName}) successfully updated!`
+      );
       setTimeout(() => setStatusMessage(null), 5000);
     } else {
-      const newRec = addFrpRecord(payload, formData.addToLedger);
+      // When toggle is ON: defer default Drive sync so BOTH the Legal Undertaking Slip JPEG & attached ID/Box Doc JPEG are sent in 1 POST.
+      // When toggle is OFF: immediately sync entry + any attached ID/Box Doc JPEG directly to Firestore + Google Drive & Sheets.
+      const shouldGenerateSlip = includeLegalSlip;
+      const newRec = addFrpRecord(payload, formData.addToLedger, {
+        deferDriveSync: Boolean(shouldGenerateSlip && uploadFrpSlipToDrive),
+        docImageBase64: attachedDocJpeg
+      });
       setIsNewEntryOpen(false);
       resetForm();
       if (newRec) {
-        setJustSavedRecord(newRec);
-        setStatusMessage(`✅ New Software / FRP Entry saved! Token: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`);
+        if ((shouldGenerateSlip && (capturedPhoto || capturedSignature)) || attachedDocJpeg) {
+          saveFrpLocalAssets(newRec.id, {
+            livePhotoDataUrl: capturedPhoto,
+            docPhotoDataUrl: attachedDocJpeg,
+            signatureDataUrl: capturedSignature,
+            capturedAt: newRec.date
+          }).catch(() => {});
+          setLocalAssetsMap((prev) => ({
+            ...prev,
+            [newRec.id]: {
+              recordId: newRec.id,
+              livePhotoDataUrl: capturedPhoto,
+              docPhotoDataUrl: attachedDocJpeg,
+              signatureDataUrl: capturedSignature,
+              capturedAt: newRec.date,
+              updatedAt: new Date().toISOString()
+            }
+          }));
+        }
+        if (shouldGenerateSlip) {
+          if (uploadFrpSlipToDrive) {
+            setPendingSlipAutoUpload({
+              record: newRec,
+              livePhotoUrl: capturedPhoto,
+              docPhotoDataUrl: attachedDocJpeg,
+              signatureDataUrl: capturedSignature
+            });
+          }
+          setJustSavedRecord(newRec);
+          setPrintSlipMode('full_audit');
+          setSelectedRecordForPrint(newRec);
+          setStatusMessage(
+            `✅ Legal Undertaking & Software Entry saved! Job ID: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`
+          );
+        } else {
+          setJustSavedRecord(null);
+          setStatusMessage(
+            `✅ FRP Entry saved in 1 click & syncing to Google Sheets! Job ID: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`
+          );
+        }
       }
       setTimeout(() => setStatusMessage(null), 6000);
+    }
+  };
+
+  const buildSlipFileName = (record: FrpRecord) => {
+    const safeName = (record.customerName || 'Customer')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 28);
+    return `Shivaji_Undertaking_${record.tokenNo}_${safeName || 'Slip'}.png`;
+  };
+
+  const handleShareSlipWhatsApp = async (record: FrpRecord) => {
+    if (slipActionBusy) return;
+    setSlipActionBusy('whatsapp');
+    try {
+      const targetPhone =
+        record.customerType === 'other_shop'
+          ? record.shopkeeperMobile || record.customerMobile
+          : record.customerMobile;
+      const summaryText = `SHIVAJI MOBILE - Police & Cyber Safety Undertaking Slip\nJob ID: ${record.tokenNo}\nDevice: ${record.mobileBrand} ${record.modelName}\nWork: ${record.workType}\nCharge: ₹${record.charge} (${record.paymentMode})\nThank you for visiting Shivaji Mobile, Bagdona!`;
+      const result = await shareElementAsWhatsAppImage({
+        elementId: 'shivaji-legal-slip-export',
+        fileName: buildSlipFileName(record),
+        phone: targetPhone,
+        text: summaryText,
+        title: `Shivaji Mobile Undertaking Slip - ${record.tokenNo}`,
+        pixelRatio: 3,
+        backgroundColor: '#F7F5F0'
+      });
+      if (result.method !== 'cancelled') {
+        notify(result.message, 'success');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Could not share undertaking slip image.', 'error');
+    } finally {
+      setSlipActionBusy(null);
+    }
+  };
+
+  const handleDownloadSlipPng = async (record: FrpRecord) => {
+    if (slipActionBusy) return;
+    setSlipActionBusy('download');
+    try {
+      await downloadElementAsPng({
+        elementId: 'shivaji-legal-slip-export',
+        fileName: buildSlipFileName(record),
+        pixelRatio: 3,
+        backgroundColor: '#F7F5F0'
+      });
+      notify('HD Legal Undertaking Slip PNG downloaded!', 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Could not download undertaking slip PNG.', 'error');
+    } finally {
+      setSlipActionBusy(null);
+    }
+  };
+
+  const handleManualUploadSlipToDrive = async (record: FrpRecord) => {
+    if (slipActionBusy || !uploadFrpSlipToDrive) return;
+    setSlipActionBusy('drive');
+    try {
+      const slipJpeg = await captureElementAsCompressedJpeg({
+        elementId: 'shivaji-legal-slip-export',
+        maxWidth: 1024,
+        quality: 0.8,
+        pixelRatio: 2,
+        backgroundColor: '#F7F5F0'
+      });
+      const localDocJpeg = localAssetsMap[record.id]?.docPhotoDataUrl;
+      const validDocBase64 = isBase64ImageUrl(localDocJpeg) ? localDocJpeg : undefined;
+      const outcome = await uploadFrpSlipToDrive(record, slipJpeg, validDocBase64);
+      if (outcome.status === 'synced') {
+        notify(
+          validDocBase64
+            ? 'Legal Undertaking Slip & ID Document uploaded to Google Drive & FRP Sheet!'
+            : 'Legal Undertaking Slip uploaded to Google Drive & logged in Google Sheet!',
+          'success'
+        );
+      } else if (outcome.status === 'pending') {
+        notify('Offline: Slip queued for automatic Google Drive & Sheet sync.', 'info');
+      } else {
+        notify(`Sync Failed: ${outcome.error || 'Upload error'}`, 'error');
+      }
+    } catch (err: any) {
+      notify(`Sync Failed: ${err?.message || 'Could not capture slip image'}`, 'error');
+    } finally {
+      setSlipActionBusy(null);
     }
   };
 
@@ -1077,29 +1604,29 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       const imei2 = isMasked ? (r.imei2 ? maskImei(r.imei2) : '') : (r.imei2 || '');
 
       return [
-        `"${r.tokenNo}"`,
-        `"${new Date(r.date).toLocaleString('en-IN')}"`,
-        `"${r.customerType === 'other_shop' ? 'Shop / Dealer' : 'Direct Customer'}"`,
-        `"${r.customerName.replace(/"/g, '""')}"`,
-        `"${mob}"`,
-        `"${aadhar}"`,
-        `"${(r.customerAddress || '').replace(/"/g, '""')}"`,
-        `"${(r.shopName || '').replace(/"/g, '""')}"`,
-        `"${r.mobileBrand}"`,
-        `"${r.modelName.replace(/"/g, '""')}"`,
-        `"${r.basebandVersion || ''}"`,
-        `"${imei1}"`,
-        `"${imei2}"`,
-        `"${p.ownershipProofName}"`,
-        `"${p.ownershipStatus}"`,
-        `"${p.idProofName}"`,
-        `"${p.idStatus}"`,
-        `"${r.workType}"`,
-        `"${r.charge}"`,
-        `"${r.paymentMode}"`,
-        `"${r.status}"`,
-        `"${(r.technicianNotes || '').replace(/"/g, '""')}"`,
-        `"${r.verifiedBy || ''}"`
+        escapeCsvCell(r.tokenNo),
+        escapeCsvCell(new Date(r.date).toLocaleString('en-IN')),
+        escapeCsvCell(r.customerType === 'other_shop' ? 'Shop / Dealer' : 'Direct Customer'),
+        escapeCsvCell(r.customerName),
+        escapeCsvCell(mob),
+        escapeCsvCell(aadhar),
+        escapeCsvCell(r.customerAddress || ''),
+        escapeCsvCell(r.shopName || ''),
+        escapeCsvCell(r.mobileBrand),
+        escapeCsvCell(r.modelName),
+        escapeCsvCell(r.basebandVersion || ''),
+        escapeCsvCell(imei1),
+        escapeCsvCell(imei2),
+        escapeCsvCell(p.ownershipProofName),
+        escapeCsvCell(p.ownershipStatus),
+        escapeCsvCell(p.idProofName),
+        escapeCsvCell(p.idStatus),
+        escapeCsvCell(r.workType),
+        escapeCsvCell(r.charge),
+        escapeCsvCell(r.paymentMode),
+        escapeCsvCell(r.status),
+        escapeCsvCell(r.technicianNotes || ''),
+        escapeCsvCell(r.verifiedBy || '')
       ];
     });
 
@@ -1146,7 +1673,42 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
           </div>
 
           {/* Quick Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={testingDriveSync}
+              onClick={handleTestDriveSync}
+              className="flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-xs font-mono shadow-sm transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+              title="Send a test row + tiny JPEG to Google Apps Script to verify Drive & Google Sheet connection immediately"
+            >
+              <RefreshCw size={13} className={testingDriveSync ? 'animate-spin' : ''} />
+              <span>{testingDriveSync ? 'TESTING SYNC...' : 'TEST DRIVE SYNC'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSafeUrl(driveTestResult?.sheetUrl || sheetLinkInfo.url)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs font-mono shadow-sm transition-all active:scale-95 cursor-pointer"
+              title="Open Shivaji_Mobile_FRP_Register in Google Sheets (view, download Excel/PDF, or share)"
+            >
+              <FileSpreadsheet size={14} />
+              <span>OPEN FRP GOOGLE SHEET</span>
+              <ExternalLink size={12} />
+            </button>
+
+            {pendingFrpDriveCount > 0 && retryFrpDriveSync && (
+              <button
+                type="button"
+                disabled={retryingDriveId !== null}
+                onClick={() => handleTriggerDriveSync()}
+                className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/40 text-amber-800 dark:text-amber-300 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer disabled:opacity-60"
+                title="Pending or failed FRP entries queued to upload to Google Drive & Google Sheets"
+              >
+                <RefreshCw size={13} className={retryingDriveId ? 'animate-spin' : ''} />
+                <span>RETRY PENDING ({pendingFrpDriveCount})</span>
+              </button>
+            )}
+
             <button
               onClick={() => setIsLegalHelpOpen(true)}
               className="flex items-center gap-1.5 px-3 py-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
@@ -1183,6 +1745,54 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             </button>
           </div>
         </div>
+
+        {/* INLINE TEST DRIVE SYNC DIAGNOSTIC RESULT */}
+        {driveTestResult && (
+          <div
+            className={`mt-3 relative z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border text-xs font-mono ${
+              driveTestResult.ok
+                ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-300 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-200'
+                : 'bg-rose-50 dark:bg-rose-500/15 border-rose-300 dark:border-rose-500/40 text-rose-800 dark:text-rose-200'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {driveTestResult.ok ? (
+                <CheckCircle2 size={15} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <AlertTriangle size={15} className="shrink-0 text-rose-600 dark:text-rose-400" />
+              )}
+              <span className="break-words">{driveTestResult.message}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {driveTestResult.sheetUrl && (
+                <button
+                  type="button"
+                  onClick={() => openSafeUrl(driveTestResult.sheetUrl!)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                >
+                  Open Sheet
+                </button>
+              )}
+              {driveTestResult.fileUrl && (
+                <button
+                  type="button"
+                  onClick={() => openSafeUrl(driveTestResult.fileUrl!)}
+                  className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-bold cursor-pointer"
+                >
+                  View Test Photo
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDriveTestResult(null)}
+                className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                title="Dismiss"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 3-LAYER SECURITY CONTROLS BAR */}
         <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-[#0B0E17]/80 p-3 rounded-2xl border">
@@ -1555,12 +2165,125 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         </span>
 
                         {/* Attached Document Photo Badge */}
-                        {record.customerPhotoUrl && (
+                        {resolveRecordPhoto(record) && (
                           <span className="text-[9px] font-mono px-2 py-0.5 rounded border bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200 dark:border-cyan-500/35 text-cyan-700 dark:text-cyan-300 flex items-center gap-1">
                             <ImageIcon size={10} />
-                            <span>Doc JPEG Attached</span>
+                            <span>
+                              {record.slipDriveUrl && record.docDriveUrl
+                                ? 'Slip + ID Doc in Drive'
+                                : record.slipDriveUrl
+                                ? 'Drive Signed Slip'
+                                : record.docDriveUrl || record.fileUrl
+                                ? 'Drive ID Photo'
+                                : 'Doc JPEG Attached'}
+                            </span>
                           </span>
                         )}
+
+                        {/* Google Drive & Sheet Sync Status Badge (Green / Amber / Red with 1-tap Retry Sync) */}
+                        {record.driveSyncStatus === 'failed' ? (
+                          <span className="inline-flex flex-wrap items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 rounded border bg-rose-50 dark:bg-rose-500/15 border-rose-300 dark:border-rose-500/40 text-rose-800 dark:text-rose-300 font-semibold max-w-full">
+                            <AlertTriangle size={10} className="shrink-0" />
+                            <span className="break-words">
+                              Sync Failed: {record.driveSyncError || 'Network/CORS error'}
+                            </span>
+                            {retryFrpDriveSync && (
+                              <button
+                                type="button"
+                                disabled={retryingDriveId !== null}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleTriggerDriveSync(record.id);
+                                }}
+                                className="ml-0.5 px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                                title="Retry uploading this record to Google Drive & Sheet now"
+                              >
+                                {retryingDriveId === record.id ? 'Retrying...' : 'Retry Sync'}
+                              </button>
+                            )}
+                          </span>
+                        ) : record.driveSyncStatus === 'pending' || Boolean(pendingFrpPreviews[record.id]) ? (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-mono px-2 py-0.5 rounded border bg-amber-50 dark:bg-amber-500/15 border-amber-300 dark:border-amber-500/40 text-amber-800 dark:text-amber-300 font-semibold">
+                            <CloudOff size={10} />
+                            <span>Pending Drive Sync</span>
+                            {retryFrpDriveSync && (
+                              <button
+                                type="button"
+                                disabled={retryingDriveId !== null}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleTriggerDriveSync(record.id);
+                                }}
+                                className="ml-1 underline hover:text-amber-950 dark:hover:text-amber-100 cursor-pointer disabled:opacity-50"
+                                title="Retry uploading to Google Drive & Sheet now"
+                              >
+                                {retryingDriveId === record.id ? 'Syncing...' : 'Retry Sync'}
+                              </button>
+                            )}
+                          </span>
+                        ) : record.driveSyncStatus === 'synced' ||
+                          record.sheetUrl ||
+                          record.slipDriveUrl ||
+                          record.docDriveUrl ||
+                          record.fileUrl ? (
+                          <span className="inline-flex flex-wrap items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 rounded border bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-semibold">
+                            <Cloud size={10} />
+                            <span>Synced to Drive &amp; Sheet</span>
+                            {record.slipDriveUrl && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openSafeUrl(record.slipDriveUrl!);
+                                }}
+                                className="underline hover:text-emerald-900 dark:hover:text-emerald-100 cursor-pointer"
+                                title="Open Signed Legal Undertaking Slip in Google Drive"
+                              >
+                                Signed Slip
+                              </button>
+                            )}
+                            {record.docDriveUrl && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openSafeUrl(record.docDriveUrl!);
+                                }}
+                                className="underline hover:text-emerald-900 dark:hover:text-emerald-100 cursor-pointer"
+                                title="Open ID / Box Document photo in Google Drive"
+                              >
+                                ID Doc
+                              </button>
+                            )}
+                            {!record.slipDriveUrl && !record.docDriveUrl && record.fileUrl && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openSafeUrl(record.fileUrl!);
+                                }}
+                                className="underline hover:text-emerald-900 dark:hover:text-emerald-100 cursor-pointer"
+                                title="Open archived photo in Google Drive"
+                              >
+                                Drive
+                              </button>
+                            )}
+                          </span>
+                        ) : retryFrpDriveSync ? (
+                          <button
+                            type="button"
+                            disabled={retryingDriveId !== null}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleTriggerDriveSync(record.id);
+                            }}
+                            className="inline-flex items-center gap-1 text-[9px] font-mono px-2 py-0.5 rounded border bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-teal-400 hover:text-teal-700 dark:hover:text-teal-300 font-semibold cursor-pointer disabled:opacity-50"
+                            title="Push this record to Google Drive & FRP Google Sheet"
+                          >
+                            <RefreshCw size={9} className={retryingDriveId === record.id ? 'animate-spin' : ''} />
+                            <span>{retryingDriveId === record.id ? 'Syncing...' : 'Sync to Drive/Sheet'}</span>
+                          </button>
+                        ) : null}
                       </div>
 
                       {/* Line 3: IMEI Numbers with Layer 2 Show/Hide Controls */}
@@ -1658,14 +2381,14 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         <Eye size={14} />
                       </button>
 
-                      {/* Print Service & Ownership Undertaking Slip */}
+                      {/* Branded Legal Undertaking & Service Slip (HD PNG / WhatsApp / Print) */}
                       <button
                         onClick={() => setSelectedRecordForPrint(record)}
-                        className="flex items-center gap-1 px-3 py-2 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-xl text-teal-700 dark:text-teal-300 text-xs font-mono font-bold transition-all cursor-pointer"
-                        title="Print Service & Ownership Undertaking Slip"
+                        className="flex items-center gap-1 px-3 py-2 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-xl text-teal-700 dark:text-teal-300 text-xs font-mono font-bold transition-all cursor-pointer whitespace-nowrap"
+                        title="View / Share Legal Undertaking Slip (WhatsApp / PNG / Print)"
                       >
-                        <Printer size={14} />
-                        <span className="hidden sm:inline">PRINT SLIP</span>
+                        <FileText size={14} />
+                        <span className="hidden sm:inline">View / Share Legal Slip</span>
                       </button>
 
                       {/* Edit Record */}
@@ -1771,6 +2494,56 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         <span>Other Shop / Dealer</span>
                       </button>
                     </div>
+                  </div>
+
+                  {/* OPTIONAL LEGAL UNDERTAKING SLIP TOGGLE SWITCH (Auto ON for Direct Customer, Auto OFF for Other Shop / Dealer) */}
+                  <div
+                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border transition-colors ${
+                      includeLegalSlip
+                        ? 'bg-teal-50/80 dark:bg-teal-950/30 border-teal-300 dark:border-teal-500/50'
+                        : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          Include Legal Undertaking Slip &amp; Print (Photo + Sign)
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                            includeLegalSlip
+                              ? 'bg-teal-600 text-white'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {includeLegalSlip ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {includeLegalSlip
+                          ? 'Live Photo, Touch Signature & Hindi Undertaking shown below — Save immediately generates Slip PNG & syncs to Drive + Sheets.'
+                          : 'Quick 1-click entry — hides Photo/Signature & saves directly to Firestore + FRP Google Sheet without generating a slip image.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={includeLegalSlip}
+                      aria-label="Include Legal Undertaking Slip and Print (Photo + Sign)"
+                      onClick={() => {
+                        setFormError(null);
+                        setIncludeLegalSlip((prev) => !prev);
+                      }}
+                      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-teal-500/50 ${
+                        includeLegalSlip ? 'bg-teal-600' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                          includeLegalSlip ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
                   </div>
 
                   {/* Dealer fields + Customer Details Yes/No Toggle */}
@@ -1947,121 +2720,22 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         />
                       </div>
 
-                      {/* DOCUMENT PHOTO CAPTURE / JPEG UPLOAD (Hidden when No ID Shop Dealer) */}
-                      {!isNoIdSelected && (
-                        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <label className="text-[11px] font-mono text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1.5">
-                                <Camera size={13} />
-                                <span>Customer Document / ID Proof Photo (दस्तावेज़ की फोटो या JPEG अपलोड करें)</span>
-                              </label>
-                              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                Capture Aadhaar / Govt ID / Purchase Bill directly with camera or upload JPEG (auto-compressed &amp; encrypted).
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={handleOpenCamera}
-                                disabled={photoProcessing}
-                                className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
-                              >
-                                <Camera size={13} />
-                                <span>Take Photo</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => uploadInputRef.current?.click()}
-                                disabled={photoProcessing}
-                                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 rounded-xl text-[11px] font-mono font-bold transition-all cursor-pointer disabled:opacity-50"
-                              >
-                                <Upload size={13} />
-                                <span>Upload JPEG</span>
-                              </button>
-
-                              <input
-                                ref={uploadInputRef}
-                                type="file"
-                                accept="image/jpeg,image/jpg,image/png,image/webp"
-                                onChange={handleDocumentFileChange}
-                                className="hidden"
-                              />
-                              <input
-                                ref={cameraFallbackInputRef}
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                onChange={handleDocumentFileChange}
-                                className="hidden"
-                              />
-                            </div>
-                          </div>
-
-                          {photoProcessing && (
-                            <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/35 px-3 py-2 rounded-xl">
-                              Compressing &amp; optimizing JPEG photo...
-                            </div>
-                          )}
-
-                          {photoError && (
-                            <div className="text-[11px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 px-3 py-2 rounded-xl">
-                              {photoError}
-                            </div>
-                          )}
-
-                          {formData.customerPhotoUrl && (
-                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-white dark:bg-[#111827] border border-teal-200 dark:border-teal-500/40 p-3 rounded-xl">
-                              <img
-                                src={formData.customerPhotoUrl}
-                                alt="Attached Document Proof"
-                                className="w-full sm:w-36 h-24 object-cover rounded-lg border border-slate-200 dark:border-slate-800 bg-black"
-                              />
-                              <div className="flex-1 min-w-0 space-y-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
-                                    <CheckCircle2 size={13} className="text-emerald-700 dark:text-emerald-400" />
-                                    Document Photo Ready
-                                  </span>
-                                  <span className="text-[10px] font-mono bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/35 px-2 py-0.5 rounded">
-                                    {getEstimatedKb(formData.customerPhotoUrl)} KB JPEG
-                                  </span>
-                                </div>
-                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                                  Stored encrypted in local database and synced securely with this FRP token.
-                                </p>
-                                <div className="flex items-center gap-2 pt-1">
-                                  <button
-                                    type="button"
-                                    onClick={handleOpenCamera}
-                                    className="text-[10px] font-mono text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
-                                  >
-                                    Retake Photo
-                                  </button>
-                                  <span className="text-gray-600">•</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => uploadInputRef.current?.click()}
-                                    className="text-[10px] font-mono text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                                  >
-                                    Replace JPEG
-                                  </button>
-                                  <span className="text-gray-600">•</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setFormData((prev) => ({ ...prev, customerPhotoUrl: '' }))}
-                                    className="text-[10px] font-mono text-rose-700 dark:text-rose-400 hover:underline cursor-pointer"
-                                  >
-                                    Remove Photo
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      {/* Hidden inputs for photo fallback & JPEG upload (triggered from Section 4 below) */}
+                      <input
+                        ref={uploadInputRef}
+                        type="file"
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        onChange={handleDocumentFileChange}
+                        className="hidden"
+                      />
+                      <input
+                        ref={cameraFallbackInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="user"
+                        onChange={handleDocumentFileChange}
+                        className="hidden"
+                      />
                     </>
                   )}
                 </div>
@@ -2241,66 +2915,279 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Technician Notes / Phone Physical Condition (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.technicianNotes}
-                      onChange={(e) => setFormData(prev => ({ ...prev, technicianNotes: e.target.value }))}
-                      placeholder="e.g. Screen cracked, FRP successfully bypassed via test point"
-                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                </div>
-
-                {/* STATUTORY POLICE UNDERTAKING CLAUSE */}
-                <div className="bg-[#121622] border border-teal-200 dark:border-teal-500/40 p-4 rounded-2xl space-y-3 shadow-lg">
-                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 border-b border-slate-200 dark:border-slate-800 pb-2">
-                    <AlertTriangle size={16} />
-                    <span className="text-xs font-bold font-mono uppercase">
-                      Customer Ownership Declaration & Police Undertaking (ग्राहक कानूनी घोषणा-पत्र)
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] text-slate-700 dark:text-slate-300 bg-[#0B0E17] p-3 rounded-xl border border-slate-200 dark:border-slate-800 leading-relaxed">
-                    "मैं प्रमाणित करता हूँ कि मैं इस मोबाइल का वास्तविक एवं वैध स्वामी हूँ। यह फोन किसी भी प्रकार की चोरी, डकैती, या गैरकानूनी गतिविधि का नहीं है। मैंने अपना पैटर्न/पासवर्ड भूल जाने के कारण इसे अनलॉकिंग हेतु दिया है। इस संबंध में भविष्य में किसी भी पुलिस या कानूनी विवाद की पूरी जिम्मेदारी मेरी स्वयं की होगी।"
-                  </p>
-
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                    <label className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.declarationAccepted}
-                        onChange={(e) => setFormData(prev => ({ ...prev, declarationAccepted: e.target.checked }))}
-                        className="rounded border-slate-200 dark:border-slate-800 text-emerald-500 focus:ring-emerald-500"
-                      />
-                      <span>Customer ID verified & Declaration signed (स्वीकृत)</span>
-                    </label>
-
-                    <div className="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
-                      <span>Verified By:</span>
+                  <div className={includeLegalSlip ? '' : 'grid grid-cols-1 sm:grid-cols-3 gap-3'}>
+                    <div className={includeLegalSlip ? '' : 'sm:col-span-2'}>
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
+                        Technician Notes / Phone Physical Condition (Optional)
+                      </label>
                       <input
                         type="text"
-                        value={formData.verifiedBy}
-                        onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
-                        className="bg-[#0B0E17] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-white w-36 focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                        value={formData.technicianNotes}
+                        onChange={(e) => setFormData(prev => ({ ...prev, technicianNotes: e.target.value }))}
+                        placeholder="e.g. Screen cracked, FRP successfully bypassed via test point"
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
                       />
                     </div>
+                    {!includeLegalSlip && (
+                      <div>
+                        <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
+                          Entered / Verified By
+                        </label>
+                        <input
+                          type="text"
+                          value={formData.verifiedBy}
+                          onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
+                          className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {/* SECTION 4 & 5: SHOWN ONLY WHEN 'Include Legal Undertaking Slip & Print (Photo + Sign)' IS ON */}
+                {includeLegalSlip && (
+                  <>
+                    {/* SECTION 4: LIVE CAMERA PHOTO CAPTURE & ON-SCREEN TOUCH SIGNATURE PAD */}
+                    <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                        <span className="text-xs font-bold font-mono text-teal-700 dark:text-teal-300 uppercase flex items-center gap-1.5">
+                          <Camera size={14} /> 4. Live Counter Photo &amp; Touch Signature ({isDealerMode ? 'डीलर लाइव फोटो व हस्ताक्षर' : 'ग्राहक लाइव फोटो व हस्ताक्षर'})
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                          Auto-stamped with Date &amp; Time • Archived to Google Drive Slip
+                        </span>
+                      </div>
+
+                      {/* Keep standalone file input always mounted (works even when Dealer Only hides Section 1 customer fields) */}
+                      {!showCustomerKycFields && (
+                        <input
+                          ref={uploadInputRef}
+                          type="file"
+                          accept="image/jpeg,image/jpg,image/png,image/webp"
+                          onChange={handleDocumentFileChange}
+                          className="hidden"
+                        />
+                      )}
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                        {/* Left: Live Photo Capture with Date & Time Stamp */}
+                        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <label className="text-[11px] font-mono text-slate-800 dark:text-slate-200 font-bold flex items-center gap-1.5">
+                                <Camera size={13} className="text-teal-600 dark:text-teal-400" />
+                                <span>
+                                  {isDealerMode
+                                    ? 'Bringing Shopkeeper / Dealer Live Photo'
+                                    : 'Customer Live Photo / ID Proof'}
+                                </span>
+                              </label>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                {isDealerMode
+                                  ? 'Capture bringing shopkeeper/dealer photo (auto-stamps date & time).'
+                                  : 'Capture real-time counter photo (stamps date & time automatically).'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setIsLiveCameraOpen(true)}
+                              disabled={photoProcessing}
+                              className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <Camera size={14} />
+                              <span>Capture Live Photo (Camera)</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => uploadInputRef.current?.click()}
+                              disabled={photoProcessing}
+                              className="min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-[#090D16] hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <Upload size={13} />
+                              <span>Upload Photo</span>
+                            </button>
+                          </div>
+
+                          {photoProcessing && (
+                            <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/35 px-3 py-2 rounded-xl">
+                              Compressing &amp; stamping photo...
+                            </div>
+                          )}
+
+                          {photoError && (
+                            <div className="text-[11px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 px-3 py-2 rounded-xl">
+                              {photoError}
+                            </div>
+                          )}
+
+                          {formData.customerPhotoUrl ? (
+                            <div className="flex items-center gap-3 bg-slate-50 dark:bg-[#090D16] border border-teal-200 dark:border-teal-500/40 p-2.5 rounded-xl">
+                              <img
+                                src={getDriveDisplayImageUrl(formData.customerPhotoUrl)}
+                                onError={(e) => {
+                                  const fallback = getDriveFallbackImageUrl(formData.customerPhotoUrl);
+                                  if (fallback && e.currentTarget.src !== fallback) {
+                                    e.currentTarget.src = fallback;
+                                  }
+                                }}
+                                alt="Captured Counter Photo"
+                                className="w-24 h-28 object-cover rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-950 shrink-0"
+                              />
+                              <div className="flex-1 min-w-0 space-y-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                                    <CheckCircle2 size={13} />
+                                    Photo Captured
+                                  </span>
+                                  <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                    {isRemoteHttpUrl(formData.customerPhotoUrl)
+                                      ? 'Drive Archive'
+                                      : `${getEstimatedKb(formData.customerPhotoUrl)} KB JPEG`}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  Embedded directly on Legal Undertaking Slip &amp; saved to Google Drive (never bloats Firestore).
+                                </p>
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsLiveCameraOpen(true)}
+                                    className="text-[10.5px] font-semibold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                                  >
+                                    Retake
+                                  </button>
+                                  <span className="text-slate-400">•</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (docPhotoDataUrl === formData.customerPhotoUrl) {
+                                        setDocPhotoDataUrl('');
+                                      }
+                                      setFormData((prev) => ({ ...prev, customerPhotoUrl: '' }));
+                                    }}
+                                    className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                                {docPhotoDataUrl && docPhotoDataUrl !== formData.customerPhotoUrl && (
+                                  <div className="flex items-center justify-between gap-2 pt-1 mt-1 border-t border-slate-200 dark:border-slate-800 text-[10px] font-mono text-teal-700 dark:text-teal-300">
+                                    <span>
+                                      ID / Box Doc attached (
+                                      {isRemoteHttpUrl(docPhotoDataUrl)
+                                        ? 'Drive'
+                                        : `${getEstimatedKb(docPhotoDataUrl)} KB JPEG`}
+                                      )
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDocPhotoDataUrl('')}
+                                      className="text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                    >
+                                      Remove Doc
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                              {isDealerMode
+                                ? 'Tap "Capture Live Photo (Camera)" to take bringing Dealer / Shopkeeper photo with live timestamp.'
+                                : 'Tap "Capture Live Photo (Camera)" to capture customer photo at counter with date & time stamp.'}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Right: Smooth HTML5 Canvas Touch Signature Pad */}
+                        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+                          <TouchSignaturePad
+                            value={signatureDataUrl}
+                            onChange={setSignatureDataUrl}
+                            label={
+                              isDealerMode
+                                ? 'Dealer / Shopkeeper Touch Signature'
+                                : 'Customer Touch Signature'
+                            }
+                            height={154}
+                          />
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-2">
+                            {isDealerMode
+                              ? 'Bringing dealer signs on screen accepting 100% ownership & police responsibility.'
+                              : 'Customer signs directly on screen before generating the Legal Undertaking Slip.'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* SECTION 5: DYNAMIC DUAL HINDI LEGAL UNDERTAKING (DIRECT CUSTOMER vs. DEALER INDEMNITY) */}
+                    {(() => {
+                      const legal = getHindiLegalUndertaking(formData.customerType);
+                      return (
+                        <div
+                          className={`p-4 rounded-2xl space-y-3 border shadow-sm ${
+                            isDealerMode
+                              ? 'bg-purple-50/70 dark:bg-purple-950/20 border-purple-200 dark:border-purple-500/40'
+                              : 'bg-amber-50/60 dark:bg-slate-900/80 border-amber-200 dark:border-teal-500/40'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                            <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
+                              <AlertTriangle size={16} className="shrink-0" />
+                              <span className="text-xs font-bold font-mono uppercase">
+                                {legal.headingHindi} ({isDealerMode ? 'DEALER INDEMNITY' : 'DIRECT CUSTOMER'})
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-mono font-bold text-slate-600 dark:text-slate-400">
+                              {isDealerMode ? '100% Dealer Legal Responsibility' : 'Owner Self-Declaration'}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-800 dark:text-slate-200 bg-white dark:bg-[#090D16] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 leading-relaxed">
+                            &ldquo;{legal.bodyHindi}&rdquo;
+                          </p>
+
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                            <label className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 font-semibold cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={formData.declarationAccepted}
+                                onChange={(e) => setFormData(prev => ({ ...prev, declarationAccepted: e.target.checked }))}
+                                className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                              />
+                              <span>{legal.checkboxLabel}</span>
+                            </label>
+
+                            <div className="flex items-center gap-2 text-xs font-mono text-slate-600 dark:text-slate-400">
+                              <span className="whitespace-nowrap">Verified By:</span>
+                              <input
+                                type="text"
+                                value={formData.verifiedBy}
+                                onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
+                                className="bg-white dark:bg-[#090D16] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white w-40 focus:outline-none focus:border-teal-500"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
 
               </form>
             </div>
 
             {/* Bottom Modal Actions */}
-            <div className="flex-shrink-0 bg-[#121622] border-t border-slate-200 dark:border-slate-800 px-5 sm:px-7 py-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xl">
+            <div className="flex-shrink-0 bg-slate-50 dark:bg-[#111827] border-t border-slate-200 dark:border-slate-800 px-5 sm:px-7 py-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xl">
               <div className="flex items-center gap-3 text-xs font-mono">
                 <span className="text-slate-500 dark:text-slate-400">Total Charge:</span>
                 <span className="text-emerald-700 dark:text-emerald-400 font-bold text-base">₹{formData.charge || 0}</span>
                 {formData.mobileBrand && (
-                  <span className="text-amber-700 dark:text-amber-300 font-bold border-l border-slate-200 dark:border-slate-800 pl-3">
+                  <span className="text-amber-700 dark:text-amber-300 font-bold border-l border-slate-300 dark:border-slate-700 pl-3 truncate">
                     {formData.mobileBrand} {formData.modelName}
                   </span>
                 )}
@@ -2310,7 +3197,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 <button
                   type="button"
                   onClick={() => setIsNewEntryOpen(false)}
-                  className="px-4 py-2 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-mono cursor-pointer"
+                  className="px-4 py-2.5 bg-white dark:bg-[#090D16] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-mono cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -2320,7 +3207,15 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   className="px-6 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer flex items-center gap-2"
                 >
                   <ShieldCheck size={16} />
-                  <span>{editingRecordId ? '💾 UPDATE RECORD' : '🛡️ SAVE & PRINT SLIP'}</span>
+                  <span>
+                    {editingRecordId
+                      ? includeLegalSlip
+                        ? 'UPDATE & GENERATE LEGAL SLIP'
+                        : 'UPDATE RECORD'
+                      : includeLegalSlip
+                        ? 'SAVE & GENERATE LEGAL SLIP'
+                        : 'SAVE FRP ENTRY (1-CLICK)'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -2432,21 +3327,26 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 </div>
               )}
 
-              {/* ATTACHED DOCUMENT / ID PROOF PHOTO (Privacy-Gated) */}
-              {selectedRecordForView.customerPhotoUrl && (() => {
+              {/* ATTACHED DOCUMENT / ID PROOF PHOTO (Google Drive / Local Queue Preview, Privacy-Gated) */}
+              {(() => {
+                const resolvedPhoto = resolveRecordPhoto(selectedRecordForView);
+                if (!resolvedPhoto) return null;
                 const photoRevealKey = `docphoto_${selectedRecordForView.id}`;
                 const canSeePhoto = ROLE_PERMISSIONS[currentUserRole].canViewFullAadhaar;
                 const isPhotoVisible = canSeePhoto && isFieldRevealed(photoRevealKey);
                 const photoSecLeft = getFieldRemainingSec(photoRevealKey);
+                const isDriveHosted = isRemoteHttpUrl(resolvedPhoto);
 
                 return (
                   <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-2xl border border-teal-200 dark:border-teal-500/40 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] text-teal-700 dark:text-teal-300 font-mono uppercase font-bold flex items-center gap-1.5">
                         <ImageIcon size={13} />
-                        Attached Document / ID Proof Photo ({getEstimatedKb(selectedRecordForView.customerPhotoUrl)} KB JPEG)
+                        {isDriveHosted
+                          ? 'Google Drive ID Proof Photo (Lightweight Firestore Link)'
+                          : `Attached Document Photo (${getEstimatedKb(resolvedPhoto)} KB JPEG · Queued for Drive)`}
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {canSeePhoto && (
                           <>
                             <button
@@ -2457,14 +3357,35 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                               {isPhotoVisible ? <EyeOff size={11} /> : <Eye size={11} />}
                               <span>{isPhotoVisible ? `Hide (${photoSecLeft}s)` : 'Reveal Photo (10s)'}</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadDocumentPhoto(selectedRecordForView)}
-                              className="px-2.5 py-1 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-lg text-[10px] font-mono text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1 cursor-pointer"
-                            >
-                              <Download size={11} />
-                              <span>Save JPEG</span>
-                            </button>
+                            {selectedRecordForView.slipDriveUrl && (
+                              <button
+                                type="button"
+                                onClick={() => openSafeUrl(selectedRecordForView.slipDriveUrl!)}
+                                className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/40 rounded-lg text-[10px] font-mono text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <ExternalLink size={11} />
+                                <span>Open Signed Slip</span>
+                              </button>
+                            )}
+                            {selectedRecordForView.docDriveUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => openSafeUrl(selectedRecordForView.docDriveUrl!)}
+                                className="px-2.5 py-1 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-lg text-[10px] font-mono text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <ExternalLink size={11} />
+                                <span>Open ID Doc</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadDocumentPhoto(selectedRecordForView)}
+                                className="px-2.5 py-1 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-lg text-[10px] font-mono text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                {isDriveHosted ? <ExternalLink size={11} /> : <Download size={11} />}
+                                <span>{isDriveHosted ? 'Open in Drive' : 'Save JPEG'}</span>
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
@@ -2472,7 +3393,13 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
                     <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-black flex items-center justify-center min-h-[160px]">
                       <img
-                        src={selectedRecordForView.customerPhotoUrl}
+                        src={getDriveDisplayImageUrl(resolvedPhoto)}
+                        onError={(e) => {
+                          const fallback = getDriveFallbackImageUrl(resolvedPhoto);
+                          if (fallback && e.currentTarget.src !== fallback) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
                         alt="Customer Document Proof"
                         className={`max-h-72 w-auto object-contain transition-all duration-200 ${
                           isPhotoVisible ? 'blur-0' : 'blur-md opacity-40 scale-105 select-none pointer-events-none'
@@ -2538,241 +3465,172 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: PRINTABLE POLICE UNDERTAKING SLIP (With Masked / Full Toggle) */}
+      {/* MODAL: BRANDED LEGAL UNDERTAKING & SERVICE SLIP (HD PNG / WHATSAPP / DRIVE) */}
       {/* ========================================================================= */}
-      {selectedRecordForPrint && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
-          <div className="bg-white text-black max-w-2xl w-full max-h-[94vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            {/* Top Toolbar (Do not print) */}
-            <div className="flex-shrink-0 flex items-center justify-between px-5 py-3 border-b border-gray-300 bg-gray-50 print:hidden">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-bold text-gray-700">
-                  📄 Print Slip: {selectedRecordForPrint.tokenNo}
-                </span>
+      {selectedRecordForPrint && (() => {
+        const slipRecord = selectedRecordForPrint;
+        const slipPhoto = resolveRecordPhoto(slipRecord);
+        const slipSignature = resolveRecordSignature(slipRecord);
+        const proofSummary = getProofSummary(slipRecord, printSlipMode === 'safe_masked');
+        const ownershipLabel = `${proofSummary.ownershipProofName} — ${proofSummary.ownershipStatus}`;
 
-                {/* Masked vs Full Verification Switch */}
-                <div className="flex bg-gray-200 p-0.5 rounded-lg text-[10px] font-mono">
-                  <button
-                    onClick={() => setPrintSlipMode('safe_masked')}
-                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                      printSlipMode === 'safe_masked'
-                        ? 'bg-slate-100/80 dark:bg-[#090D16] text-slate-900 dark:text-white font-bold'
-                        : 'text-gray-600 hover:text-black'
-                    }`}
-                  >
-                    🔒 Masked (Customer Copy)
-                  </button>
-                  <button
-                    onClick={() => setPrintSlipMode('full_audit')}
-                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                      printSlipMode === 'full_audit'
-                        ? 'bg-slate-100/80 dark:bg-[#090D16] text-slate-900 dark:text-white font-bold'
-                        : 'text-gray-600 hover:text-black'
-                    }`}
-                  >
-                    🛡️ Full (Shop Audit Copy)
-                  </button>
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
+            <div className="bg-white dark:bg-[#111827] text-slate-900 dark:text-white max-w-4xl w-full max-h-[95dvh] flex flex-col rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800">
+              {/* Top Toolbar (Do not print) */}
+              <div className="flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D16] print:hidden">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-100 truncate">
+                    Legal Undertaking Slip: {slipRecord.tokenNo}
+                  </span>
+
+                  {/* Masked vs Full Audit Copy Switch */}
+                  <div className="flex bg-slate-200 dark:bg-slate-800 p-0.5 rounded-lg text-[10.5px] font-mono">
+                    <button
+                      type="button"
+                      onClick={() => setPrintSlipMode('safe_masked')}
+                      className={`px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                        printSlipMode === 'safe_masked'
+                          ? 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white font-bold shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Masked (Customer)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintSlipMode('full_audit')}
+                      className={`px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                        printSlipMode === 'full_audit'
+                          ? 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white font-bold shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Full (Police / Audit)
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex items-center gap-2">
                 <button
-                  onClick={() => window.print()}
-                  className="px-4 py-1.5 bg-slate-100/80 dark:bg-[#090D16] text-white hover:bg-black rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer size={14} /> <span>PRINT SLIP</span>
-                </button>
-                <button
+                  type="button"
                   onClick={() => setSelectedRecordForPrint(null)}
-                  className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-xs font-mono cursor-pointer"
+                  className="p-1.5 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg cursor-pointer shrink-0"
+                  aria-label="Close slip modal"
                 >
-                  Close
+                  <X size={16} />
                 </button>
               </div>
-            </div>
 
-            {/* PRINTABLE SLIP CONTENT */}
-            <div id="printable-service-slip" className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-4 text-xs font-sans">
-              {/* Slip Header */}
-              <div className="flex items-center gap-4 border-b-2 border-black pb-3">
-                <div className="w-16 h-16 shrink-0 flex items-center justify-center p-0.5">
-                  <img 
-                    src="./logo.png" 
-                    alt="Shivaji Mobile Logo" 
-                    className="w-full h-full object-contain" 
-                    referrerPolicy="no-referrer"
-                  />
-                </div>
-                <div className="flex-1 text-center pr-12">
-                  <h1 className="text-xl font-black tracking-wide uppercase text-black">{resolvedShop.shopName}</h1>
-                  {resolvedShop.tagline && (
-                    <p className="text-[11px] font-bold text-gray-800 uppercase">
-                      {resolvedShop.tagline}
-                    </p>
-                  )}
-                  {(resolvedShop.address || resolvedShop.phone) && (
-                    <p className="text-[10px] text-gray-600">
-                      {[resolvedShop.address, resolvedShop.phone ? `Contact: ${resolvedShop.phone}` : ''].filter(Boolean).join(' • ')}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <div className="text-center mt-2">
-                <div className="inline-block px-3 py-0.5 border border-black rounded font-mono font-bold text-[11px] uppercase bg-gray-100 text-black">
-                  📱 Mobile Software Service & Ownership Undertaking Slip
-                </div>
-              </div>
-
-              {/* Token & Date */}
-              <div className="flex items-center justify-between font-mono text-[11px] border-b border-gray-300 pb-2">
-                <span>
-                  <strong>Token No:</strong> {selectedRecordForPrint.tokenNo}
-                </span>
-                <span>
-                  <strong>Date:</strong> {new Date(selectedRecordForPrint.date).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                </span>
-                <span>
-                  <strong>Source:</strong> {selectedRecordForPrint.customerType === 'other_shop' ? `Dealer: ${selectedRecordForPrint.shopName || 'Shop'}` : 'Direct Customer'}
-                </span>
-              </div>
-
-              {/* 2-Column Table of Details */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border border-black p-3 rounded">
-                <div className="space-y-1">
-                  <p className="font-bold uppercase text-[10px] text-gray-600 border-b border-gray-300 pb-0.5">
-                    1. Customer / Owner Details (ग्राहक विवरण)
-                  </p>
-                  <p><strong>Name:</strong> {selectedRecordForPrint.customerName}</p>
-                  <p>
-                    <strong>Mobile:</strong>{' '}
-                    {printSlipMode === 'safe_masked' ? maskMobile(selectedRecordForPrint.customerMobile) : selectedRecordForPrint.customerMobile}
-                  </p>
-                  <p>
-                    <strong>Aadhaar / ID No:</strong>{' '}
-                    {selectedRecordForPrint.customerAadhar ? (
-                      <span className="font-mono">
-                        {printSlipMode === 'safe_masked' ? maskAadhaar(selectedRecordForPrint.customerAadhar) : selectedRecordForPrint.customerAadhar} (Recorded)
-                      </span>
-                    ) : selectedRecordForPrint.idProofNumber ? (
-                      <span className="font-mono">
-                        {selectedRecordForPrint.idProofType || 'Govt ID'}: {printSlipMode === 'safe_masked' ? maskIdNumber(selectedRecordForPrint.idProofNumber) : selectedRecordForPrint.idProofNumber}
-                      </span>
-                    ) : (
-                      <span className="text-slate-500 dark:text-slate-400 italic">Not Provided (Declaration Undertaking Only)</span>
-                    )}
-                  </p>
-                  <p><strong>Address:</strong> {selectedRecordForPrint.customerAddress || 'Local Resident'}</p>
-                  {selectedRecordForPrint.customerType === 'other_shop' && (
-                    <p className="text-purple-900">
-                      <strong>Brought by Shop:</strong> {selectedRecordForPrint.shopName} ({selectedRecordForPrint.shopkeeperName})
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-1">
-                  <p className="font-bold uppercase text-[10px] text-gray-600 border-b border-gray-300 pb-0.5">
-                    2. Device & Hardware Details (मोबाइल विवरण)
-                  </p>
-                  <p><strong>Brand & Model:</strong> {selectedRecordForPrint.mobileBrand} {selectedRecordForPrint.modelName}</p>
-                  <p className="font-mono">
-                    <strong>IMEI 1:</strong>{' '}
-                    {printSlipMode === 'safe_masked' ? maskImei(selectedRecordForPrint.imei1) : selectedRecordForPrint.imei1}
-                  </p>
-                  {selectedRecordForPrint.imei2 && (
-                    <p className="font-mono">
-                      <strong>IMEI 2:</strong>{' '}
-                      {printSlipMode === 'safe_masked' ? maskImei(selectedRecordForPrint.imei2) : selectedRecordForPrint.imei2}
-                    </p>
-                  )}
-                  {selectedRecordForPrint.basebandVersion && (
-                    <p className="font-mono text-[10px]"><strong>Baseband:</strong> {selectedRecordForPrint.basebandVersion}</p>
-                  )}
-                  <p>
-                    <strong>Ownership Proof:</strong> {getProofSummary(selectedRecordForPrint).ownershipProofName} —{' '}
-                    <span className="font-semibold text-gray-800">{getProofSummary(selectedRecordForPrint).ownershipStatus}</span>
-                  </p>
-                  <p>
-                    <strong>ID Proof:</strong>{' '}
-                    {getProofSummary(selectedRecordForPrint, printSlipMode === 'safe_masked').isIdProvided ? (
-                      <span className="font-semibold text-emerald-800">
-                        {getProofSummary(selectedRecordForPrint, printSlipMode === 'safe_masked').idProofName} — Verified
-                      </span>
-                    ) : getProofSummary(selectedRecordForPrint, printSlipMode === 'safe_masked').isDealerNoId ? (
-                      <span className="font-semibold text-purple-900">
-                        No ID (Shop Dealer)
-                      </span>
-                    ) : (
-                      <span className="text-slate-500 dark:text-slate-400 italic">
-                        Not Provided (Self Undertaking Only)
-                      </span>
-                    )}
-                  </p>
-                </div>
-              </div>
-
-              {/* Service & Charge Row */}
-              <div className="flex items-center justify-between border border-black bg-gray-50 px-4 py-2 font-mono">
-                <div>
-                  <span className="text-[10px] text-gray-600 block uppercase">Work Performed</span>
-                  <strong className="text-xs">{selectedRecordForPrint.workType}</strong>
-                </div>
-                <div>
-                  <span className="text-[10px] text-gray-600 block uppercase">Service Charges</span>
-                  <strong className="text-sm">₹{selectedRecordForPrint.charge} ({selectedRecordForPrint.paymentMode})</strong>
-                </div>
-                <div>
-                  <span className="text-[10px] text-gray-600 block uppercase">Verified By</span>
-                  <strong className="text-xs">{selectedRecordForPrint.verifiedBy || 'Shivaji Mobile'}</strong>
-                </div>
-              </div>
-
-              {/* Attached Document / ID Proof Photo (Printed ONLY on Full Shop Audit Copy) */}
-              {selectedRecordForPrint.customerPhotoUrl && printSlipMode === 'full_audit' && (
-                <div className="border border-black p-2.5 rounded space-y-1.5">
-                  <p className="font-bold uppercase text-[10px] text-gray-700 border-b border-gray-300 pb-0.5">
-                    3. Attached Customer ID / Ownership Document Photo (संलग्न दस्तावेज़ फोटो)
-                  </p>
-                  <div className="flex justify-center bg-gray-50 p-1.5 rounded border border-gray-200">
-                    <img
-                      src={selectedRecordForPrint.customerPhotoUrl}
-                      alt="Attached Document Proof"
-                      className="max-h-44 w-auto object-contain rounded"
+              {/* Scrollable Branded Slip Preview Canvas (Responsive auto-fit for 360px phones & desktops) */}
+              <div
+                id="printable-service-slip"
+                ref={slipPreviewContainerRef}
+                className="flex-1 overflow-y-auto overflow-x-hidden bg-[#F7F5F0] p-2 sm:p-5 flex justify-center items-start"
+              >
+                <div
+                  style={{
+                    width: `${Math.round(720 * slipPreviewScale)}px`,
+                    height: `${slipPreviewHeight}px`,
+                    position: 'relative',
+                    overflow: 'hidden',
+                    flexShrink: 0
+                  }}
+                >
+                  <div
+                    ref={slipPreviewCardWrapRef}
+                    style={{
+                      width: '720px',
+                      transform: `scale(${slipPreviewScale})`,
+                      transformOrigin: 'top left'
+                    }}
+                  >
+                    <LegalUndertakingSlipCard
+                      id="shivaji-legal-slip-preview"
+                      record={slipRecord}
+                      livePhotoUrl={slipPhoto}
+                      signatureDataUrl={slipSignature}
+                      masked={printSlipMode === 'safe_masked'}
+                      brandingSettings={brandingSettings}
+                      ownershipProofLabel={ownershipLabel}
                     />
                   </div>
                 </div>
-              )}
-
-              {/* Statutory Legal Undertaking Clause */}
-              <div className="border border-gray-400 p-3 rounded text-[10px] space-y-1.5 bg-gray-50/50">
-                <p className="font-bold uppercase text-center text-[10px] text-gray-800">
-                  ⚖️ ग्राहक स्व-घोषणा एवं स्वामित्व शपथ-पत्र (CUSTOMER OWNERSHIP DECLARATION & UNDERTAKING)
-                </p>
-                <p className="leading-relaxed">
-                  "मैं प्रमाणित करता हूँ कि मैं इस मोबाइल का वास्तविक एवं वैध स्वामी हूँ। यह फोन किसी भी प्रकार की चोरी अथवा गैरकानूनी गतिविधि का नहीं है। मैंने अपना पैटर्न/पासवर्ड भूल जाने के कारण इसे अनलॉकिंग / सॉफ्टवेयर कार्य हेतु दिया है। इस संबंध में किसी भी कानूनी अथवा स्वामित्व विवाद की सम्पूर्ण जिम्मेदारी मेरी स्वयं की होगी।"
-                </p>
-                <p className="text-[9px] text-gray-600 italic">
-                  * Note: The service center has recorded customer identity proof and device IMEI in good faith as per customer declaration.
-                </p>
               </div>
 
-              {/* Signature Boxes */}
-              <div className="grid grid-cols-2 gap-8 pt-8 text-center text-[11px]">
-                <div>
-                  <div className="border-t border-black w-44 mx-auto pt-1 font-bold">
-                    ग्राहक के हस्ताक्षर (Customer Signature)
-                  </div>
+              {/* Bottom 1-Tap Action Bar (WhatsApp Share, Download HD PNG, Sync to Drive, Print) */}
+              <div className="flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090D16] print:hidden">
+                <div className="flex flex-wrap items-center gap-2 flex-1">
+                  <button
+                    type="button"
+                    disabled={slipActionBusy !== null}
+                    onClick={() => handleShareSlipWhatsApp(slipRecord)}
+                    className="flex-1 sm:flex-none min-h-[42px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {slipActionBusy === 'whatsapp' ? (
+                      <Loader2 size={15} className="animate-spin" />
+                    ) : (
+                      <Share2 size={15} />
+                    )}
+                    <span>{slipActionBusy === 'whatsapp' ? 'Preparing PNG...' : 'Share on WhatsApp'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={slipActionBusy !== null}
+                    onClick={() => handleDownloadSlipPng(slipRecord)}
+                    className="flex-1 sm:flex-none min-h-[42px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {slipActionBusy === 'download' ? (
+                      <Loader2 size={15} className="animate-spin" />
+                    ) : (
+                      <Download size={15} />
+                    )}
+                    <span>{slipActionBusy === 'download' ? 'Saving...' : 'Download PNG'}</span>
+                  </button>
+
+                  {uploadFrpSlipToDrive && (
+                    <button
+                      type="button"
+                      disabled={slipActionBusy !== null}
+                      onClick={() => handleManualUploadSlipToDrive(slipRecord)}
+                      className="min-h-[42px] px-3.5 py-2 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      title="Upload this branded Legal Undertaking Slip to Google Drive & log in FRP Sheet"
+                    >
+                      {slipActionBusy === 'drive' ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Cloud size={14} />
+                      )}
+                      <span>{slipActionBusy === 'drive' ? 'Uploading...' : 'Sync Slip to Drive'}</span>
+                    </button>
+                  )}
                 </div>
 
-                <div>
-                  <div className="border-t border-black w-44 mx-auto pt-1 font-bold">
-                    दुकानदार सील व हस्ताक्षर (Authorized Seal)
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="min-h-[42px] px-4 py-2 bg-slate-900 dark:bg-slate-800 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Printer size={14} />
+                  <span>Print Slip</span>
+                </button>
               </div>
             </div>
+
+            {/* Off-screen Full-Resolution 720px Legal Undertaking Slip for crisp 3x PNG Export & WhatsApp Share */}
+            <LegalUndertakingSlipCard
+              id="shivaji-legal-slip-export"
+              record={slipRecord}
+              livePhotoUrl={slipPhoto}
+              signatureDataUrl={slipSignature}
+              masked={printSlipMode === 'safe_masked'}
+              brandingSettings={brandingSettings}
+              ownershipProofLabel={ownershipLabel}
+              offscreen
+            />
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MODAL: CSV EXPORT OPTIONS (Masked vs Master) */}
@@ -3045,6 +3903,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <button
                 onClick={() => {
                   deleteFrpRecord(recordToDelete.id);
+                  deleteFrpLocalAssets(recordToDelete.id).catch(() => {});
+                  setLocalAssetsMap((prev) => {
+                    const next = { ...prev };
+                    delete next[recordToDelete.id];
+                    return next;
+                  });
                   setStatusMessage(`🗑️ Record for ${recordToDelete.customerName} (${recordToDelete.modelName}) deleted.`);
                   setTimeout(() => setStatusMessage(null), 4000);
                   setRecordToDelete(null);
@@ -3122,6 +3986,36 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
           </div>
         </div>
       )}
+      <LiveCounterCameraModal
+        isOpen={isLiveCameraOpen}
+        onClose={() => setIsLiveCameraOpen(false)}
+        onCapture={(stampedJpeg) => {
+          setPhotoError(null);
+          setFormData((prev) => ({ ...prev, customerPhotoUrl: stampedJpeg }));
+        }}
+        title={
+          isDealerMode
+            ? 'Capture Dealer / Shopkeeper Live Photo'
+            : 'Capture Customer Live Photo (Counter)'
+        }
+        stampLabel={isDealerMode ? 'SHIVAJI MOBILE • DEALER LIVE' : 'SHIVAJI MOBILE • LIVE PHOTO'}
+        initialFacingMode="user"
+      />
+
+      {/* Off-screen Full-Resolution Branded Legal Undertaking Slip for Automatic Google Drive & Sheet Upload */}
+      {pendingSlipAutoUpload && (
+        <LegalUndertakingSlipCard
+          id="shivaji-legal-slip-auto-upload"
+          record={pendingSlipAutoUpload.record}
+          livePhotoUrl={pendingSlipAutoUpload.livePhotoUrl}
+          signatureDataUrl={pendingSlipAutoUpload.signatureDataUrl}
+          masked={false}
+          brandingSettings={brandingSettings}
+          ownershipProofLabel={`${getProofSummary(pendingSlipAutoUpload.record, false).ownershipProofName} — ${getProofSummary(pendingSlipAutoUpload.record, false).ownershipStatus}`}
+          offscreen
+        />
+      )}
+
       <BarcodeScannerModal
         isOpen={isImeiScannerOpen}
         onClose={() => setIsImeiScannerOpen(false)}

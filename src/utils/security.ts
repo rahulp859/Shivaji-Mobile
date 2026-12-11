@@ -137,3 +137,56 @@ export function escapeHtml(value: unknown): string {
     .replace(/`/g, '&#96;');
 }
 
+// Strips null bytes, unsafe ASCII control characters, and Unicode BiDi spoofing characters
+const UNSAFE_CONTROL_AND_BIDI_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
+const FORMULA_INJECTION_PREFIX_REGEX = /^[=+\-@\t\r]/;
+
+/**
+ * Clean general text input by stripping control/BiDi characters and bounding length.
+ */
+export function sanitizeTextInput(value: unknown, maxLen: number = 500): string {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/\r\n?/g, '\n')
+    .replace(UNSAFE_CONTROL_AND_BIDI_REGEX, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
+ * Sanitize dynamic text before including it in WhatsApp messages or wa.me share URLs.
+ */
+export function sanitizeWhatsAppText(value: unknown, maxLen: number = 3500): string {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/\r\n?/g, '\n')
+    .replace(UNSAFE_CONTROL_AND_BIDI_REGEX, '')
+    .slice(0, maxLen);
+}
+
+/**
+ * Sanitize text sent to Google Sheets or CSV exports:
+ * strips control/BiDi characters, collapses line breaks, and neutralizes
+ * spreadsheet formula injection (=, +, -, @, tab, CR).
+ */
+export function sanitizeSpreadsheetCell(value: unknown, maxLen: number = 300): string {
+  if (value === null || value === undefined) return '';
+  const cleaned = String(value)
+    .replace(UNSAFE_CONTROL_AND_BIDI_REGEX, '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+  if (!cleaned) return '';
+  if (FORMULA_INJECTION_PREFIX_REGEX.test(cleaned)) {
+    return `'${cleaned}`;
+  }
+  return cleaned;
+}
+
+/**
+ * Safely quote and neutralize a value for RFC-4180 CSV export.
+ */
+export function escapeCsvCell(value: unknown, maxLen: number = 300): string {
+  const safe = sanitizeSpreadsheetCell(value, maxLen).replace(/"/g, '""');
+  return `"${safe}"`;
+}

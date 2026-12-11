@@ -6,6 +6,7 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  setLogLevel,
   Firestore
 } from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
@@ -18,7 +19,6 @@ const isPlaceholder = (key?: string) => {
 };
 
 const hasEnvConfig = !!import.meta.env.VITE_FIREBASE_API_KEY && !isPlaceholder(import.meta.env.VITE_FIREBASE_API_KEY);
-const hasJsonConfig = !!firebaseAppletConfig.apiKey && !isPlaceholder(firebaseAppletConfig.apiKey);
 
 const configSource = hasEnvConfig ? {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -27,7 +27,7 @@ const configSource = hasEnvConfig ? {
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
-  firestoreDatabaseId: import.meta.env.VITE_FIREBASE_DATABASE_ID || ""
+  firestoreDatabaseId: import.meta.env.VITE_FIREBASE_DATABASE_ID || ''
 } : {
   apiKey: firebaseAppletConfig.apiKey,
   authDomain: firebaseAppletConfig.authDomain,
@@ -35,7 +35,7 @@ const configSource = hasEnvConfig ? {
   storageBucket: firebaseAppletConfig.storageBucket,
   messagingSenderId: firebaseAppletConfig.messagingSenderId,
   appId: firebaseAppletConfig.appId,
-  firestoreDatabaseId: firebaseAppletConfig.firestoreDatabaseId || ""
+  firestoreDatabaseId: firebaseAppletConfig.firestoreDatabaseId || ''
 };
 
 const firebaseConfig = {
@@ -53,19 +53,30 @@ let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
 
+// Silence noisy SDK console warnings for transient mobile/WebView offline retries ([code=unavailable])
+try {
+  setLogLevel('silent');
+} catch {
+  // Ignore if SDK log level cannot be set
+}
+
 if (isFirebaseConfigured) {
   try {
     app = initializeApp(firebaseConfig);
     auth = getAuth(app);
-    
-    // Connect to Firestore with IndexedDB persistentLocalCache (100% offline-first + multi-tab sync)
+
+    // Connect to Firestore with IndexedDB persistentLocalCache + experimentalAutoDetectLongPolling
+    // so mobile data networks & Android WebViews automatically fall back to HTTPS long-polling
+    // instead of failing on blocked WebChannel connections.
     const rawDatabaseId = ((configSource as any).firestoreDatabaseId || '').trim();
     const customDatabaseId = rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
+
     try {
       const multiTabSettings = {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager()
-        })
+        }),
+        experimentalAutoDetectLongPolling: true
       };
       db = customDatabaseId
         ? initializeFirestore(app, multiTabSettings, customDatabaseId)
@@ -73,7 +84,8 @@ if (isFirebaseConfigured) {
     } catch {
       try {
         const singleTabSettings = {
-          localCache: persistentLocalCache()
+          localCache: persistentLocalCache(),
+          experimentalAutoDetectLongPolling: true
         };
         db = customDatabaseId
           ? initializeFirestore(app, singleTabSettings, customDatabaseId)
@@ -83,7 +95,7 @@ if (isFirebaseConfigured) {
       }
     }
   } catch (error) {
-    console.error("Firebase initialization failed:", error);
+    console.error('Firebase initialization failed:', error);
   }
 }
 
@@ -113,6 +125,37 @@ export interface FirestoreErrorInfo {
   };
 }
 
+/**
+ * Detects transient offline / mobile network / WebChannel unreachable errors
+ * so we handle them silently via the subtle header status pill instead of
+ * spamming raw console errors or intrusive screen popups.
+ */
+export function isTransientOfflineError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as any)?.code || '').toLowerCase();
+  const message = String(error instanceof Error ? error.message : error).toLowerCase();
+
+  if (
+    code === 'unavailable' ||
+    code === 'firestore/unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'cancelled'
+  ) {
+    return true;
+  }
+
+  return (
+    message.includes('code=unavailable') ||
+    message.includes('could not reach cloud firestore backend') ||
+    message.includes('client is offline') ||
+    message.includes('failed to get document because the client is offline') ||
+    message.includes('network error') ||
+    message.includes('transport errored') ||
+    message.includes('fetch failed')
+  );
+}
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -122,7 +165,7 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
       emailVerified: auth?.currentUser?.emailVerified,
       isAnonymous: auth?.currentUser?.isAnonymous,
       tenantId: auth?.currentUser?.tenantId,
-      providerInfo: auth?.currentUser?.providerData?.map(provider => ({
+      providerInfo: auth?.currentUser?.providerData?.map((provider) => ({
         providerId: provider.providerId,
         email: provider.email,
       })) || []
@@ -130,7 +173,11 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     operationType,
     path
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+
+  // Suppress noisy raw console logs for transient mobile/offline unavailable states
+  if (!isTransientOfflineError(error)) {
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+  }
   return errInfo;
 }
 
@@ -161,4 +208,3 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.addScope('email');
 googleProvider.addScope('profile');
 export const isConfigured = isFirebaseConfigured;
-

@@ -4,6 +4,9 @@ export interface Category {
   icon: string; // lucide icon name
   gradientFrom: string;
   gradientTo: string;
+  subTags?: string[];
+  isServiceOnly?: boolean;
+  sortOrder?: number;
   userId?: string;
   shopId?: string;
   createdBy?: string;
@@ -44,6 +47,48 @@ export interface Product {
   boxCode?: string; // e.g. "TG-01", "TG-02"
   glassType?: string; // e.g. "OG / SuperX ESD (Anti-Static)"
   compatibleModels?: string; // Comma-separated model list from glass box
+
+  // Dynamic Sub-Tag / Type (e.g. "Charger", "Data Cable", "PCB / CC Board", "OTG")
+  subTag?: string;
+}
+
+export const WARRANTY_OPTIONS = [
+  { value: 0, label: 'No Warranty', hindi: 'कोई वारंटी नहीं' },
+  { value: 1, label: '1 Month', hindi: '1 महीना' },
+  { value: 3, label: '3 Months', hindi: '3 महीने' },
+  { value: 6, label: '6 Months', hindi: '6 महीने' },
+  { value: 12, label: '1 Year', hindi: '1 साल' }
+] as const;
+
+export function formatWarrantyDuration(months?: number): string {
+  const m = Number(months) || 0;
+  if (m <= 0) return 'No Warranty';
+  if (m === 12) return '1 Year';
+  if (m === 1) return '1 Month';
+  return `${m} Months`;
+}
+
+export function formatWarrantyBadge(months?: number, expiry?: string): string {
+  const m = Number(months) || 0;
+  const cleanExp = (expiry || '').trim();
+  if (m > 0 && cleanExp) {
+    return `${formatWarrantyDuration(m)} Warranty — Valid till ${cleanExp}`;
+  }
+  if (cleanExp) {
+    return `Warranty Valid till ${cleanExp}`;
+  }
+  if (m > 0) {
+    return `${formatWarrantyDuration(m)} Warranty`;
+  }
+  return '';
+}
+
+export function computeWarrantyExpiry(months?: number, fromDate: Date = new Date()): string | undefined {
+  const m = Number(months) || 0;
+  if (m <= 0) return undefined;
+  const d = new Date(fromDate.getTime());
+  d.setMonth(d.getMonth() + m);
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 export const MOBILE_BRANDS = [
@@ -103,6 +148,7 @@ export interface Transaction {
   paymentMode?: string;      // 'Cash' | 'UPI' | 'Card' | 'Bank Transfer' | 'Store Credit'
   customerPhone?: string;    // Customer WhatsApp/Mobile Number
   customerName?: string;     // Customer name
+  warrantyMonths?: number;   // Warranty period in months at time of sale
   warrantyExpiry?: string;   // Calculated warranty end date
   frpRecordId?: string;      // Linked FRP / Software register entry ID
   frpTokenNo?: string;       // Linked FRP Token number (e.g. FRP-1001)
@@ -177,41 +223,31 @@ export interface FrpRecord {
   // Legal & Police Undertaking
   declarationAccepted: boolean;
   verifiedBy?: string;
+
+  // Lightweight Google Drive & Google Sheets Sync Metadata (no base64 in Firestore)
+  fileUrl?: string;
+  slipDriveUrl?: string;
+  docDriveUrl?: string;
+  sheetUrl?: string;
+  driveSyncStatus?: 'synced' | 'pending' | 'failed';
+  driveSyncError?: string;
+  driveFileName?: string;
   
   userId?: string;
   shopId?: string;
   createdBy?: string;
 }
 
-// Default system categories as specified in standard category compliance
+// Clean 9 Master Categories with pre-seeded Sub-Tags (safe migration preserves all legacy items)
 export const DEFAULT_CATEGORIES: Category[] = [
   {
     key: 'folder',
-    name: 'Folder',
+    name: 'Folder & Display',
     icon: 'Smartphone',
     gradientFrom: '#5B8DEF',
     gradientTo: '#2DD4BF',
-  },
-  {
-    key: 'charger',
-    name: 'Charger',
-    icon: 'Zap',
-    gradientFrom: '#F59E0B',
-    gradientTo: '#EF4444',
-  },
-  {
-    key: 'cable',
-    name: 'Cable',
-    icon: 'Cable',
-    gradientFrom: '#3B82F6',
-    gradientTo: '#06B6D4',
-  },
-  {
-    key: 'headphone',
-    name: 'Headphone',
-    icon: 'Headphones',
-    gradientFrom: '#A855F7',
-    gradientTo: '#EC4899',
+    subTags: [],
+    sortOrder: 1
   },
   {
     key: 'tempered_glass',
@@ -219,28 +255,73 @@ export const DEFAULT_CATEGORIES: Category[] = [
     icon: 'Shield',
     gradientFrom: '#06B6D4',
     gradientTo: '#3B82F6',
+    subTags: [],
+    sortOrder: 2
+  },
+  {
+    key: 'battery',
+    name: 'Battery',
+    icon: 'Battery',
+    gradientFrom: '#22C55E',
+    gradientTo: '#10B981',
+    subTags: ['OG Battery', 'Compatible Battery'],
+    sortOrder: 3
+  },
+  {
+    key: 'charger',
+    name: 'Charger & Cables',
+    icon: 'Zap',
+    gradientFrom: '#F59E0B',
+    gradientTo: '#EF4444',
+    subTags: ['Charger', 'Data Cable', 'Short Cable'],
+    sortOrder: 4
+  },
+  {
+    key: 'headphone',
+    name: 'Bluetooth & Audio',
+    icon: 'Headphones',
+    gradientFrom: '#A855F7',
+    gradientTo: '#EC4899',
+    subTags: ['Neckband', 'TWS / Earbuds', 'Wired Earphone', 'Bluetooth Speaker'],
+    sortOrder: 5
   },
   {
     key: 'cover',
-    name: 'Cover',
+    name: 'Cover & Cases',
     icon: 'Smartphone',
     gradientFrom: '#10B981',
     gradientTo: '#14B8A6',
+    subTags: [],
+    sortOrder: 6
   },
   {
     key: 'other',
-    name: 'Other',
-    icon: 'Layers',
+    name: 'Mobile Accessories',
+    icon: 'Package',
     gradientFrom: '#6366F1',
     gradientTo: '#8B5CF6',
+    subTags: ['OTG', 'Mobile Stand', 'Gaming Gloves', 'Power Bank', 'Cable Protector & Light'],
+    sortOrder: 7
   },
   {
     key: 'repairing',
-    name: 'Repairing',
+    name: 'Repairing & Parts',
     icon: 'Wrench',
     gradientFrom: '#10B981',
     gradientTo: '#059669',
+    subTags: ['PCB / CC Board', 'Jack / Mic / Speaker', 'Glue & Tools'],
+    sortOrder: 8
   },
+  {
+    key: 'software_frp',
+    name: 'Software & FRP',
+    icon: 'Cpu',
+    gradientFrom: '#0EA5E9',
+    gradientTo: '#6366F1',
+    subTags: [],
+    isServiceOnly: true,
+    sortOrder: 9
+  }
 ];
 
 // Helper to generate a unique category key from user input
@@ -376,6 +457,15 @@ export const REPAIR_ACCESSORIES_LIST = [
   'Original Box'
 ] as const;
 
+export interface RepairJobPart {
+  productId: string;
+  productName: string;
+  categoryKey: string;
+  quantity: number;
+  unitPrice: number;
+  costPrice?: number;
+}
+
 export interface RepairJob {
   id: string;
   jobToken: string; // e.g. "JOB-1001"
@@ -387,6 +477,9 @@ export interface RepairJob {
   passcodeNote?: string;
   problemDescription: string;
   accessoriesReceived?: string[];
+  partsUsed?: RepairJobPart[];
+  linkedFrpRecordId?: string;
+  linkedFrpTokenNo?: string;
   estimatedCost: number;
   advancePaid: number;
   advanceMode?: 'Cash' | 'UPI' | 'Card' | 'Bank Transfer';
@@ -429,5 +522,22 @@ export const DEFAULT_SHOP_PROFILE: ShopProfile = {
   instagramHandle: '@shivaji_mobile_',
   instagramUrl: 'https://www.instagram.com/shivaji_mobile_?gwpx=aGQwbmF6ZnYyaXZ0'
 };
+
+export interface ShopBrandingSettings {
+  customLogoDataUrl: string;
+  upiQrImageDataUrl: string;
+  authorizedSignatureName: string;
+  updatedAt?: string;
+  shopId?: string;
+  userId?: string;
+  createdBy?: string;
+}
+
+export const DEFAULT_SHOP_BRANDING: ShopBrandingSettings = {
+  customLogoDataUrl: '',
+  upiQrImageDataUrl: '',
+  authorizedSignatureName: 'Shivaji Mobile'
+};
+
 
 

@@ -6,8 +6,8 @@ import { DashboardView } from './components/DashboardView';
 import { PinLockModal } from './components/PinLockModal';
 import { useAppDialog } from './components/AppDialogProvider';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { OfflineIndicator } from './components/OfflineIndicator';
 import { LoginScreen, CommercialThemeMode } from './components/LoginScreen';
+import { isTransientOfflineError } from './lib/firebase';
 
 const InventoryView = lazy(() =>
   import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
@@ -118,10 +118,12 @@ export default function App() {
     fbGallaClosings,
     fbRepairJobs,
     fbShopProfile,
+    fbShopBranding,
     dbLoaded,
     isOnline,
     fbFromCache,
     fbHasPendingWrites,
+    fbOfflineDegraded,
     login: fbLogin,
     logout: fbLogout,
     pushLocalToCloud,
@@ -195,18 +197,26 @@ export default function App() {
     repairJobs,
     shopUpiId,
     shopProfile,
+    brandingSettings,
     addProduct,
     updateProduct,
     deleteProduct,
     addNewCategory,
     updateCategory,
     deleteCategory,
+    addCategorySubTag,
+    renameCategorySubTag,
+    deleteCategorySubTag,
     addTransaction,
     deleteTransaction,
     clearAllTransactions,
     addFrpRecord,
     updateFrpRecord,
     deleteFrpRecord,
+    pendingFrpDriveCount,
+    pendingFrpPreviews,
+    retryFrpDriveSync,
+    uploadFrpSlipToDrive,
     addKhataParty,
     updateKhataParty,
     deleteKhataParty,
@@ -219,6 +229,7 @@ export default function App() {
     deleteGallaClosing,
     updateShopUpiId,
     updateShopProfile,
+    updateBrandingSettings,
     addRepairJob,
     updateRepairJob,
     deleteRepairJob,
@@ -249,8 +260,19 @@ export default function App() {
     fbRepairJobs,
     fbShopProfile,
     fbCategoriesLoaded,
-    authRole
+    authRole,
+    fbShopBranding
   );
+
+  const [serviceHubSubTab, setServiceHubSubTab] = useState<'jobs' | 'frp'>('jobs');
+  const [frpAutoOpenNonce, setFrpAutoOpenNonce] = useState<number>(0);
+  const handleOpenFrpRegister = (openNewEntryForm: boolean = false) => {
+    setServiceHubSubTab('frp');
+    setActiveTab('frp');
+    if (openNewEntryForm) {
+      setFrpAutoOpenNonce((n) => n + 1);
+    }
+  };
 
   // --- SAFE NON-DESTRUCTIVE LIVE SHARED-WORKSPACE MERGE (Owner & Staff stay synced in real time) ---
   useEffect(() => {
@@ -362,9 +384,19 @@ export default function App() {
     const salesTx = todayTx.filter(t => t.type === 'sale');
     const totalSales = salesTx.reduce((sum, t) => sum + (t.quantity * t.unitPrice || (t as any).total || 0), 0);
     const billCount = salesTx.length;
+    const todayKhataCollected = khataEntries.reduce((sum, e) => {
+      if (e.entryType !== 'payment') return sum;
+      if ((e.description || '').startsWith('Jama at Billing')) return sum;
+      const d = new Date(e.date);
+      if (isNaN(d.getTime())) return sum;
+      if (d.getFullYear() === todayYear && d.getMonth() === todayMonth && d.getDate() === todayDate) {
+        return sum + (Number(e.amount) || 0);
+      }
+      return sum;
+    }, 0);
     const lowStockCount = products.filter(p => (p.quantity !== undefined ? p.quantity : (p as any).stock || 0) < 5).length;
-    return { totalSales, billCount, lowStockCount };
-  }, [transactions, products]);
+    return { totalSales, billCount, todayKhataCollected, lowStockCount };
+  }, [transactions, products, khataEntries]);
 
   // --- STATS DURATION FILTER (MONTH/YEAR) FOR FINANCIALS & TOP COCKPIT ---
   const [statsMonth, setStatsMonth] = useState<number>(new Date().getMonth());
@@ -515,16 +547,21 @@ export default function App() {
 
     const fbCatMap = new Map<string, (typeof fbCategories)[number]>();
     fbCategories.forEach((c) => fbCatMap.set(c.key, c));
-    const missingOrModifiedCategories = categories.filter((c) => {
-      const fc = fbCatMap.get(c.key);
-      if (!fc) return true;
-      return (
-        fc.name !== c.name ||
-        fc.icon !== c.icon ||
-        fc.gradientFrom !== c.gradientFrom ||
-        fc.gradientTo !== c.gradientTo
-      );
-    });
+    const missingOrModifiedCategories = isOwner
+      ? categories.filter((c) => {
+          const fc = fbCatMap.get(c.key);
+          if (!fc) return true;
+          return (
+            fc.name !== c.name ||
+            fc.icon !== c.icon ||
+            fc.gradientFrom !== c.gradientFrom ||
+            fc.gradientTo !== c.gradientTo ||
+            JSON.stringify(fc.subTags || []) !== JSON.stringify(c.subTags || []) ||
+            Boolean(fc.isServiceOnly) !== Boolean(c.isServiceOnly) ||
+            (fc.sortOrder ?? 99) !== (c.sortOrder ?? 99)
+          );
+        })
+      : [];
 
     const fbProdMap = new Map<string, (typeof fbProducts)[number]>();
     fbProducts.forEach((p) => fbProdMap.set(p.id, p));
@@ -540,7 +577,9 @@ export default function App() {
           fp.purchaseCost !== p.purchaseCost ||
           fp.recommendedSellPrice !== p.recommendedSellPrice ||
           fp.name !== p.name ||
-          fp.categoryKey !== p.categoryKey
+          fp.categoryKey !== p.categoryKey ||
+          (fp.subTag || '') !== (p.subTag || '') ||
+          (fp.warrantyMonths || 0) !== (p.warrantyMonths || 0)
         );
       }
       return false;
@@ -617,8 +656,10 @@ export default function App() {
     const diffSig = [
       user.uid,
       reconnectTrigger,
-      missingOrModifiedCategories.map((c) => c.key).join(','),
-      missingOrModifiedProducts.map((p) => `${p.id}:${p.lastUpdated}`).join(','),
+      missingOrModifiedCategories
+        .map((c) => `${c.key}:${c.name}:${(c.subTags || []).join('~')}:${c.sortOrder ?? 99}`)
+        .join(','),
+      missingOrModifiedProducts.map((p) => `${p.id}:${p.lastUpdated}:${p.subTag || ''}`).join(','),
       missingTransactions.map((t) => t.id).join(','),
       missingFrpRecords.map((r) => r.id).join(','),
       missingOrModifiedKhataParties.map((p) => `${p.id}:${p.updatedAt}`).join(','),
@@ -650,15 +691,21 @@ export default function App() {
         );
         if (result && result.failedCollections.length > 0) {
           setCloudSyncState('error');
+        } else if (result?.offlineDeferred) {
+          lastAutoSyncSigRef.current = '';
+          setCloudSyncState('idle');
         } else {
           markAsSynced();
           setCloudSyncState('synced');
           setTimeout(() => setCloudSyncState('idle'), 2000);
         }
       } catch (err) {
-        console.warn('Automatic offline-to-cloud scan & sync deferred:', err);
         lastAutoSyncSigRef.current = '';
-        setCloudSyncState('error');
+        if (isTransientOfflineError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          setCloudSyncState('idle');
+        } else {
+          setCloudSyncState('error');
+        }
       } finally {
         autoSyncInFlightRef.current = false;
       }
@@ -706,6 +753,10 @@ export default function App() {
       await handleLoginClick('owner');
       return;
     }
+    if (!isOnline) {
+      setCloudSyncState('idle');
+      return;
+    }
     try {
       setCloudSyncState('syncing');
       const result = await pushLocalToCloud(
@@ -718,11 +769,15 @@ export default function App() {
         shopExpenses,
         gallaClosings,
         repairJobs,
-        isOwner ? shopProfile : undefined
+        isOwner ? shopProfile : undefined,
+        isOwner ? brandingSettings : undefined
       );
       if (result && result.failedCollections.length > 0) {
         setCloudSyncState('error');
         notify(result.errorMessage || `Firebase sync blocked on: ${result.failedCollections.join(', ')}`, 'error');
+      } else if (result?.offlineDeferred) {
+        // Silent graceful handling when mobile data temporarily cannot reach Firestore
+        setCloudSyncState('idle');
       } else {
         markAsSynced();
         setCloudSyncState('synced');
@@ -735,8 +790,12 @@ export default function App() {
         setTimeout(() => setCloudSyncState('idle'), 2500);
       }
     } catch (err: any) {
-      setCloudSyncState('error');
-      notify(err?.message || 'Firebase cloud sync failed.', 'error');
+      if (isTransientOfflineError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        setCloudSyncState('idle');
+      } else {
+        setCloudSyncState('error');
+        notify(err?.message || 'Firebase cloud sync failed.', 'error');
+      }
     }
   };
 
@@ -862,7 +921,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen w-full max-w-full overflow-x-hidden ${themeMode === 'midnight' ? 'theme-midnight' : 'theme-charcoal'} flex flex-col relative font-sans transition-colors duration-200`}
+      className={`min-h-[100dvh] w-full max-w-full overflow-x-hidden ${themeMode === 'midnight' ? 'theme-midnight' : 'theme-charcoal'} flex flex-col relative font-sans transition-colors duration-200`}
       style={{ backgroundColor: 'var(--theme-canvas)', color: 'var(--theme-text)' }}
     >
       {/* Subtle Ambient Elevation Glow */}
@@ -886,16 +945,22 @@ export default function App() {
           {/* Logo / Branding */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
             <div
-              className="w-9 h-9 2xl:w-10 2xl:h-10 shrink-0 rounded-full flex items-center justify-center p-0.5 overflow-hidden border"
+              className="w-9 h-9 2xl:w-10 2xl:h-10 shrink-0 rounded-full flex items-center justify-center overflow-hidden border bg-white"
               style={{
-                backgroundColor: 'var(--theme-canvas)',
                 borderColor: 'var(--theme-accent-border)'
               }}
             >
               <img
-                src="./logo.png"
+                src="./assets/aistudio/00_Original_Master_Logo_a3504ad0.png"
+                onError={(e) => {
+                  const target = e.currentTarget;
+                  if (!target.dataset.fallbackApplied) {
+                    target.dataset.fallbackApplied = '1';
+                    target.src = './logo.png';
+                  }
+                }}
                 alt="Shivaji Mobile Logo"
-                className="w-full h-full object-contain"
+                className="w-full h-full object-cover scale-105"
                 referrerPolicy="no-referrer"
               />
             </div>
@@ -981,84 +1046,63 @@ export default function App() {
 
           {/* Right Actions (Auth, Owner/Lock, and Desktop Sync/Theme Tools) */}
           <div className="flex items-center gap-1.5 2xl:gap-2 shrink-0">
-            {/* Live Offline-First / Cloud Sync Status Badge (uses navigator.onLine + Firestore fromCache & hasPendingWrites) */}
+            {/* Subtle Non-Intrusive Header Connectivity Pill ('🟢 Online' / '🟡 Offline Mode — Saved Locally') */}
             {(() => {
-              const hasSyncError = cloudSyncState === 'error' || !!syncError;
-              const isPendingUpload = isOnline && isGoogleAuth && (fbHasPendingWrites || cloudSyncState === 'syncing');
-              const isOnlineSynced = isOnline && isGoogleAuth && !fbFromCache && !fbHasPendingWrites && !hasSyncError;
+              const hasHardSyncError = cloudSyncState === 'error' || !!syncError;
+              const isOfflineOrLocal = !isOnline || fbOfflineDegraded || fbFromCache || !isGoogleAuth;
+              const isSyncing = !isOfflineOrLocal && (fbHasPendingWrites || cloudSyncState === 'syncing');
 
-              const dotColor =
-                hasSyncError
-                  ? 'bg-rose-500'
-                  : isOnlineSynced
-                  ? 'bg-emerald-500'
-                  : isPendingUpload
-                  ? 'bg-sky-500'
-                  : 'bg-amber-500';
+              const pillStyle: React.CSSProperties = hasHardSyncError
+                ? {
+                    backgroundColor: 'var(--theme-negative-soft)',
+                    borderColor: 'var(--theme-negative-border)',
+                    color: 'var(--theme-negative)'
+                  }
+                : isOfflineOrLocal
+                ? {
+                    backgroundColor: 'rgba(250, 204, 21, 0.12)',
+                    borderColor: 'rgba(250, 204, 21, 0.34)',
+                    color: '#FDE047'
+                  }
+                : {
+                    backgroundColor: 'var(--theme-positive-soft)',
+                    borderColor: 'var(--theme-positive-border)',
+                    color: 'var(--theme-positive)'
+                  };
 
-              const badgeStyle =
-                hasSyncError
-                  ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:border-rose-500/35 dark:hover:bg-rose-500/20'
-                  : isOnlineSynced
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30 dark:hover:bg-emerald-500/20'
-                  : isPendingUpload
-                  ? 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300 dark:border-sky-500/35 dark:hover:bg-sky-500/20'
-                  : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/35 dark:hover:bg-amber-500/20';
+              const statusEmoji = hasHardSyncError ? '🔴' : isOfflineOrLocal ? '🟡' : '🟢';
+              const desktopText = hasHardSyncError
+                ? 'Sync Issue — Tap'
+                : isOfflineOrLocal
+                ? 'Offline Mode — Saved Locally'
+                : isSyncing
+                ? 'Online • Syncing'
+                : 'Online';
 
-              const desktopLabel =
-                hasSyncError
-                  ? 'Sync Error (Tap to Retry)'
-                  : !isOnline
-                  ? 'Offline Mode (Saved Locally)'
-                  : !isGoogleAuth
-                  ? 'Offline Mode (Saved Locally)'
-                  : isPendingUpload
-                  ? 'Syncing to Cloud...'
-                  : fbFromCache
-                  ? 'Offline Cache (Saved Locally)'
-                  : 'Online & Synced';
+              const compactText = hasHardSyncError
+                ? 'Retry'
+                : isOfflineOrLocal
+                ? 'Offline'
+                : 'Online';
 
-              const mobileLabel =
-                hasSyncError
-                  ? 'Sync Err'
-                  : !isOnline || !isGoogleAuth
-                  ? 'Offline'
-                  : isPendingUpload
-                  ? 'Syncing'
-                  : fbFromCache
-                  ? 'Cached'
-                  : 'Synced';
-
-              const tooltipText = hasSyncError
-                ? syncError || 'Firebase Cloud Sync Error — Click to retry'
-                : !isOnline
-                ? 'Offline Mode — Changes are saved locally in IndexedDB and will auto-sync when internet returns'
-                : !isGoogleAuth
-                ? 'Saved Locally — Sign in with Google to sync automatically to Firebase'
-                : isPendingUpload
-                ? 'Syncing queued local changes to Cloud Firestore...'
-                : fbFromCache
-                ? 'Showing offline cache — waiting for Cloud Firestore confirmation (Click to sync now)'
-                : 'Online & Synced with Cloud Firestore (Click to force full sync)';
+              const tooltipText = hasHardSyncError
+                ? syncError || 'Cloud Sync issue — Tap to retry'
+                : isOfflineOrLocal
+                ? 'Offline Mode — Changes are saved locally and sync automatically when connection improves'
+                : 'Online — Connected to Cloud Firestore (Tap to sync now)';
 
               return (
                 <button
                   type="button"
                   onClick={handleManualCloudSync}
                   disabled={cloudSyncState === 'syncing'}
-                  className={`flex items-center gap-1.5 px-2 2xl:px-2.5 py-1 border rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap ${badgeStyle}`}
+                  className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 border rounded-full transition-opacity hover:opacity-90 cursor-pointer shrink-0 whitespace-nowrap text-[11px] font-semibold"
+                  style={pillStyle}
                   title={tooltipText}
                 >
-                  <span className="relative flex h-1.5 w-1.5 shrink-0">
-                    {(isOnlineSynced || isPendingUpload) && (
-                      <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${dotColor} opacity-75`}></span>
-                    )}
-                    <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${dotColor}`}></span>
-                  </span>
-                  <span className="text-[9px] font-mono font-bold tracking-wider uppercase">
-                    <span className="hidden lg:inline">{desktopLabel}</span>
-                    <span className="lg:hidden">{mobileLabel}</span>
-                  </span>
+                  <span className="text-[9px] leading-none" aria-hidden="true">{statusEmoji}</span>
+                  <span className="hidden lg:inline">{desktopText}</span>
+                  <span className="lg:hidden">{compactText}</span>
                 </button>
               );
             })()}
@@ -1202,46 +1246,58 @@ export default function App() {
 
         {/* Mobile Secondary Utility Bar (Sync + Light/Dark Theme Toggle — prevents top bar horizontal overflow) */}
         <div className="sm:hidden w-full border-t border-slate-200 dark:border-slate-800 px-2.5 py-1.5 flex items-center justify-between gap-2 bg-slate-50/95 dark:bg-[#090D16]/95">
-          {/* Mobile Cloud Sync Status */}
-          <button
-            type="button"
-            onClick={handleManualCloudSync}
-            disabled={cloudSyncState === 'syncing'}
-            className="flex items-center gap-1.5 bg-white dark:bg-[#111827] px-2 py-1 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 min-w-0 cursor-pointer shadow-2xs"
-            title={isGoogleAuth ? "Tap to sync local database to Google Cloud" : "Sign in with Google for multi-device cloud sync"}
-          >
-            <span className="relative flex h-1.5 w-1.5 shrink-0">
-              {isGoogleAuth && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
-              )}
-              <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
-                cloudSyncState === 'error' || !!syncError
-                  ? 'bg-rose-500'
-                  : isGoogleAuth
-                  ? 'bg-emerald-500'
-                  : 'bg-amber-500'
-              }`}></span>
-            </span>
-            <span className={`text-[9px] font-mono font-bold tracking-wider uppercase truncate ${
-              cloudSyncState === 'error' || !!syncError
-                ? 'text-rose-700 dark:text-rose-400'
-                : isGoogleAuth
-                ? 'text-emerald-700 dark:text-emerald-300'
-                : 'text-amber-700 dark:text-amber-300'
-            }`}>
-              {cloudSyncState === 'syncing'
-                ? 'SYNCING...'
-                : cloudSyncState === 'error' || !!syncError
-                ? 'SYNC ERR (TAP)'
-                : cloudSyncState === 'synced'
-                ? 'SYNCED ✓'
-                : isGoogleAuth
-                ? `CLOUD: ${user?.displayName?.split(' ')[0] || 'LIVE'}`
-                : 'LOCAL MODE'}
-            </span>
-          </button>
+          {/* Mobile Subtle Connectivity Pill ('🟢 Online' / '🟡 Offline Mode — Saved Locally') */}
+          {(() => {
+            const hasHardSyncError = cloudSyncState === 'error' || !!syncError;
+            const isOfflineOrLocal = !isOnline || fbOfflineDegraded || fbFromCache || !isGoogleAuth;
+            const pillStyle: React.CSSProperties = hasHardSyncError
+              ? {
+                  backgroundColor: 'var(--theme-negative-soft)',
+                  borderColor: 'var(--theme-negative-border)',
+                  color: 'var(--theme-negative)'
+                }
+              : isOfflineOrLocal
+              ? {
+                  backgroundColor: 'rgba(250, 204, 21, 0.12)',
+                  borderColor: 'rgba(250, 204, 21, 0.34)',
+                  color: '#FDE047'
+                }
+              : {
+                  backgroundColor: 'var(--theme-positive-soft)',
+                  borderColor: 'var(--theme-positive-border)',
+                  color: 'var(--theme-positive)'
+                };
 
-          {/* Mobile Quick Actions: Shop Profile + Install App + Light/Dark Switcher */}
+            return (
+              <button
+                type="button"
+                onClick={handleManualCloudSync}
+                disabled={cloudSyncState === 'syncing'}
+                className="flex items-center gap-1.5 px-2.5 py-1 border rounded-full min-w-0 cursor-pointer text-[10px] font-semibold transition-opacity hover:opacity-90"
+                style={pillStyle}
+                title={
+                  isOfflineOrLocal
+                    ? 'Offline Mode — Saved Locally (auto-syncs when online)'
+                    : 'Online — Connected to Cloud Firestore'
+                }
+              >
+                <span className="text-[9px] leading-none shrink-0" aria-hidden="true">
+                  {hasHardSyncError ? '🔴' : isOfflineOrLocal ? '🟡' : '🟢'}
+                </span>
+                <span className="truncate">
+                  {hasHardSyncError
+                    ? 'Sync Issue'
+                    : isOfflineOrLocal
+                    ? 'Offline Mode — Saved Locally'
+                    : cloudSyncState === 'syncing'
+                    ? 'Online • Syncing'
+                    : 'Online'}
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* Mobile Quick Actions: Shop Profile + Install App + Theme Switcher */}
           <div className="flex items-center gap-1.5 shrink-0">
             <PWAInstallButton compact />
             {isAdmin && (
@@ -1291,7 +1347,6 @@ export default function App() {
             </div>
           </div>
         </div>
-        <OfflineIndicator />
       </header>
 
       {/* ========================================================= */}
@@ -1303,8 +1358,8 @@ export default function App() {
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl px-3 sm:px-4 py-2 mb-2.5 shadow-xs dark:shadow-none">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-3">
             {/* Group 1: Today Sales + Low Stock + Mobile Clock */}
-            <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-3 min-w-0">
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between lg:justify-start gap-x-2 gap-y-1 sm:gap-3 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-3 min-w-0">
                 {/* Today Sales */}
                 <button
                   type="button"
@@ -1323,6 +1378,23 @@ export default function App() {
                     </span>
                   )}
                 </button>
+
+                {isAdmin && todayStats.todayKhataCollected > 0 && (
+                  <>
+                    <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('history')}
+                      className="flex items-center gap-1 text-[11px] font-mono text-emerald-700 dark:text-emerald-400 hover:opacity-85 transition-opacity cursor-pointer shrink-0"
+                      title="Khata Vasooli collected today (not double-counted in Today Sales)"
+                    >
+                      <span className="text-[10px] uppercase tracking-wide opacity-80">Khata In</span>
+                      <span className="font-bold tabular-nums">
+                        +₹{todayStats.todayKhataCollected.toLocaleString('en-IN')}
+                      </span>
+                    </button>
+                  </>
+                )}
 
                 <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
 
@@ -1499,10 +1571,10 @@ export default function App() {
         </div>
 
         {/* Dynamic Display Canvas (Subtle Slate Canvas in Light Mode so White Rounded-2xl Cards Pop!) */}
-        <main className="flex-1 bg-slate-100/70 dark:bg-[#0D121F] border border-slate-200 dark:border-slate-800 rounded-[20px] sm:rounded-[24px] shadow-sm dark:shadow-2xl flex flex-col overflow-hidden min-h-[500px]">
+        <main className="flex-1 min-w-0 bg-slate-100/70 dark:bg-[#0D121F] border border-slate-200 dark:border-slate-800 rounded-[20px] sm:rounded-[24px] shadow-sm dark:shadow-2xl flex flex-col overflow-hidden min-h-[500px]">
 
           {/* Core View Canvas Container */}
-          <div className="flex-1 overflow-y-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-4 pb-24 xl:pb-4">
+          <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-2.5 sm:px-5 py-3 sm:py-4 space-y-4 pb-24 xl:pb-4">
             {activeTab === 'dashboard' && (
               <DashboardView
                 isAdmin={isAdmin}
@@ -1546,6 +1618,7 @@ export default function App() {
                 recordCreditSaleToKhata={recordCreditSaleToKhata}
                 shopUpiId={shopUpiId}
                 shopProfile={shopProfile}
+                brandingSettings={brandingSettings}
                 onExportFullBackup={handleExportBackup}
                 onImportFullBackup={handleImportBackup}
                 // Phase 2 Ready Repair Jobs on Home
@@ -1555,6 +1628,13 @@ export default function App() {
                 updateFrpRecord={updateFrpRecord}
                 khataParties={khataParties}
                 khataEntries={khataEntries}
+                addNewCategory={addNewCategory}
+                updateCategory={updateCategory}
+                deleteCategory={deleteCategory}
+                addCategorySubTag={addCategorySubTag}
+                renameCategorySubTag={renameCategorySubTag}
+                deleteCategorySubTag={deleteCategorySubTag}
+                onOpenFrpRegister={handleOpenFrpRegister}
               />
             )}
 
@@ -1578,6 +1658,7 @@ export default function App() {
                   repairJobs={repairJobs}
                   shopUpiId={shopUpiId}
                   shopProfile={shopProfile}
+                  brandingSettings={brandingSettings}
                   onUpdateShopUpiId={updateShopUpiId}
                   onAddParty={addKhataParty}
                   onUpdateParty={updateKhataParty}
@@ -1597,6 +1678,9 @@ export default function App() {
                   activeUserName={effectiveUserName}
                   shopUpiId={shopUpiId}
                   shopProfile={shopProfile}
+                  brandingSettings={brandingSettings}
+                  products={products}
+                  categories={categories}
                   repairJobs={repairJobs}
                   onAddRepairJob={addRepairJob}
                   onUpdateRepairJob={updateRepairJob}
@@ -1607,6 +1691,12 @@ export default function App() {
                   addFrpRecord={addFrpRecord}
                   updateFrpRecord={updateFrpRecord}
                   deleteFrpRecord={deleteFrpRecord}
+                  pendingFrpDriveCount={pendingFrpDriveCount}
+                  pendingFrpPreviews={pendingFrpPreviews}
+                  retryFrpDriveSync={retryFrpDriveSync}
+                  uploadFrpSlipToDrive={uploadFrpSlipToDrive}
+                  initialSubTab={serviceHubSubTab}
+                  autoOpenNewFrpNonce={frpAutoOpenNonce}
                 />
               )}
 
@@ -1621,6 +1711,10 @@ export default function App() {
                   addNewCategory={addNewCategory}
                   updateCategory={updateCategory}
                   deleteCategory={deleteCategory}
+                  addCategorySubTag={addCategorySubTag}
+                  renameCategorySubTag={renameCategorySubTag}
+                  deleteCategorySubTag={deleteCategorySubTag}
+                  onOpenFrpRegister={handleOpenFrpRegister}
                   addTransaction={addTransaction}
                   selectedProductForEdit={selectedProductForEdit}
                   clearSelectedProductForEdit={clearSelectedProductForEdit}
@@ -1631,10 +1725,12 @@ export default function App() {
                 <HistoryView
                   isAdmin={isAdmin}
                   transactions={transactions}
+                  khataEntries={khataEntries}
                   categories={categories}
                   products={products}
                   shopUpiId={shopUpiId}
                   shopProfile={shopProfile}
+                  brandingSettings={brandingSettings}
                   deleteTransaction={deleteTransaction}
                   clearAllTransactions={async () => {
                     if (!isAdmin) return;
@@ -1656,6 +1752,8 @@ export default function App() {
               {activeTab === 'marketing' && (
                 <MarketingView
                   transactions={transactions}
+                  shopProfile={shopProfile}
+                  brandingSettings={brandingSettings}
                 />
               )}
             </Suspense>
@@ -1764,9 +1862,14 @@ export default function App() {
           <ShopProfileModal
             isOpen={showShopProfileModal}
             profile={shopProfile}
-            onSave={(updated) => {
+            brandingSettings={brandingSettings}
+            frpRecords={frpRecords}
+            onSave={(updated, nextBranding) => {
               updateShopProfile(updated);
-              notify('Shop profile updated across all bills, thermal slips & WhatsApp receipts!', 'success');
+              if (nextBranding) {
+                updateBrandingSettings(nextBranding);
+              }
+              notify('Bill & branding settings saved and synced across all receipts!', 'success');
             }}
             onClose={() => setShowShopProfileModal(false)}
           />

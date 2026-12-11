@@ -1,9 +1,12 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { transform as lightningTransform } from 'lightningcss';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'path';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { extractModelsWithGeminiVision } from './server/geminiBoxOcr';
+import { generateMarketingOfferWithGemini } from './server/geminiMarketing';
 
 /**
  * Legacy Android / Vivo / Oppo / MIUI WebView CSS Compatibility Plugin
@@ -215,12 +218,115 @@ function legacyCssCompatPlugin(): Plugin {
   };
 }
 
-export default defineConfig(() => {
+function geminiBoxOcrMiddlewarePlugin(mode: string): Plugin {
+  const mountHandler = (
+    middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }
+  ) => {
+    middlewares.use(async (req, res, next) => {
+      const urlPath = (req.url || '').split('?')[0];
+      if (urlPath !== '/api/ocr-box' && urlPath !== '/api/marketing-offer') {
+        next();
+        return;
+      }
+
+      if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
+
+      if (req.method !== 'POST') {
+        res.statusCode = 405;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ error: 'Method Not Allowed', code: 'METHOD_NOT_ALLOWED' }));
+        return;
+      }
+
+      try {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        const MAX_BODY_BYTES = 10 * 1024 * 1024;
+        await new Promise<void>((resolve, reject) => {
+          req.on('data', (chunk: Buffer) => {
+            total += chunk.length;
+            if (total > MAX_BODY_BYTES) {
+              reject(Object.assign(new Error('Payload too large'), { statusCode: 413 }));
+              req.destroy();
+              return;
+            }
+            chunks.push(chunk);
+          });
+          req.on('end', () => resolve());
+          req.on('error', reject);
+        });
+
+        const rawBody = Buffer.concat(chunks).toString('utf8');
+        const body = rawBody ? JSON.parse(rawBody) : {};
+        const env = loadEnv(mode, process.cwd(), '');
+        const apiKey = process.env.GEMINI_API_KEY || env.GEMINI_API_KEY;
+
+        if (urlPath === '/api/marketing-offer') {
+          const result = await generateMarketingOfferWithGemini(
+            {
+              offerIdea: body?.offerIdea,
+              shopName: body?.shopName,
+              address: body?.address,
+              phone: body?.phone,
+              instagramHandle: body?.instagramHandle
+            },
+            apiKey
+          );
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(JSON.stringify(result));
+          return;
+        }
+
+        const result = await extractModelsWithGeminiVision(
+          {
+            imageBase64: body?.imageBase64,
+            mimeType: body?.mimeType
+          },
+          apiKey
+        );
+
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify({ text: result.text, model: result.model, source: 'gemini' }));
+      } catch (err: any) {
+        const status = Number(err?.statusCode || err?.status) || 500;
+        res.statusCode = status >= 400 && status < 600 ? status : 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            error: err?.message || 'Gemini API request failed.',
+            code: err?.code || 'GEMINI_API_ERROR'
+          })
+        );
+      }
+    });
+  };
+
+  return {
+    name: 'shivaji-gemini-box-ocr-api',
+    configureServer(server) {
+      mountHandler(server.middlewares);
+    },
+    configurePreviewServer(server) {
+      mountHandler(server.middlewares);
+    }
+  };
+}
+
+export default defineConfig(({ mode }) => {
   return {
     base: './', // Relative asset path for Electron file://, Capacitor APK, and Vercel builds
     plugins: [
       react(),
       tailwindcss(),
+      geminiBoxOcrMiddlewarePlugin(mode),
       legacyCssCompatPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
@@ -275,7 +381,35 @@ export default defineConfig(() => {
             /^\/workbox-/,
             /\.[^/?]+$/
           ],
-          runtimeCaching: []
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'google-fonts-stylesheets',
+                expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] }
+              }
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'google-fonts-webfonts',
+                expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] }
+              }
+            },
+            {
+              urlPattern: /\.(?:png|jpg|jpeg|svg|webp|ico)$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'static-images-cache',
+                expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                cacheableResponse: { statuses: [0, 200] }
+              }
+            }
+          ]
         },
         devOptions: {
           enabled: true,
@@ -304,7 +438,9 @@ export default defineConfig(() => {
             if (id.includes('tesseract.js')) return 'vendor-ocr';
             if (id.includes('firebase')) return 'vendor-firebase';
             if (id.includes('sql.js')) return 'vendor-sqlite';
+            if (id.includes('html-to-image')) return 'vendor-html-to-image';
             if (id.includes('html2canvas')) return 'vendor-html2canvas';
+            if (id.includes('framer-motion') || id.includes('/motion/')) return 'vendor-motion';
             if (id.includes('qrcode')) return 'vendor-qr';
             if (id.includes('crypto-js')) return 'vendor-crypto';
             if (id.includes('lucide-react')) return 'vendor-icons';

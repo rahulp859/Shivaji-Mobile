@@ -6,7 +6,8 @@ import {
   ShopExpense,
   GallaClosing,
   RepairJob,
-  ShopProfile
+  ShopProfile,
+  ShopBrandingSettings
 } from '../types';
 import { KhataBookView } from './KhataBookView';
 import { GallaExpenseView } from './GallaExpenseView';
@@ -23,6 +24,7 @@ interface AccountsHubViewProps {
   repairJobs: RepairJob[];
   shopUpiId: string;
   shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
   onUpdateShopUpiId: (upiId: string) => void;
   onAddParty: (
     party: Omit<KhataParty, 'id' | 'createdAt' | 'updatedAt'>,
@@ -50,6 +52,7 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
   repairJobs,
   shopUpiId,
   shopProfile,
+  brandingSettings,
   onUpdateShopUpiId,
   onAddParty,
   onUpdateParty,
@@ -162,6 +165,8 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
           khataEntries={khataEntries}
           shopUpiId={shopUpiId}
           shopName={shopProfile?.shopName}
+          shopProfile={shopProfile}
+          brandingSettings={brandingSettings}
           onUpdateShopUpiId={onUpdateShopUpiId}
           onAddParty={onAddParty}
           onUpdateParty={onUpdateParty}

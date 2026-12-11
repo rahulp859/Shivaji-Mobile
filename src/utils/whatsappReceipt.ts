@@ -1,4 +1,5 @@
-import { ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
+import { ShopProfile, DEFAULT_SHOP_PROFILE, formatWarrantyBadge } from '../types';
+import { sanitizeWhatsAppText } from './security';
 
 export type ReceiptLanguage = 'en' | 'hi';
 
@@ -107,12 +108,22 @@ export function buildSaleWhatsAppReceipt(
   items.forEach((item, index) => {
     lines.push(`${index + 1}. *${item.productName}*`);
     lines.push(`   ${item.quantity} × ₹${item.unitPrice} = *₹${item.totalPrice}*`);
-    if (item.warrantyExpiry) {
-      lines.push(
-        lang === 'hi'
-          ? `   🛡️ वारंटी: ${item.warrantyMonths || ''} माह (${item.warrantyExpiry} तक)`
-          : `   🛡️ Warranty: ${item.warrantyMonths || ''} Months (Till ${item.warrantyExpiry})`
-      );
+    if (item.warrantyExpiry || (item.warrantyMonths && item.warrantyMonths > 0)) {
+      if (lang === 'hi') {
+        const hiDuration =
+          item.warrantyMonths === 12
+            ? '1 साल'
+            : item.warrantyMonths && item.warrantyMonths > 0
+              ? `${item.warrantyMonths} माह`
+              : '';
+        const hiExpiry = item.warrantyExpiry ? ` (${item.warrantyExpiry} तक)` : '';
+        lines.push(`   🛡️ वारंटी: ${hiDuration || 'कवर'}${hiExpiry}`);
+      } else {
+        const badge = formatWarrantyBadge(item.warrantyMonths, item.warrantyExpiry);
+        if (badge) {
+          lines.push(`   🛡️ ${badge}`);
+        }
+      }
     }
   });
   lines.push('');
@@ -189,7 +200,7 @@ export function buildSaleWhatsAppReceipt(
       : `🙏 _Thank you for visiting ${shopName}!_`
   );
 
-  return lines.join('\n');
+  return sanitizeWhatsAppText(lines.join('\n'), 3500);
 }
 
 export interface RepairStatusMessageJob {
@@ -387,5 +398,5 @@ export function buildRepairStatusWhatsAppMessage(
       : `🙏 _Thank you for choosing ${shopName}!_`
   );
 
-  return lines.join('\n');
+  return sanitizeWhatsAppText(lines.join('\n'), 3500);
 }

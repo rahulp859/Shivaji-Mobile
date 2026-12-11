@@ -1,0 +1,901 @@
+import { FrpRecord } from '../types';
+import { sanitizeSpreadsheetCell } from '../utils/security';
+
+export const FRP_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbzT6tHhHcMI8Vh9iOH-RmlJcUcWczz-3Lssdi1cq8IlHNYoj4prT1OB3NLZeI9ms4-Dxw/exec';
+
+export const FRP_APPS_SCRIPT_TOKEN = 'SHIVAJI_FRP_2026_SECURE';
+export const FRP_SHEET_URL_STORAGE_KEY = 'shivaji_frp_google_sheet_url';
+export const FRP_SHEET_FALLBACK_DRIVE_URL =
+  'https://drive.google.com/drive/search?q=Shivaji_Mobile_FRP_Register';
+
+const QUEUE_DB_NAME = 'shivaji_frp_drive_queue_db';
+const QUEUE_DB_VERSION = 1;
+const QUEUE_STORE_NAME = 'pending_uploads';
+const FALLBACK_LS_QUEUE_KEY = 'shivaji_frp_drive_queue_fallback_v1';
+
+export interface FrpAppsScriptPayload {
+  token: string;
+  jobId: string;
+  dateTime: string;
+  bringerType: string;
+  customerName: string;
+  mobileNumber: string;
+  phoneModel: string;
+  imei: string;
+  imei2: string;
+  workType: string;
+  idProofType: string;
+  amount: number;
+  paymentStatus: string;
+  enteredBy: string;
+  fileName: string;
+  slipBase64: string;
+  docBase64: string;
+}
+
+export interface FrpDualImagePayloadInput {
+  slipBase64?: string;
+  docBase64?: string;
+}
+
+export interface PendingFrpDriveJob {
+  recordId: string;
+  payload: FrpAppsScriptPayload;
+  queuedAt: string;
+  retryCount: number;
+  lastError?: string;
+}
+
+export interface FrpDriveSyncOutcome {
+  status: 'synced' | 'pending' | 'failed';
+  mode?: 'cors' | 'no-cors';
+  fileUrl?: string;
+  slipDriveUrl?: string;
+  docDriveUrl?: string;
+  sheetUrl?: string;
+  fileName: string;
+  error?: string;
+}
+
+export interface FrpDriveTestResult {
+  ok: boolean;
+  mode: 'cors' | 'no-cors' | 'error';
+  fileUrl?: string;
+  slipDriveUrl?: string;
+  docDriveUrl?: string;
+  sheetUrl?: string;
+  message: string;
+  error?: string;
+  latencyMs: number;
+}
+
+// ---------------------------------------------------------------------------
+// IMAGE COMPRESSION & URL HELPERS
+// ---------------------------------------------------------------------------
+
+export function isBase64ImageUrl(url?: string | null): boolean {
+  return typeof url === 'string' && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(url.trim());
+}
+
+export function isRemoteHttpUrl(url?: string | null): boolean {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
+/**
+ * Compresses an HTMLImageElement or HTMLVideoElement to crisp JPEG (maxWidth: 1024px, quality: 0.75)
+ * for Google Drive archival without bloating Firestore.
+ */
+export function compressFrpDocumentToJpeg(
+  source: HTMLImageElement | HTMLVideoElement,
+  naturalW: number,
+  naturalH: number,
+  maxWidth: number = 1024,
+  quality: number = 0.75
+): string {
+  const canvas = document.createElement('canvas');
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas context unavailable');
+
+    const safeW = Math.max(1, naturalW || 1);
+    const safeH = Math.max(1, naturalH || 1);
+
+    let targetW = safeW;
+    let targetH = safeH;
+
+    if (targetW > maxWidth) {
+      const scale = maxWidth / targetW;
+      targetW = Math.max(1, Math.round(targetW * scale));
+      targetH = Math.max(1, Math.round(targetH * scale));
+    }
+    // Safety cap for ultra-tall scanned strips while preserving aspect ratio
+    const maxHeight = 1600;
+    if (targetH > maxHeight) {
+      const scale = maxHeight / targetH;
+      targetW = Math.max(1, Math.round(targetW * scale));
+      targetH = Math.max(1, Math.round(targetH * scale));
+    }
+
+    canvas.width = targetW;
+    canvas.height = targetH;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+export function compressFrpFileToJpeg(
+  file: File,
+  maxWidth: number = 1024,
+  quality: number = 0.75
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const dataUrl = compressFrpDocumentToJpeg(
+            img,
+            img.naturalWidth || img.width,
+            img.naturalHeight || img.height,
+            maxWidth,
+            quality
+          );
+          resolve(dataUrl);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Formats filename strictly as: FRP_<CustomerName>_<MobileNumber>.jpg
+ */
+export function buildFrpDriveFileName(
+  customerName: string,
+  mobileNumber: string,
+  _dateIso?: string
+): string {
+  const safeName =
+    (customerName || 'Customer')
+      .trim()
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40) || 'Customer';
+
+  const safeMobile =
+    (mobileNumber || '')
+      .replace(/[^0-9]/g, '')
+      .slice(-12) || 'NoMobile';
+
+  return `FRP_${safeName}_${safeMobile}.jpg`;
+}
+
+export function extractGoogleDriveFileId(url?: string | null): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  const patterns = [
+    /\/file\/d\/([a-zA-Z0-9_-]{10,})/,
+    /[?&]id=([a-zA-Z0-9_-]{10,})/,
+    /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,})/
+  ];
+  for (const regex of patterns) {
+    const match = trimmed.match(regex);
+    if (match && match[1]) return match[1];
+  }
+  return null;
+}
+
+/**
+ * Converts a Google Drive share URL into a direct renderable thumbnail URL for <img> tags.
+ * Preserves local data URLs as-is for offline queued previews.
+ */
+export function getDriveDisplayImageUrl(url?: string | null): string {
+  if (!url) return '';
+  if (isBase64ImageUrl(url)) return url;
+  const driveId = extractGoogleDriveFileId(url);
+  if (driveId) {
+    return `https://drive.google.com/thumbnail?id=${driveId}&sz=w1200`;
+  }
+  return url;
+}
+
+/**
+ * Fallback <img> source if Drive thumbnail fails to load in a browser.
+ */
+export function getDriveFallbackImageUrl(url?: string | null): string {
+  if (!url) return '';
+  const driveId = extractGoogleDriveFileId(url);
+  if (driveId) {
+    return `https://lh3.googleusercontent.com/d/${driveId}`;
+  }
+  return url;
+}
+
+// ---------------------------------------------------------------------------
+// GOOGLE SHEET URL PERSISTENCE
+// ---------------------------------------------------------------------------
+
+export function saveCachedFrpSheetUrl(url?: string | null): void {
+  if (!url || !isRemoteHttpUrl(url)) return;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(FRP_SHEET_URL_STORAGE_KEY, url.trim());
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getCachedFrpSheetUrl(records?: FrpRecord[]): string {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const saved = window.localStorage.getItem(FRP_SHEET_URL_STORAGE_KEY);
+      if (saved && isRemoteHttpUrl(saved)) return saved.trim();
+    }
+  } catch {
+    // ignore
+  }
+  if (records && records.length > 0) {
+    const found = records.find((r) => isRemoteHttpUrl(r.sheetUrl));
+    if (found?.sheetUrl) {
+      saveCachedFrpSheetUrl(found.sheetUrl);
+      return found.sheetUrl.trim();
+    }
+  }
+  return '';
+}
+
+export function getOpenableFrpSheetUrl(records?: FrpRecord[]): {
+  url: string;
+  isDirectSheet: boolean;
+} {
+  const cached = getCachedFrpSheetUrl(records);
+  if (cached) {
+    return { url: cached, isDirectSheet: true };
+  }
+  return { url: FRP_SHEET_FALLBACK_DRIVE_URL, isDirectSheet: false };
+}
+
+// ---------------------------------------------------------------------------
+// INDEXEDDB OFFLINE QUEUE (WITH LOCALSTORAGE FALLBACK)
+// ---------------------------------------------------------------------------
+
+function openQueueDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(QUEUE_DB_NAME, QUEUE_DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(QUEUE_STORE_NAME)) {
+          db.createObjectStore(QUEUE_STORE_NAME, { keyPath: 'recordId' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function readFallbackLsQueue(): PendingFrpDriveJob[] {
+  try {
+    const raw = window.localStorage.getItem(FALLBACK_LS_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeFallbackLsQueue(jobs: PendingFrpDriveJob[]): void {
+  try {
+    window.localStorage.setItem(FALLBACK_LS_QUEUE_KEY, JSON.stringify(jobs));
+  } catch {
+    // If localStorage is full, drop base64 blobs only from LS fallback (IDB is primary)
+    try {
+      const slim = jobs.map((j) => ({
+        ...j,
+        payload: { ...j.payload, slipBase64: '', docBase64: '' }
+      }));
+      window.localStorage.setItem(FALLBACK_LS_QUEUE_KEY, JSON.stringify(slim));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function enqueueFrpDriveJob(job: PendingFrpDriveJob): Promise<void> {
+  const db = await openQueueDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
+        tx.objectStore(QUEUE_STORE_NAME).put(job);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    return;
+  }
+
+  const existing = readFallbackLsQueue().filter((j) => j.recordId !== job.recordId);
+  existing.push(job);
+  writeFallbackLsQueue(existing);
+}
+
+export async function removeFrpDriveJob(recordId: string): Promise<void> {
+  const db = await openQueueDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
+        tx.objectStore(QUEUE_STORE_NAME).delete(recordId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+  const lsJobs = readFallbackLsQueue();
+  if (lsJobs.some((j) => j.recordId === recordId)) {
+    writeFallbackLsQueue(lsJobs.filter((j) => j.recordId !== recordId));
+  }
+}
+
+export async function getPendingFrpDriveJobs(): Promise<PendingFrpDriveJob[]> {
+  const db = await openQueueDb();
+  if (db) {
+    return new Promise<PendingFrpDriveJob[]>((resolve) => {
+      try {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readonly');
+        const req = tx.objectStore(QUEUE_STORE_NAME).getAll();
+        req.onsuccess = () => {
+          const rows = Array.isArray(req.result) ? (req.result as PendingFrpDriveJob[]) : [];
+          resolve(rows.sort((a, b) => a.queuedAt.localeCompare(b.queuedAt)));
+        };
+        req.onerror = () => resolve(readFallbackLsQueue());
+      } catch {
+        resolve(readFallbackLsQueue());
+      }
+    });
+  }
+  return readFallbackLsQueue();
+}
+
+export async function getPendingFrpPreview(recordId: string): Promise<string | null> {
+  const jobs = await getPendingFrpDriveJobs();
+  const match = jobs.find((j) => j.recordId === recordId);
+  const p = match?.payload as (FrpAppsScriptPayload & { imageBase64?: string }) | undefined;
+  return p?.docBase64 || p?.slipBase64 || p?.imageBase64 || null;
+}
+
+export async function getPendingFrpPreviewMap(): Promise<Record<string, string>> {
+  const jobs = await getPendingFrpDriveJobs();
+  const map: Record<string, string> = {};
+  for (const job of jobs) {
+    const p = job.payload as (FrpAppsScriptPayload & { imageBase64?: string }) | undefined;
+    const preview = p?.docBase64 || p?.slipBase64 || p?.imageBase64;
+    if (preview) {
+      map[job.recordId] = preview;
+    }
+  }
+  return map;
+}
+
+export async function getPendingFrpErrorMap(): Promise<Record<string, string>> {
+  const jobs = await getPendingFrpDriveJobs();
+  const map: Record<string, string> = {};
+  for (const job of jobs) {
+    if (job.lastError) {
+      map[job.recordId] = job.lastError;
+    }
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------------------
+// APPS SCRIPT PAYLOAD & CORS-RESILIENT SYNC ENGINE
+// ---------------------------------------------------------------------------
+
+export function buildFrpAppsScriptPayload(
+  record: FrpRecord,
+  images?: string | FrpDualImagePayloadInput,
+  enteredBy?: string
+): FrpAppsScriptPayload {
+  const parsedDate = record.date ? new Date(record.date) : new Date();
+  const formattedDateTime = Number.isNaN(parsedDate.getTime())
+    ? new Date().toLocaleString('en-IN')
+    : parsedDate.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      });
+
+  const mobileNumber = record.customerMobile || record.shopkeeperMobile || '';
+  const phoneModel = [record.mobileBrand, record.modelName].filter(Boolean).join(' ').trim();
+  const idProofLabel =
+    record.idProofType ||
+    (record.customerAadhar ? 'Aadhaar Card' : record.billStatus || 'Self Undertaking');
+
+  const bringerTypeLabel =
+    record.customerType === 'other_shop' ? 'Other Shop / Dealer' : 'Direct Customer';
+
+  const fileName =
+    record.driveFileName ||
+    buildFrpDriveFileName(record.customerName, mobileNumber, record.date);
+
+  const rawSlipBase64 =
+    typeof images === 'object' && images !== null ? images.slipBase64 : undefined;
+  const rawDocBase64 =
+    typeof images === 'string'
+      ? images
+      : typeof images === 'object' && images !== null
+        ? images.docBase64
+        : undefined;
+
+  return {
+    token: FRP_APPS_SCRIPT_TOKEN,
+    jobId: sanitizeSpreadsheetCell(record.tokenNo || record.id, 64),
+    dateTime: sanitizeSpreadsheetCell(formattedDateTime, 64),
+    bringerType: sanitizeSpreadsheetCell(bringerTypeLabel, 48),
+    customerName: sanitizeSpreadsheetCell(record.customerName || 'Walk-in Customer', 140),
+    mobileNumber: sanitizeSpreadsheetCell(mobileNumber.replace(/[^0-9]/g, '').slice(-12), 20),
+    phoneModel: sanitizeSpreadsheetCell(phoneModel || 'Mobile Device', 160),
+    imei: sanitizeSpreadsheetCell((record.imei1 || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 32), 32),
+    imei2: sanitizeSpreadsheetCell((record.imei2 || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 32), 32),
+    workType: sanitizeSpreadsheetCell(record.workType || 'FRP Unlock', 120),
+    idProofType: sanitizeSpreadsheetCell(idProofLabel, 100),
+    amount: Math.max(0, Number(record.charge) || 0),
+    paymentStatus: sanitizeSpreadsheetCell(`${record.paymentMode || 'Cash'} (${record.status || 'Completed'})`, 80),
+    enteredBy: sanitizeSpreadsheetCell(enteredBy || record.verifiedBy || 'Shivaji Mobile', 120),
+    fileName,
+    slipBase64: rawSlipBase64 && isBase64ImageUrl(rawSlipBase64) ? rawSlipBase64 : '',
+    docBase64: rawDocBase64 && isBase64ImageUrl(rawDocBase64) ? rawDocBase64 : ''
+  };
+}
+
+function isLikelyBrowserCorsOrNetworkError(err: unknown): boolean {
+  if (!err) return false;
+  const name = (err as any)?.name || '';
+  const msg = String((err as any)?.message || '').toLowerCase();
+  if (name === 'AbortError') return false;
+  return (
+    name === 'TypeError' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('cors') ||
+    msg.includes('opaque')
+  );
+}
+
+interface AppsScriptPostResult {
+  fileUrl?: string;
+  slipDriveUrl?: string;
+  docDriveUrl?: string;
+  sheetUrl?: string;
+  mode: 'cors' | 'no-cors';
+}
+
+/**
+ * Posts JSON string with text/plain;charset=utf-8 (avoiding CORS preflight on Google Apps Script)
+ * and redirect: 'follow'. Automatically falls back to mode: 'no-cors' with text/plain if the
+ * browser blocks reading the Apps Script 302 redirected response.
+ */
+async function postToFrpAppsScript(
+  payload: FrpAppsScriptPayload
+): Promise<AppsScriptPostResult> {
+  const serializedBody = JSON.stringify(payload);
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 35000);
+
+  try {
+    const response = await fetch(FRP_APPS_SCRIPT_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      redirect: 'follow',
+      body: serializedBody,
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error(`Apps Script HTTP ${response.status} ${response.statusText || ''}`.trim());
+    }
+
+    const rawText = await response.text();
+    const trimmed = rawText.trim();
+
+    if (/^<!doctype html|^<html/i.test(trimmed)) {
+      const lower = trimmed.toLowerCase();
+      if (lower.includes('accounts.google.com') || lower.includes('sign in')) {
+        throw new Error(
+          'Apps Script requires sign-in — redeploy Web App with "Who has access: Anyone"'
+        );
+      }
+      if (lower.includes('script function not found') || lower.includes('dopost')) {
+        throw new Error('Apps Script doPost() missing or threw an uncaught exception');
+      }
+      throw new Error('Apps Script returned HTML error page instead of JSON');
+    }
+
+    let parsed: Record<string, any> = {};
+    if (trimmed) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        if (trimmed.toLowerCase().includes('error') || trimmed.toLowerCase().includes('unauthorized')) {
+          throw new Error(trimmed.slice(0, 180));
+        }
+      }
+    }
+
+    if (parsed && (parsed.ok === false || parsed.success === false || parsed.status === 'error')) {
+      throw new Error(
+        String(parsed.error || parsed.message || 'Apps Script rejected request').slice(0, 220)
+      );
+    }
+
+    const slipDriveUrlCandidate =
+      parsed.slipDriveUrl ||
+      parsed.slipUrl ||
+      parsed.slipFileUrl ||
+      parsed.slip_drive_url ||
+      parsed.slip_url ||
+      parsed.data?.slipDriveUrl ||
+      parsed.data?.slipUrl ||
+      '';
+
+    const docDriveUrlCandidate =
+      parsed.docDriveUrl ||
+      parsed.docUrl ||
+      parsed.docFileUrl ||
+      parsed.doc_drive_url ||
+      parsed.doc_url ||
+      parsed.documentUrl ||
+      parsed.documentDriveUrl ||
+      parsed.data?.docDriveUrl ||
+      parsed.data?.docUrl ||
+      '';
+
+    const fileUrlCandidate =
+      parsed.fileUrl ||
+      parsed.driveUrl ||
+      parsed.imageUrl ||
+      parsed.photoUrl ||
+      parsed.file_url ||
+      parsed.data?.fileUrl ||
+      '';
+
+    const sheetUrlCandidate =
+      parsed.sheetUrl ||
+      parsed.spreadsheetUrl ||
+      parsed.registerUrl ||
+      parsed.sheet_url ||
+      parsed.data?.sheetUrl ||
+      '';
+
+    const rawFileUrl = isRemoteHttpUrl(fileUrlCandidate) ? String(fileUrlCandidate).trim() : undefined;
+    const parsedSlipUrl = isRemoteHttpUrl(slipDriveUrlCandidate)
+      ? String(slipDriveUrlCandidate).trim()
+      : undefined;
+    const parsedDocUrl = isRemoteHttpUrl(docDriveUrlCandidate)
+      ? String(docDriveUrlCandidate).trim()
+      : undefined;
+
+    // Back-compat mapping when older Apps Script only returns a single fileUrl
+    const slipDriveUrl =
+      parsedSlipUrl ||
+      (!parsedDocUrl && payload.slipBase64 && !payload.docBase64 ? rawFileUrl : undefined);
+    const docDriveUrl =
+      parsedDocUrl ||
+      (!parsedSlipUrl && payload.docBase64 && !payload.slipBase64 ? rawFileUrl : undefined);
+    const fileUrl = rawFileUrl || slipDriveUrl || docDriveUrl;
+    const sheetUrl = isRemoteHttpUrl(sheetUrlCandidate) ? String(sheetUrlCandidate).trim() : undefined;
+
+    if (sheetUrl) {
+      saveCachedFrpSheetUrl(sheetUrl);
+    }
+
+    return { fileUrl, slipDriveUrl, docDriveUrl, sheetUrl, mode: 'cors' };
+  } catch (primaryErr: any) {
+    // If the request timed out, surface a clean timeout error without double-posting
+    if (primaryErr?.name === 'AbortError') {
+      throw new Error('Request timed out (35s) — check internet or Apps Script speed');
+    }
+
+    // Automatic CORS fallback: if browser CORS blocked the 302 redirect response while online,
+    // resend with mode: "no-cors" + Content-Type: "text/plain" so Drive & Sheet still receive the payload
+    const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (isOnlineNow && isLikelyBrowserCorsOrNetworkError(primaryErr)) {
+      const fallbackController = new AbortController();
+      const fallbackTimer = window.setTimeout(() => fallbackController.abort(), 30000);
+      try {
+        await fetch(FRP_APPS_SCRIPT_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: {
+            'Content-Type': 'text/plain'
+          },
+          redirect: 'follow',
+          body: serializedBody,
+          signal: fallbackController.signal
+        });
+        return { mode: 'no-cors' };
+      } catch (fallbackErr: any) {
+        const detail =
+          fallbackErr?.name === 'AbortError'
+            ? 'Fallback timed out (30s)'
+            : fallbackErr?.message || primaryErr?.message || 'Network/CORS blocked';
+        throw new Error(`CORS & fallback failed: ${detail}`);
+      } finally {
+        window.clearTimeout(fallbackTimer);
+      }
+    }
+
+    throw primaryErr;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Generates a lightweight 24x24 valid JPEG data URL for testing end-to-end Drive + Sheet upload.
+ */
+function createTinyDiagnosticJpegDataUrl(): string {
+  const canvas = document.createElement('canvas');
+  try {
+    canvas.width = 24;
+    canvas.height = 24;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#0F766E';
+      ctx.fillRect(0, 0, 24, 24);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(6, 6, 12, 12);
+      return canvas.toDataURL('image/jpeg', 0.75);
+    }
+  } catch {
+    // ignore canvas failure in headless environments
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  return '';
+}
+
+/**
+ * One-tap Owner diagnostic test to verify Google Apps Script Web App reachability,
+ * Google Sheet row append, and Google Drive JPEG creation.
+ */
+export async function testFrpDriveConnection(
+  enteredBy: string = 'Owner'
+): Promise<FrpDriveTestResult> {
+  const startedAt = Date.now();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      mode: 'error',
+      message: 'Device is offline. Connect to internet and tap Test Drive Sync again.',
+      error: 'Device is offline',
+      latencyMs: 0
+    };
+  }
+
+  const now = new Date();
+  const tinyJpeg = createTinyDiagnosticJpegDataUrl();
+  const payload: FrpAppsScriptPayload = {
+    token: FRP_APPS_SCRIPT_TOKEN,
+    jobId: `TEST-${String(Date.now()).slice(-6)}`,
+    dateTime: now.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    }),
+    bringerType: 'Direct Customer',
+    customerName: 'Test Drive Sync',
+    mobileNumber: '9999999999',
+    phoneModel: 'Connection Verification',
+    imei: '000000000000000',
+    imei2: '',
+    workType: 'FRP Unlock',
+    idProofType: 'System Test',
+    amount: 0,
+    paymentStatus: 'Test Check',
+    enteredBy,
+    fileName: 'FRP_Test_Drive_Sync_9999999999.jpg',
+    slipBase64: tinyJpeg,
+    docBase64: tinyJpeg
+  };
+
+  try {
+    const res = await postToFrpAppsScript(payload);
+    const latencyMs = Date.now() - startedAt;
+    if (res.mode === 'no-cors') {
+      return {
+        ok: true,
+        mode: 'no-cors',
+        message: `Payload sent via no-cors fallback (${latencyMs}ms). Open FRP Google Sheet to confirm test row & Drive images.`,
+        latencyMs
+      };
+    }
+    return {
+      ok: true,
+      mode: 'cors',
+      fileUrl: res.fileUrl,
+      slipDriveUrl: res.slipDriveUrl,
+      docDriveUrl: res.docDriveUrl,
+      sheetUrl: res.sheetUrl,
+      message: `Connected & synced (${latencyMs}ms)!${res.sheetUrl ? ' Google Sheet linked.' : ''}${res.slipDriveUrl ? ' Slip saved.' : ''}${res.docDriveUrl ? ' ID Doc saved.' : !res.slipDriveUrl && res.fileUrl ? ' Drive JPEG saved.' : ''}`,
+      latencyMs
+    };
+  } catch (err: any) {
+    const latencyMs = Date.now() - startedAt;
+    const errMsg = String(err?.message || 'Unknown network error').slice(0, 240);
+    return {
+      ok: false,
+      mode: 'error',
+      message: `Sync Failed: ${errMsg}`,
+      error: errMsg,
+      latencyMs
+    };
+  }
+}
+
+/**
+ * Uploads an FRP record (+ optional compressed JPEG) to Google Drive & Google Sheets.
+ * - Offline -> queues in IndexedDB with status 'pending' ('Pending Drive Sync').
+ * - Online error -> queues in IndexedDB with status 'failed' and exact error ('Sync Failed: ...').
+ * - Success (CORS or no-cors fallback) -> removes queue entry and returns status 'synced'.
+ */
+export async function syncFrpRecordToDriveAndSheet(
+  record: FrpRecord,
+  localImages?: string | FrpDualImagePayloadInput,
+  enteredBy?: string
+): Promise<FrpDriveSyncOutcome> {
+  const payload = buildFrpAppsScriptPayload(record, localImages, enteredBy);
+
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline) {
+    await enqueueFrpDriveJob({
+      recordId: record.id,
+      payload,
+      queuedAt: new Date().toISOString(),
+      retryCount: 0,
+      lastError: 'Offline — waiting for internet to sync'
+    });
+    return {
+      status: 'pending',
+      fileName: payload.fileName,
+      error: 'Offline — waiting for internet to sync'
+    };
+  }
+
+  try {
+    const result = await postToFrpAppsScript(payload);
+    await removeFrpDriveJob(record.id);
+    return {
+      status: 'synced',
+      mode: result.mode,
+      fileUrl: result.fileUrl,
+      slipDriveUrl: result.slipDriveUrl,
+      docDriveUrl: result.docDriveUrl,
+      sheetUrl: result.sheetUrl,
+      fileName: payload.fileName
+    };
+  } catch (err: any) {
+    const errMsg = String(err?.message || 'Network error').slice(0, 260);
+    await enqueueFrpDriveJob({
+      recordId: record.id,
+      payload,
+      queuedAt: new Date().toISOString(),
+      retryCount: 1,
+      lastError: errMsg
+    });
+    return {
+      status: 'failed',
+      fileName: payload.fileName,
+      error: errMsg
+    };
+  }
+}
+
+let isFlushingQueue = false;
+
+/**
+ * Flushes all pending/failed IndexedDB FRP Drive/Sheet upload jobs when online.
+ * Safe against concurrent calls so duplicate rows are never appended to Google Sheets.
+ */
+export async function flushFrpDriveQueue(
+  onRecordSynced: (
+    recordId: string,
+    result: {
+      fileUrl?: string;
+      slipDriveUrl?: string;
+      docDriveUrl?: string;
+      sheetUrl?: string;
+      fileName: string;
+      mode?: 'cors' | 'no-cors';
+    }
+  ) => void,
+  targetRecordId?: string,
+  onRecordFailed?: (recordId: string, errorMessage: string) => void
+): Promise<{ syncedCount: number; remainingCount: number; lastError?: string }> {
+  if (isFlushingQueue) {
+    const current = await getPendingFrpDriveJobs();
+    return { syncedCount: 0, remainingCount: current.length };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const current = await getPendingFrpDriveJobs();
+    return { syncedCount: 0, remainingCount: current.length, lastError: 'Device is offline' };
+  }
+
+  isFlushingQueue = true;
+  let syncedCount = 0;
+  let lastError: string | undefined;
+
+  try {
+    const jobs = await getPendingFrpDriveJobs();
+    const toProcess = targetRecordId ? jobs.filter((j) => j.recordId === targetRecordId) : jobs;
+
+    for (const job of toProcess) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+
+      try {
+        const res = await postToFrpAppsScript(job.payload);
+        await removeFrpDriveJob(job.recordId);
+        syncedCount += 1;
+        onRecordSynced(job.recordId, {
+          fileUrl: res.fileUrl,
+          slipDriveUrl: res.slipDriveUrl,
+          docDriveUrl: res.docDriveUrl,
+          sheetUrl: res.sheetUrl,
+          fileName: job.payload.fileName,
+          mode: res.mode
+        });
+      } catch (err: any) {
+        const errMsg = String(err?.message || 'Retry failed').slice(0, 260);
+        lastError = errMsg;
+        await enqueueFrpDriveJob({
+          ...job,
+          retryCount: (job.retryCount || 0) + 1,
+          lastError: errMsg
+        });
+        onRecordFailed?.(job.recordId, errMsg);
+      }
+    }
+
+    const remaining = await getPendingFrpDriveJobs();
+    return { syncedCount, remainingCount: remaining.length, lastError };
+  } finally {
+    isFlushingQueue = false;
+  }
+}

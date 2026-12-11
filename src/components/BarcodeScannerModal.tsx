@@ -81,6 +81,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       streamRef.current = null;
     }
     if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+      } catch {
+        // ignore
+      }
       videoRef.current.srcObject = null;
     }
     setTorchOn(false);
@@ -114,12 +119,22 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       return;
     }
 
+    let cancelled = false;
     detectedRef.current = false;
     setLastDetected(null);
     setManualCode('');
 
+    const handleVisibilityOrHide = () => {
+      if (document.visibilityState === 'hidden') {
+        stopCamera();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    window.addEventListener('pagehide', stopCamera);
+
     const startScanner = async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (cancelled) return;
         setCameraStatus('unsupported');
         setStatusMessage('Camera API unavailable in this browser. Use USB/Bluetooth scanner or enter code below.');
         window.setTimeout(() => manualInputRef.current?.focus(), 100);
@@ -139,11 +154,27 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           audio: false
         });
 
+        // Defeat async race: if modal closed while awaiting getUserMedia, stop tracks immediately
+        if (cancelled) {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // ignore
+            }
+          });
+          return;
+        }
+
         streamRef.current = stream;
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          await videoRef.current.play();
+          await videoRef.current.play().catch(() => {});
+        }
+        if (cancelled) {
+          stopCamera();
+          return;
         }
 
         // Check torch capability on mobile rear camera
@@ -174,11 +205,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         setStatusMessage('Align barcode or IMEI inside the frame');
 
         scanTimerRef.current = window.setInterval(async () => {
-          if (detectedRef.current || !videoRef.current) return;
+          if (cancelled || detectedRef.current || !videoRef.current) return;
           if (videoRef.current.readyState < 2) return;
           try {
             const barcodes = await detector.detect(videoRef.current);
-            if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+            if (!cancelled && barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
               handleCodeConfirmed(barcodes[0].rawValue);
             }
           } catch {
@@ -186,6 +217,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           }
         }, 220);
       } catch (err) {
+        if (cancelled) return;
         const msg = err instanceof Error ? err.message : 'Camera permission denied';
         setCameraStatus('error');
         setStatusMessage(`Camera could not start (${msg}). Use USB/Bluetooth barcode scanner or enter manually below.`);
@@ -196,6 +228,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     startScanner();
 
     return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      window.removeEventListener('pagehide', stopCamera);
       stopCamera();
     };
   }, [isOpen, handleCodeConfirmed, stopCamera]);
@@ -226,11 +261,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl"
+        className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

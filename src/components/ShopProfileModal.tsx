@@ -1,39 +1,141 @@
-import React, { useState, useEffect } from 'react';
-import { ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
-import { Store, X, Save, Phone, MapPin, QrCode, FileText, Tag, Instagram, Link2 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  ShopProfile,
+  DEFAULT_SHOP_PROFILE,
+  ShopBrandingSettings,
+  DEFAULT_SHOP_BRANDING,
+  FrpRecord
+} from '../types';
+import {
+  Store,
+  X,
+  Save,
+  Phone,
+  MapPin,
+  QrCode,
+  FileText,
+  Tag,
+  Instagram,
+  Link2,
+  Upload,
+  Trash2,
+  RotateCcw,
+  PenLine,
+  Image as ImageIcon,
+  FileSpreadsheet,
+  ExternalLink
+} from 'lucide-react';
+import { compressBrandingImage } from '../utils/imageCompress';
+import { DEFAULT_MASTER_LOGO_SRC } from './BrandedReceiptCard';
+import { openSafeUrl } from './AppDialogProvider';
+import { getOpenableFrpSheetUrl } from '../services/frpDriveSync';
 
 interface ShopProfileModalProps {
   isOpen: boolean;
   profile: ShopProfile;
-  onSave: (nextProfile: ShopProfile) => void;
+  brandingSettings?: ShopBrandingSettings;
+  frpRecords?: FrpRecord[];
+  onSave: (nextProfile: ShopProfile, nextBranding?: ShopBrandingSettings) => void;
   onClose: () => void;
 }
 
 export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
   isOpen,
   profile,
+  brandingSettings,
+  frpRecords = [],
   onSave,
   onClose
 }) => {
   const [form, setForm] = useState<ShopProfile>(profile);
+  const [branding, setBranding] = useState<ShopBrandingSettings>(
+    brandingSettings || DEFAULT_SHOP_BRANDING
+  );
+  const [uploadError, setUploadError] = useState<string>('');
+  const [uploadingField, setUploadingField] = useState<'logo' | 'qr' | null>(null);
+
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const qrInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setForm({ ...DEFAULT_SHOP_PROFILE, ...profile });
+      setBranding({ ...DEFAULT_SHOP_BRANDING, ...(brandingSettings || {}) });
+      setUploadError('');
+      setUploadingField(null);
     }
-  }, [isOpen, profile]);
+  }, [isOpen, profile, brandingSettings]);
 
   if (!isOpen) return null;
 
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError('');
+    setUploadingField('logo');
+    try {
+      const dataUrl = await compressBrandingImage(file, {
+        maxDimension: 360,
+        maxChars: 140000,
+        preserveTransparency: true,
+        initialQuality: 0.88
+      });
+      setBranding((prev) => ({ ...prev, customLogoDataUrl: dataUrl }));
+    } catch (err: any) {
+      setUploadError(err?.message || 'Could not process shop logo image.');
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
+  const handleQrFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError('');
+    setUploadingField('qr');
+    try {
+      const dataUrl = await compressBrandingImage(file, {
+        maxDimension: 560,
+        maxChars: 220000,
+        preserveTransparency: false,
+        initialQuality: 0.9
+      });
+      setBranding((prev) => ({ ...prev, upiQrImageDataUrl: dataUrl }));
+    } catch (err: any) {
+      setUploadError(err?.message || 'Could not process UPI QR code image.');
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave({
+    const nextProfile: ShopProfile = {
       ...form,
       shopName: form.shopName.trim() || DEFAULT_SHOP_PROFILE.shopName,
       receiptFooter: form.receiptFooter.trim() || DEFAULT_SHOP_PROFILE.receiptFooter
-    });
+    };
+    const nextBranding: ShopBrandingSettings = {
+      ...branding,
+      customLogoDataUrl: (branding.customLogoDataUrl || '').trim(),
+      upiQrImageDataUrl: (branding.upiQrImageDataUrl || '').trim(),
+      authorizedSignatureName:
+        (branding.authorizedSignatureName || '').trim() ||
+        nextProfile.shopName ||
+        DEFAULT_SHOP_BRANDING.authorizedSignatureName
+    };
+    onSave(nextProfile, nextBranding);
     onClose();
   };
+
+  const hasCustomLogo = Boolean((branding.customLogoDataUrl || '').trim());
+  const activeLogoSrc = hasCustomLogo ? branding.customLogoDataUrl : DEFAULT_MASTER_LOGO_SRC;
+  const activeSignature =
+    branding.authorizedSignatureName.trim() ||
+    form.shopName.trim() ||
+    DEFAULT_SHOP_BRANDING.authorizedSignatureName;
 
   return (
     <div
@@ -41,19 +143,21 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        className="w-full max-w-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/40 rounded-lg text-blue-600 dark:text-blue-400">
               <Store size={16} />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Shop Profile &amp; Receipt Branding</h2>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Bill &amp; Branding Settings (Owner Only)
+              </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Applies automatically to Thermal Bills, A4 Invoices, Job Slips &amp; WhatsApp Receipts
+                Synced to Cloud &amp; applied across Branded Receipt PNGs, Thermal Slips, Repair Jobs &amp; Khata
               </p>
             </div>
           </div>
@@ -67,7 +171,8 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-3.5 overflow-y-auto text-xs">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto text-xs">
+          {/* SECTION 1: SHOP IDENTITY */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold mb-1">
@@ -138,16 +243,197 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
               type="text"
               value={form.address}
               onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
-              placeholder="Shop No. 4, Main Market Road, City"
+              placeholder="Chhatarpur Chowk, Main Road, Bagdona"
               className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
             />
           </div>
 
+          {/* SECTION 2: BILL & BRANDING ASSETS (LOGO, CUSTOM UPI QR, AUTHORIZED SIGNATURE) */}
+          <div className="bg-slate-50 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <ImageIcon size={14} className="text-teal-600 dark:text-teal-400" />
+                <span>Receipt Logo, UPI QR &amp; Authorized Signature</span>
+              </div>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                Cloud Synced
+              </span>
+            </div>
+
+            {uploadError && (
+              <div className="px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-[11px]">
+                {uploadError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Shop Logo Upload */}
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 text-[11px]">
+                    Shop Logo (Receipt Header)
+                  </span>
+                  {branding.customLogoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setBranding((p) => ({ ...p, customLogoDataUrl: '' }))}
+                      className="inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 cursor-pointer"
+                      title="Revert to built-in Shivaji Mobile logo"
+                    >
+                      <RotateCcw size={11} />
+                      <span>Default</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-14 h-14 bg-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 overflow-hidden ${
+                      hasCustomLogo ? 'rounded-xl p-1.5' : 'rounded-full'
+                    }`}
+                  >
+                    <img
+                      src={activeLogoSrc}
+                      alt="Shop Logo Preview"
+                      className={
+                        hasCustomLogo
+                          ? 'w-full h-full object-contain'
+                          : 'w-full h-full object-cover scale-105'
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleLogoFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingField === 'logo'}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload size={12} />
+                      <span>
+                        {uploadingField === 'logo'
+                          ? 'Compressing...'
+                          : branding.customLogoDataUrl
+                            ? 'Replace Logo'
+                            : 'Upload Custom Logo'}
+                      </span>
+                    </button>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {branding.customLogoDataUrl
+                        ? 'Custom logo active on bills.'
+                        : 'Using default Shivaji Mobile logo.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Custom UPI QR Upload */}
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 text-[11px]">
+                    UPI QR Code (PhonePe / GPay)
+                  </span>
+                  {branding.upiQrImageDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setBranding((p) => ({ ...p, upiQrImageDataUrl: '' }))}
+                      className="inline-flex items-center gap-1 text-[10px] text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                      title="Remove uploaded QR image"
+                    >
+                      <Trash2 size={11} />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 dark:border-slate-700 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                    {branding.upiQrImageDataUrl ? (
+                      <img
+                        src={branding.upiQrImageDataUrl}
+                        alt="Shop UPI QR Preview"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <QrCode size={24} className="text-slate-300 dark:text-slate-600" />
+                    )}
+                  </div>
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <input
+                      ref={qrInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleQrFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingField === 'qr'}
+                      onClick={() => qrInputRef.current?.click()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 dark:bg-teal-500/15 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/35 text-teal-800 dark:text-teal-300 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload size={12} />
+                      <span>
+                        {uploadingField === 'qr'
+                          ? 'Compressing...'
+                          : branding.upiQrImageDataUrl
+                            ? 'Replace UPI QR'
+                            : 'Upload UPI QR Image'}
+                      </span>
+                    </button>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {branding.upiQrImageDataUrl
+                        ? 'Shown as SCAN TO PAY on receipts.'
+                        : 'Hidden on receipts until uploaded.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Authorized Signature Name */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold mb-1">
+                  <PenLine size={12} className="text-blue-600 dark:text-blue-400" />
+                  <span>Authorized Signature Name</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={branding.authorizedSignatureName}
+                  onChange={(e) =>
+                    setBranding((p) => ({ ...p, authorizedSignatureName: e.target.value }))
+                  }
+                  placeholder="Shivaji Mobile"
+                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-semibold focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                />
+              </div>
+
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-center">
+                <div className="text-xs font-extrabold text-slate-900 dark:text-white tracking-tight">
+                  {activeSignature}
+                </div>
+                <div className="mt-1 border-t border-slate-400 dark:border-slate-600 pt-0.5 text-[9px] uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                  {(form.shopName.trim() || 'SHIVAJI MOBILE').toUpperCase()} - AUTHORIZED
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* SECTION 3: OPTIONAL GST, FOOTER & INSTAGRAM */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold mb-1">
                 <FileText size={12} className="text-slate-500 dark:text-slate-400" />
-                <span>GSTIN (Optional — Leave blank if non-GST)</span>
+                <span>GSTIN (Optional)</span>
               </label>
               <input
                 type="text"
@@ -159,12 +445,14 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">Receipt Footer Line</label>
+              <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
+                Receipt Footer / Warranty Note
+              </label>
               <input
                 type="text"
                 value={form.receiptFooter}
                 onChange={(e) => setForm((p) => ({ ...p, receiptFooter: e.target.value }))}
-                placeholder="Thank You! Visit Again."
+                placeholder="Thank you for visiting SHIVAJI MOBILE!"
                 className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
             </div>
@@ -173,8 +461,8 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                <Instagram size={12} className="text-pink-400" />
-                <span>Instagram ID (Shown on Bills)</span>
+                <Instagram size={12} className="text-pink-500" />
+                <span>Instagram ID (Shown on Bills &amp; Posters)</span>
               </label>
               <input
                 type="text"
@@ -187,7 +475,7 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
 
             <div>
               <label className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                <Link2 size={12} className="text-pink-400" />
+                <Link2 size={12} className="text-pink-500" />
                 <span>Instagram Profile Link</span>
               </label>
               <input
@@ -200,23 +488,34 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
             </div>
           </div>
 
-          {/* Compact Receipt Header Preview */}
-          <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-center space-y-0.5">
-            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-              Live Receipt Header Preview
-            </div>
-            <div className="text-sm font-black tracking-wide text-slate-900 dark:text-white uppercase">
-              {form.shopName.trim() || DEFAULT_SHOP_PROFILE.shopName}
-            </div>
-            {form.tagline.trim() && <div className="text-[11px] text-slate-500 dark:text-slate-400">{form.tagline.trim()}</div>}
-            {form.address.trim() && <div className="text-[10px] text-slate-500 dark:text-slate-400">{form.address.trim()}</div>}
-            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 flex items-center justify-center gap-3 flex-wrap">
-              {form.phone.trim() && <span>Ph: {form.phone.trim()}</span>}
-              {form.gstin.trim() && <span>GSTIN: {form.gstin.trim()}</span>}
-              {form.upiId.trim() && <span>UPI: {form.upiId.trim()}</span>}
-              {form.instagramHandle?.trim() && <span className="text-pink-400">IG: {form.instagramHandle.trim()}</span>}
-            </div>
-          </div>
+          {/* SECTION 4: FRP GOOGLE SHEET & DRIVE ARCHIVE */}
+          {(() => {
+            const sheetInfo = getOpenableFrpSheetUrl(frpRecords);
+            return (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50/70 dark:bg-emerald-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300 font-bold text-xs">
+                    <FileSpreadsheet size={15} />
+                    <span>FRP Google Sheet Register (Shivaji_Mobile_FRP_Register)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
+                    {sheetInfo.isDirectSheet
+                      ? 'Every FRP entry & Google Drive ID photo syncs automatically. Open anytime to view, share, or export Excel/PDF.'
+                      : 'ID proof JPEGs upload to Google Drive & rows auto-sync to your Google Sheet. Open Drive register anytime.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openSafeUrl(sheetInfo.url)}
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet size={14} />
+                  <span>Open FRP Google Sheet</span>
+                  <ExternalLink size={12} />
+                </button>
+              </div>
+            );
+          })()}
 
           <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
             <button
@@ -228,10 +527,11 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
             </button>
             <button
               type="submit"
-              className="flex items-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-lg cursor-pointer"
+              disabled={uploadingField !== null}
+              className="flex items-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-lg cursor-pointer disabled:opacity-50"
             >
               <Save size={14} />
-              <span>Save Shop Profile</span>
+              <span>Save Branding &amp; Profile</span>
             </button>
           </div>
         </form>

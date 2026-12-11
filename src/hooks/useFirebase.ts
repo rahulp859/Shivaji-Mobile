@@ -19,7 +19,16 @@ import {
   getRedirectResult,
   signOut
 } from 'firebase/auth';
-import { db, auth, googleProvider, isConfigured, handleFirestoreError, OperationType, cleanFirestoreData } from '../lib/firebase';
+import {
+  db,
+  auth,
+  googleProvider,
+  isConfigured,
+  handleFirestoreError,
+  isTransientOfflineError,
+  OperationType,
+  cleanFirestoreData
+} from '../lib/firebase';
 import {
   AllowedStaffMember,
   Category,
@@ -33,6 +42,8 @@ import {
   GallaClosing,
   RepairJob,
   ShopProfile,
+  ShopBrandingSettings,
+  DEFAULT_SHOP_BRANDING,
   ZeroTrustRole
 } from '../types';
 
@@ -66,6 +77,7 @@ export interface PushSyncResult {
   failedCollections: string[];
   permissionDenied: boolean;
   errorMessage: string | null;
+  offlineDeferred?: boolean;
 }
 
 const VALID_TX_TYPES = new Set(['procurement', 'sale', 'warranty_claim']);
@@ -105,7 +117,7 @@ function stripDocPrefix(docId: string, activeUserId: string): string {
 function sanitizeCategoryPayload(cat: Category, userId: string, actorEmail: string): Record<string, any> | null {
   const key = cleanStr(cat.key, 80);
   if (!key) return null;
-  return {
+  const payload: Record<string, any> = {
     key,
     name: cleanStr(cat.name, 100, key),
     icon: cleanStr(cat.icon, 60, 'Layers'),
@@ -115,6 +127,19 @@ function sanitizeCategoryPayload(cat: Category, userId: string, actorEmail: stri
     userId,
     createdBy: cleanStr(cat.createdBy, 254, actorEmail)
   };
+  if (Array.isArray(cat.subTags)) {
+    payload.subTags = cat.subTags
+      .map((t) => String(t).trim().slice(0, 80))
+      .filter(Boolean)
+      .slice(0, 40);
+  }
+  if (cat.isServiceOnly !== undefined) {
+    payload.isServiceOnly = Boolean(cat.isServiceOnly);
+  }
+  if (typeof cat.sortOrder === 'number' && Number.isFinite(cat.sortOrder)) {
+    payload.sortOrder = Math.round(cat.sortOrder);
+  }
+  return cleanFirestoreData(payload);
 }
 
 function sanitizeProductPayload(prod: Product, userId: string, actorEmail: string): Record<string, any> | null {
@@ -154,6 +179,7 @@ function sanitizeProductPayload(prod: Product, userId: string, actorEmail: strin
   if (prod.boxCode) payload.boxCode = cleanStr(prod.boxCode, 40);
   if (prod.glassType) payload.glassType = cleanStr(prod.glassType, 80);
   if (prod.compatibleModels) payload.compatibleModels = cleanStr(prod.compatibleModels, 2000);
+  if (prod.subTag) payload.subTag = cleanStr(prod.subTag, 80);
   return cleanFirestoreData(payload);
 }
 
@@ -178,6 +204,9 @@ function sanitizeTransactionPayload(tx: Transaction, userId: string, actorEmail:
   if (tx.paymentMode !== undefined) payload.paymentMode = cleanStr(tx.paymentMode, 64, 'Cash');
   if (tx.customerPhone !== undefined) payload.customerPhone = cleanStr(tx.customerPhone, 40);
   if (tx.customerName !== undefined) payload.customerName = cleanStr(tx.customerName, 150);
+  if (tx.warrantyMonths !== undefined && tx.warrantyMonths !== null && Number.isFinite(Number(tx.warrantyMonths))) {
+    payload.warrantyMonths = clampNumber(tx.warrantyMonths, 0, 1200, 0);
+  }
   if (tx.warrantyExpiry) payload.warrantyExpiry = cleanStr(tx.warrantyExpiry, 64);
   if (tx.frpRecordId) payload.frpRecordId = cleanStr(tx.frpRecordId, 100);
   if (tx.frpTokenNo) payload.frpTokenNo = cleanStr(tx.frpTokenNo, 64);
@@ -233,14 +262,37 @@ function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string, actorEmail: st
     userId,
     createdBy: cleanStr(frp.createdBy, 254, actorEmail)
   };
-  if (
-    typeof frp.customerPhotoUrl === 'string' &&
-    frp.customerPhotoUrl.length > 0 &&
-    frp.customerPhotoUrl.length <= 250000 &&
-    BASE64_IMAGE_RE.test(frp.customerPhotoUrl)
-  ) {
-    payload.customerPhotoUrl = frp.customerPhotoUrl;
+  // Never bloat Firestore with base64 images — only persist lightweight Google Drive HTTPS URLs
+  const cleanDriveFileUrl =
+    typeof frp.fileUrl === 'string' && /^https:\/\//i.test(frp.fileUrl.trim())
+      ? frp.fileUrl.trim().slice(0, 600)
+      : typeof frp.customerPhotoUrl === 'string' && /^https:\/\//i.test(frp.customerPhotoUrl.trim())
+        ? frp.customerPhotoUrl.trim().slice(0, 600)
+        : '';
+
+  if (cleanDriveFileUrl) {
+    payload.fileUrl = cleanDriveFileUrl;
+    payload.customerPhotoUrl = cleanDriveFileUrl;
   }
+
+  if (typeof frp.sheetUrl === 'string' && /^https:\/\//i.test(frp.sheetUrl.trim())) {
+    payload.sheetUrl = frp.sheetUrl.trim().slice(0, 600);
+  }
+
+  if (frp.driveSyncStatus && ['synced', 'pending', 'failed'].includes(frp.driveSyncStatus)) {
+    payload.driveSyncStatus = frp.driveSyncStatus;
+  }
+
+  const cleanSyncError = cleanStr(frp.driveSyncError, 300);
+  if (cleanSyncError) {
+    payload.driveSyncError = cleanSyncError;
+  }
+
+  const cleanFileName = cleanStr(frp.driveFileName, 180);
+  if (cleanFileName) {
+    payload.driveFileName = cleanFileName;
+  }
+
   return cleanFirestoreData(payload);
 }
 
@@ -355,6 +407,21 @@ function sanitizeRepairJobPayload(rj: RepairJob, userId: string, actorEmail: str
     accessoriesReceived: Array.isArray(rj.accessoriesReceived)
       ? rj.accessoriesReceived.slice(0, 10).map((a) => String(a).slice(0, 60))
       : [],
+    partsUsed: Array.isArray(rj.partsUsed)
+      ? rj.partsUsed
+          .slice(0, 25)
+          .filter((p) => p && p.productId)
+          .map((p) => ({
+            productId: cleanStr(p.productId, 100),
+            productName: cleanStr(p.productName, 160, 'Spare Part'),
+            categoryKey: cleanStr(p.categoryKey, 80, 'other'),
+            quantity: clampNumber(p.quantity, 1, 999, 1),
+            unitPrice: clampNumber(p.unitPrice, 0, 10000000, 0),
+            costPrice: clampNumber(p.costPrice, 0, 10000000, 0)
+          }))
+      : [],
+    linkedFrpRecordId: cleanStr(rj.linkedFrpRecordId, 100),
+    linkedFrpTokenNo: cleanStr(rj.linkedFrpTokenNo, 64),
     estimatedCost: clampNumber(rj.estimatedCost, 0, 10000000, 0),
     advancePaid: clampNumber(rj.advancePaid, 0, 10000000, 0),
     finalCost: clampNumber(rj.finalCost, 0, 10000000, 0),
@@ -425,11 +492,15 @@ export function useFirebase() {
   );
   const [fbFromCache, setFbFromCache] = useState<boolean>(false);
   const [fbHasPendingWrites, setFbHasPendingWrites] = useState<boolean>(false);
+  const [fbOfflineDegraded, setFbOfflineDegraded] = useState<boolean>(false);
 
   // Track live browser online/offline state
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = () => {
+      setIsOnline(true);
+      setFbOfflineDegraded(false);
+    };
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -469,6 +540,7 @@ export function useFirebase() {
   const [fbGallaClosings, setFbGallaClosings] = useState<GallaClosing[]>([]);
   const [fbRepairJobs, setFbRepairJobs] = useState<RepairJob[]>([]);
   const [fbShopProfile, setFbShopProfile] = useState<ShopProfile | null>(null);
+  const [fbShopBranding, setFbShopBranding] = useState<ShopBrandingSettings | null>(null);
   const [loadedQueries, setLoadedQueries] = useState({ ...NONE_LOADED });
 
   const dbLoaded =
@@ -520,6 +592,7 @@ export function useFirebase() {
     setFbShopProfile(null);
     setFbFromCache(false);
     setFbHasPendingWrites(false);
+    setFbOfflineDegraded(false);
     setSyncError(null);
     setLoading(false);
     setLoadedQueries({ ...ALL_LOADED });
@@ -727,6 +800,7 @@ export function useFirebase() {
       setFbGallaClosings([]);
       setFbRepairJobs([]);
       setFbShopProfile(null);
+      setFbShopBranding(null);
       setAllowedStaff([]);
       setFbFromCache(false);
       setFbHasPendingWrites(false);
@@ -756,18 +830,28 @@ export function useFirebase() {
       shop_expenses: { fromCache: false, hasPendingWrites: false },
       galla_closings: { fromCache: false, hasPendingWrites: false },
       repair_jobs: { fromCache: false, hasPendingWrites: false },
-      shop_profiles: { fromCache: false, hasPendingWrites: false }
+      shop_profiles: { fromCache: false, hasPendingWrites: false },
+      shop_settings: { fromCache: false, hasPendingWrites: false }
     };
     const deniedCollections = new Set<string>();
 
     const updateAggregatedSyncMeta = () => {
       const vals = Object.values(syncMeta);
-      setFbFromCache(vals.some((v) => v.fromCache));
+      const anyFromCache = vals.some((v) => v.fromCache);
+      setFbFromCache(anyFromCache);
       setFbHasPendingWrites(vals.some((v) => v.hasPendingWrites));
+      if (!anyFromCache) {
+        setFbOfflineDegraded(false);
+      }
     };
 
     const reportListenerError = (collectionLabel: string, op: OperationType, error: any) => {
       if (!isSessionStillActive()) return;
+      // Silently handle transient offline / mobile network unavailable states without noisy errors or popups
+      if (isTransientOfflineError(error)) {
+        setFbOfflineDegraded(true);
+        return;
+      }
       handleFirestoreError(error, op, collectionLabel);
       if (isFirestorePermissionError(error)) {
         deniedCollections.add(collectionLabel);
@@ -853,7 +937,11 @@ export function useFirebase() {
           emitMerged();
         },
         (error) => {
-          // Legacy fallback query should never break primary shared workspace sync if rules haven't been re-published yet
+          // Legacy fallback query should never break primary shared workspace sync or spam offline warnings
+          if (isTransientOfflineError(error)) {
+            setFbOfflineDegraded(true);
+            return;
+          }
           console.warn(`Legacy Owner query skipped for ${colName}:`, error?.code || error?.message);
         }
       );
@@ -878,6 +966,20 @@ export function useFirebase() {
             icon: data.icon || 'Layers',
             gradientFrom: data.gradientFrom || '#5B8DEF',
             gradientTo: data.gradientTo || '#2DD4BF',
+            ...(Array.isArray(data.subTags)
+              ? {
+                  subTags: data.subTags
+                    .filter((t: any) => typeof t === 'string' && t.trim())
+                    .map((t: string) => t.trim())
+                    .slice(0, 40)
+                }
+              : {}),
+            ...(data.isServiceOnly !== undefined
+              ? { isServiceOnly: Boolean(data.isServiceOnly) }
+              : {}),
+            ...(typeof data.sortOrder === 'number' && Number.isFinite(data.sortOrder)
+              ? { sortOrder: Math.round(data.sortOrder) }
+              : {}),
             userId: data.userId || activeUserId,
             shopId: SHARED_SHOP_ID,
             createdBy: data.createdBy
@@ -915,6 +1017,9 @@ export function useFirebase() {
                   icon: defaultCat.icon,
                   gradientFrom: defaultCat.gradientFrom,
                   gradientTo: defaultCat.gradientTo,
+                  subTags: Array.isArray(defaultCat.subTags) ? [...defaultCat.subTags] : [],
+                  isServiceOnly: Boolean(defaultCat.isServiceOnly),
+                  sortOrder: typeof defaultCat.sortOrder === 'number' ? defaultCat.sortOrder : 99,
                   shopId: SHARED_SHOP_ID,
                   userId: activeUserId,
                   createdBy: actorEmail
@@ -1109,11 +1214,49 @@ export function useFirebase() {
         emitShopProfile();
       },
       (error) => {
+        if (isTransientOfflineError(error)) {
+          setFbOfflineDegraded(true);
+          return;
+        }
         console.warn('Legacy shop_profiles fallback skipped:', error?.code || error?.message);
       }
     );
 
-    listeners.push(unsubSharedProfile, unsubLegacyProfile);
+    const unsubShopSettings = onSnapshot(
+      doc(db, 'shop_settings', SHARED_SHOP_ID),
+      { includeMetadataChanges: true },
+      (docSnap) => {
+        syncMeta.shop_settings.fromCache = docSnap.metadata.fromCache;
+        syncMeta.shop_settings.hasPendingWrites = docSnap.metadata.hasPendingWrites;
+        updateAggregatedSyncMeta();
+        if (docSnap.exists()) {
+          const data = docSnap.data() as any;
+          setFbShopBranding({
+            customLogoDataUrl: typeof data.customLogoDataUrl === 'string' ? data.customLogoDataUrl : '',
+            upiQrImageDataUrl: typeof data.upiQrImageDataUrl === 'string' ? data.upiQrImageDataUrl : '',
+            authorizedSignatureName:
+              typeof data.authorizedSignatureName === 'string' && data.authorizedSignatureName.trim()
+                ? data.authorizedSignatureName.trim()
+                : DEFAULT_SHOP_BRANDING.authorizedSignatureName,
+            updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+            shopId: SHARED_SHOP_ID,
+            userId: typeof data.userId === 'string' ? data.userId : undefined,
+            createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined
+          });
+        } else {
+          setFbShopBranding(null);
+        }
+      },
+      (error) => {
+        if (isTransientOfflineError(error)) {
+          setFbOfflineDegraded(true);
+          return;
+        }
+        reportListenerError('shop_settings', OperationType.GET, error);
+      }
+    );
+
+    listeners.push(unsubSharedProfile, unsubLegacyProfile, unsubShopSettings);
 
     // 11. Role-Specific Zero-Trust Staff Watchers
     if (currentRole === 'owner') {
@@ -1355,7 +1498,8 @@ export function useFirebase() {
     localShopExpenses?: ShopExpense[],
     localGallaClosings?: GallaClosing[],
     localRepairJobs?: RepairJob[],
-    localShopProfile?: ShopProfile
+    localShopProfile?: ShopProfile,
+    localBrandingSettings?: ShopBrandingSettings
   ): Promise<PushSyncResult> => {
     const activeUser =
       user && !user.isAnonymous
@@ -1529,14 +1673,44 @@ export function useFirebase() {
       ]);
     }
 
+    // 11. Shared Shop Branding Settings (Owner-only write -> shop_settings/shivaji_mobile_main)
+    if (authRole === 'owner' && localBrandingSettings) {
+      addBucket('shop_settings', [
+        {
+          ref: doc(db, 'shop_settings', SHARED_SHOP_ID),
+          label: SHARED_SHOP_ID,
+          data: cleanFirestoreData({
+            customLogoDataUrl:
+              typeof localBrandingSettings.customLogoDataUrl === 'string'
+                ? localBrandingSettings.customLogoDataUrl.trim().slice(0, 180000)
+                : '',
+            upiQrImageDataUrl:
+              typeof localBrandingSettings.upiQrImageDataUrl === 'string'
+                ? localBrandingSettings.upiQrImageDataUrl.trim().slice(0, 260000)
+                : '',
+            authorizedSignatureName: cleanStr(
+              localBrandingSettings.authorizedSignatureName,
+              100,
+              DEFAULT_SHOP_BRANDING.authorizedSignatureName
+            ),
+            updatedAt: new Date().toISOString(),
+            shopId: SHARED_SHOP_ID,
+            userId: activeUserId,
+            createdBy: cleanStr(localBrandingSettings.createdBy, 254, actorEmail)
+          })
+        }
+      ]);
+    }
+
     const CHUNK_SIZE = 400;
     let pushedCount = 0;
     const failedCollections: string[] = [];
     let permissionDenied = false;
+    let hadTransientOfflineFailure = false;
     let firstErrorMsg: string | null = null;
 
     for (const bucket of buckets) {
-      let bucketHadFailure = false;
+      let bucketHadHardFailure = false;
       for (let i = 0; i < bucket.ops.length; i += CHUNK_SIZE) {
         const chunk = bucket.ops.slice(i, i + CHUNK_SIZE);
         try {
@@ -1547,6 +1721,11 @@ export function useFirebase() {
           await batch.commit();
           pushedCount += chunk.length;
         } catch (batchErr: any) {
+          if (isTransientOfflineError(batchErr)) {
+            hadTransientOfflineFailure = true;
+            setFbOfflineDegraded(true);
+            continue;
+          }
           handleFirestoreError(batchErr, OperationType.WRITE, `pushLocalToCloud/${bucket.name}`);
           if (isFirestorePermissionError(batchErr)) {
             permissionDenied = true;
@@ -1562,7 +1741,12 @@ export function useFirebase() {
               pushedCount += 1;
               consecutivePermErrors = 0;
             } catch (docErr: any) {
-              bucketHadFailure = true;
+              if (isTransientOfflineError(docErr)) {
+                hadTransientOfflineFailure = true;
+                setFbOfflineDegraded(true);
+                break;
+              }
+              bucketHadHardFailure = true;
               handleFirestoreError(docErr, OperationType.WRITE, `${bucket.name}/${op.label}`);
               if (isFirestorePermissionError(docErr)) {
                 permissionDenied = true;
@@ -1573,7 +1757,7 @@ export function useFirebase() {
           }
         }
       }
-      if (bucketHadFailure && !failedCollections.includes(bucket.name)) {
+      if (bucketHadHardFailure && !failedCollections.includes(bucket.name)) {
         failedCollections.push(bucket.name);
       }
     }
@@ -1592,11 +1776,15 @@ export function useFirebase() {
     }
 
     setSyncError(null);
+    if (!hadTransientOfflineFailure) {
+      setFbOfflineDegraded(false);
+    }
     return {
       pushedCount,
       failedCollections: [],
       permissionDenied: false,
-      errorMessage: null
+      errorMessage: null,
+      offlineDeferred: hadTransientOfflineFailure
     };
   };
 
@@ -1628,10 +1816,12 @@ export function useFirebase() {
     fbGallaClosings,
     fbRepairJobs,
     fbShopProfile,
+    fbShopBranding,
     dbLoaded,
     isOnline,
     fbFromCache,
     fbHasPendingWrites,
+    fbOfflineDegraded,
     login,
     logout,
     pushLocalToCloud,

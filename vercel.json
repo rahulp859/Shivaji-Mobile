@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/((?!assets/|tesseract/|manifest\\.webmanifest|sw\\.js|workbox-.*).*)",
+      "source": "/((?!api/|assets/|tesseract/|manifest\\.webmanifest|sw\\.js|workbox-.*).*)",
       "destination": "/index.html"
     }
   ],

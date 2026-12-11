@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Transaction } from '../types';
+import { Transaction, ShopProfile, ShopBrandingSettings } from '../types';
+import { AiOfferPosterStudio } from './AiOfferPosterStudio';
 import { 
   Megaphone, 
   Users, 
@@ -28,6 +29,8 @@ import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 
 interface MarketingViewProps {
   transactions: Transaction[];
+  shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
 }
 
 interface CustomContact {
@@ -39,7 +42,11 @@ interface CustomContact {
   createdAt: string;
 }
 
-export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) => {
+export const MarketingView: React.FC<MarketingViewProps> = ({
+  transactions,
+  shopProfile,
+  brandingSettings
+}) => {
   const { notify, confirmAction } = useAppDialog();
   const canAccess = true;
 
@@ -563,11 +570,22 @@ export const MarketingView: React.FC<MarketingViewProps> = ({ transactions }) =>
             <Megaphone className="text-[#818CF8]" size={20} />
           </div>
           <div>
-            <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white tracking-wide uppercase">WhatsApp Marketing Engine</h2>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">Convert customers into loyal brand ambassadors & drive affiliate sales</p>
+            <h2 className="text-sm font-display font-bold text-white tracking-wide uppercase">WhatsApp Marketing &amp; Offer Poster</h2>
+            <p className="text-[10px] text-slate-300 font-mono">Generate AI Hinglish offers, branded PNG posters &amp; safe customer broadcasts</p>
           </div>
         </div>
       </div>
+
+      {/* FREE AI MARKETING & OFFER POSTER GENERATOR */}
+      <AiOfferPosterStudio
+        shopProfile={shopProfile}
+        brandingSettings={brandingSettings}
+        onUseInCampaign={(title, message) => {
+          setOfferTitle(title);
+          setMessageBody(message);
+          notify('AI offer loaded into Customer Broadcast Composer below!', 'success');
+        }}
+      />
 
       {/* SEO & MARKETING SPECIALIST INSIGHTS (Hindi/English High-Converting advice) */}
       <div className="bg-[#111827] border border-[#1F2937] rounded-2xl p-4 space-y-3.5">

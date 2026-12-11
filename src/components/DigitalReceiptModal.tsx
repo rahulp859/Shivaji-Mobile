@@ -1,218 +1,142 @@
-import React, { useEffect, useState } from 'react';
-import { X, Copy, Printer } from 'lucide-react';
-import { ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  buildSaleWhatsAppReceipt,
-  ReceiptLanguage,
-  SaleReceiptTextPayload
-} from '../utils/whatsappReceipt';
-import { printThermalReceipt, ThermalPaperWidth } from '../utils/thermalPrint';
-import { generateUpiQrDataUrl } from '../utils/offlineQr';
+  DEFAULT_SHOP_PROFILE,
+  ShopBrandingSettings,
+  ShopProfile,
+  formatWarrantyBadge
+} from '../types';
+import {
+  printHtmlViaHiddenIframe,
+  printThermalReceipt,
+  ThermalPaperWidth
+} from '../utils/thermalPrint';
+import { escapeHtml } from '../utils/security';
 import { openSafeUrl, useAppDialog } from './AppDialogProvider';
+import {
+  BrandedReceiptCard,
+  BrandedReceiptCardData,
+  DEFAULT_MASTER_LOGO_SRC
+} from './BrandedReceiptCard';
+import {
+  buildWhatsAppTextUrl,
+  shareElementAsWhatsAppImage
+} from '../utils/shareReceiptImage';
+import {
+  X,
+  Printer,
+  Image as ImageIcon,
+  MessageCircle,
+  Eye,
+  EyeOff
+} from 'lucide-react';
+
+export interface DigitalReceiptItem {
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  warrantyMonths?: number;
+  warrantyExpiry?: string;
+}
+
+export interface DigitalReceiptData {
+  id: string;
+  date: string;
+  customerName: string;
+  customerPhone: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  discount?: number;
+  paymentMode: string;
+  paidAmount?: number;
+  paidMode?: string;
+  balanceDue?: number;
+  warrantyMonths?: number;
+  warrantyExpiry?: string;
+  notes?: string;
+  deviceModel?: string;
+  documentType?: BrandedReceiptCardData['documentType'];
+  statusLabel?: string;
+  items?: DigitalReceiptItem[];
+}
 
 interface DigitalReceiptModalProps {
-  receipt: SaleReceiptTextPayload | null;
+  receipt: DigitalReceiptData | null;
   shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
   shopUpiId?: string;
   captureId?: string;
   onClose: () => void;
-  onSentSuccess?: (message: string) => void;
+  onSentSuccess?: (msg: string) => void;
 }
 
-const formatWhatsAppPhone = (phone: string): string => {
-  const clean = phone.replace(/\D/g, '');
-  if (!clean) return '';
-  if (clean.length === 10) return `91${clean}`;
-  if (clean.length === 11 && clean.startsWith('0')) return `91${clean.slice(1)}`;
-  if (clean.length >= 12 && clean.startsWith('91')) return clean;
-  return clean;
-};
-
-export const extractTenDigitPhone = (phone?: string): string => {
-  if (!phone) return '';
-  const digits = phone.replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+export function extractTenDigitPhone(phone?: string): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length === 10) return digits;
   if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
-  if (digits.length > 10 && digits.startsWith('91')) return digits.slice(-10);
-  return digits.slice(0, 10);
-};
+  if (digits.length >= 12 && digits.startsWith('91')) return digits.slice(-10);
+  return digits.slice(-10);
+}
 
 export const DigitalReceiptModal: React.FC<DigitalReceiptModalProps> = ({
   receipt,
   shopProfile,
-  shopUpiId,
-  captureId = 'repair-digital-receipt-capture-area',
+  brandingSettings,
+  shopUpiId = '',
+  captureId = 'shivaji-receipt-card',
   onClose,
   onSentSuccess
 }) => {
   const { notify } = useAppDialog();
-  const resolvedShop: ShopProfile = {
-    ...DEFAULT_SHOP_PROFILE,
-    ...(shopProfile || {}),
-    upiId: (shopProfile?.upiId || shopUpiId || '').trim()
-  };
+  const resolvedShop = useMemo(
+    () => ({ ...DEFAULT_SHOP_PROFILE, ...(shopProfile || {}) }),
+    [shopProfile]
+  );
 
-  const [receiptLang, setReceiptLang] = useState<ReceiptLanguage>(() => {
-    try {
-      return localStorage.getItem('shivaji_receipt_lang') === 'hi' ? 'hi' : 'en';
-    } catch {
-      return 'en';
-    }
-  });
-  const [modalPhone, setModalPhone] = useState<string>('');
-  const [customReceiptText, setCustomReceiptText] = useState<string>('');
-  const [showReceiptPreviewBox, setShowReceiptPreviewBox] = useState<boolean>(false);
-  const [isCopyingImage, setIsCopyingImage] = useState<boolean>(false);
-  const [copySuccessNotification, setCopySuccessNotification] = useState<string>('');
-  const [receiptQrDataUrl, setReceiptQrDataUrl] = useState<string>('');
+  const [modalPhone, setModalPhone] = useState('');
+  const [customReceiptText, setCustomReceiptText] = useState('');
+  const [showAdvancedText, setShowAdvancedText] = useState(false);
+  const [showCardPreview, setShowCardPreview] = useState(false);
+  const [previewScale, setPreviewScale] = useState(0.48);
+  const [previewHeight, setPreviewHeight] = useState(460);
+  const [isSendingImage, setIsSendingImage] = useState(false);
+  const [shareStatusNote, setShareStatusNote] = useState('');
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const previewCardWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showCardPreview) return;
+    const measure = () => {
+      const rawW = previewContainerRef.current?.clientWidth || 360;
+      const innerW = Math.max(220, rawW - 12);
+      const scale = Math.min(1, Math.max(0.32, innerW / 720));
+      setPreviewScale(scale);
+      const cardH = previewCardWrapRef.current?.scrollHeight || 960;
+      setPreviewHeight(Math.ceil(cardH * scale));
+    };
+    measure();
+    const timer = window.setTimeout(measure, 120);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', measure);
+    };
+  }, [showCardPreview, receipt]);
 
   useEffect(() => {
     if (!receipt) return;
     setModalPhone(extractTenDigitPhone(receipt.customerPhone));
-    setCustomReceiptText(buildSaleWhatsAppReceipt(receipt, resolvedShop, receiptLang));
-    setShowReceiptPreviewBox(false);
-    setCopySuccessNotification('');
-  }, [receipt]);
+    setShowAdvancedText(false);
+    setShowCardPreview(false);
+    setShareStatusNote('');
 
-  useEffect(() => {
-    let active = true;
-    const activeUpi = (resolvedShop.upiId || shopUpiId || '').trim();
-    if (!receipt || !activeUpi) {
-      setReceiptQrDataUrl('');
-      return;
-    }
-    const payableAmount =
-      typeof receipt.balanceDue === 'number' && receipt.balanceDue > 0
-        ? receipt.balanceDue
-        : receipt.totalPrice;
-    generateUpiQrDataUrl(activeUpi, resolvedShop.shopName, payableAmount, 150).then((url) => {
-      if (active) setReceiptQrDataUrl(url);
-    });
-    return () => {
-      active = false;
-    };
-  }, [receipt, resolvedShop.upiId, resolvedShop.shopName, shopUpiId]);
-
-  if (!receipt) return null;
-
-  const handleLanguageChange = (lang: ReceiptLanguage) => {
-    setReceiptLang(lang);
-    try {
-      localStorage.setItem('shivaji_receipt_lang', lang);
-    } catch {
-      // ignore storage errors
-    }
-    setCustomReceiptText(buildSaleWhatsAppReceipt(receipt, resolvedShop, lang));
-  };
-
-  const handleCopyReceiptAndWhatsApp = async () => {
-    const element = document.getElementById(captureId);
-    if (!element) {
-      notify('Error: Receipt element not found.', 'error');
-      return;
-    }
-
-    const formattedPhone = formatWhatsAppPhone(modalPhone);
-    const waUrl = formattedPhone
-      ? `https://api.whatsapp.com/send?phone=${formattedPhone}${
-          customReceiptText ? `&text=${encodeURIComponent(customReceiptText)}` : ''
-        }`
-      : `https://api.whatsapp.com/send?${
-          customReceiptText ? `text=${encodeURIComponent(customReceiptText)}` : ''
-        }`;
-
-    setIsCopyingImage(true);
-    setCopySuccessNotification('');
-
-    try {
-      const [{ default: html2canvas }] = await Promise.all([
-        import('html2canvas'),
-        new Promise((resolve) => setTimeout(resolve, 150))
-      ]);
-
-      const canvas = await html2canvas(element, {
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        scale: 3,
-        logging: false,
-        onclone: (clonedDoc) => {
-          const clonedElement = clonedDoc.getElementById(captureId);
-          if (clonedElement) {
-            clonedElement.style.position = 'relative';
-            clonedElement.style.left = '0';
-            clonedElement.style.top = '0';
-            clonedElement.style.transform = 'none';
-            clonedElement.style.display = 'block';
-            clonedElement.style.visibility = 'visible';
-            clonedElement.style.background = '#ffffff';
-          }
-        }
-      });
-
-      canvas.toBlob(async (blob) => {
-        if (!blob) {
-          setIsCopyingImage(false);
-          notify('Could not generate receipt image.', 'error');
-          return;
-        }
-
-        try {
-          if (navigator.clipboard && navigator.clipboard.write) {
-            await navigator.clipboard.write([
-              new ClipboardItem({
-                [blob.type]: blob
-              })
-            ]);
-            setCopySuccessNotification(
-              '📋 फ़ोटो रसीद कॉपी हो गई है! व्हाट्सएप खुलने पर बस Paste (Ctrl+V) करें और सेंड दबाएं।'
-            );
-          } else {
-            throw new Error('Clipboard API not available');
-          }
-        } catch {
-          const link = document.createElement('a');
-          link.download = `Receipt_${receipt.id || Date.now()}.png`;
-          link.href = canvas.toDataURL('image/png');
-          link.click();
-          setCopySuccessNotification(
-            '💾 रसीद इमेज डाउनलोड हो गई है! इसे व्हाट्सएप चैट में अटैच करके भेजें।'
-          );
-        } finally {
-          setIsCopyingImage(false);
-          openSafeUrl(waUrl);
-        }
-      }, 'image/png');
-    } catch (err) {
-      console.error('Image rendering failed:', err);
-      setIsCopyingImage(false);
-      notify('Image rendering failed. Try text receipt or thermal print instead.', 'error');
-    }
-  };
-
-  const handleSendTextOnly = () => {
-    const formattedPhone = formatWhatsAppPhone(modalPhone);
-    const waUrl = formattedPhone
-      ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(customReceiptText)}`
-      : `https://api.whatsapp.com/send?text=${encodeURIComponent(customReceiptText)}`;
-    openSafeUrl(waUrl);
-    onSentSuccess?.('WhatsApp bill launched successfully!');
-    onClose();
-  };
-
-  const handleThermalPrint = (width: ThermalPaperWidth) => {
     const itemsList =
       receipt.items && receipt.items.length > 0
-        ? receipt.items.map((it) => ({
-            name: it.productName,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-            warrantyMonths: it.warrantyMonths,
-            warrantyExpiry: it.warrantyExpiry
-          }))
+        ? receipt.items
         : [
             {
-              name: receipt.productName,
+              productName: receipt.productName,
               quantity: receipt.quantity,
               unitPrice: receipt.unitPrice,
               warrantyMonths: receipt.warrantyMonths,
@@ -220,30 +144,226 @@ export const DigitalReceiptModal: React.FC<DigitalReceiptModalProps> = ({
             }
           ];
 
-    printThermalReceipt(
-      {
-        invoiceId: receipt.id,
-        date: receipt.date,
-        customerName: receipt.customerName,
-        customerPhone: modalPhone || receipt.customerPhone,
-        paymentMode: receipt.paymentMode,
-        notes: receipt.notes,
-        totalAmount: receipt.totalPrice,
-        paidAmount: receipt.paidAmount,
-        paidMode: receipt.paidMode,
-        balanceDue: receipt.balanceDue,
-        items: itemsList
-      },
-      width,
-      resolvedShop.upiId || shopUpiId,
-      resolvedShop
+    const dateFormatted = new Date(receipt.date).toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+
+    const itemsSummary = itemsList
+      .map((it, idx) => {
+        const wBadge = formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry);
+        const base = `${idx + 1}. ${it.productName} (${it.quantity} x ₹${it.unitPrice}) = ₹${(
+          it.quantity * it.unitPrice
+        ).toLocaleString('en-IN')}`;
+        return wBadge ? `${base}\n   🛡️ ${wBadge}` : base;
+      })
+      .join('\n');
+
+    const paidAmt =
+      receipt.paidAmount !== undefined ? receipt.paidAmount : receipt.totalPrice;
+    const balanceDue =
+      receipt.balanceDue !== undefined
+        ? receipt.balanceDue
+        : Math.max(0, receipt.totalPrice - paidAmt);
+
+    const paymentDetailsLine =
+      balanceDue > 0
+        ? `💵 *Total Bill:* ₹${receipt.totalPrice.toLocaleString('en-IN')}\n✅ *Paid Now:* ₹${paidAmt.toLocaleString('en-IN')}${
+            receipt.paidMode ? ` (${receipt.paidMode})` : ''
+          }\n⚠️ *Balance Due (Udhaar):* ₹${balanceDue.toLocaleString('en-IN')}`
+        : `💵 *Total Paid:* ₹${receipt.totalPrice.toLocaleString('en-IN')}\n💳 *Payment Mode:* ${receipt.paymentMode}`;
+
+    const upiLine =
+      balanceDue > 0 && (resolvedShop.upiId || shopUpiId)
+        ? `\n📲 *Pay UPI:* ${resolvedShop.upiId || shopUpiId}`
+        : '';
+
+    const deviceLine = receipt.deviceModel ? `\n📱 *Handset:* ${receipt.deviceModel}` : '';
+    const hasItemWarranty = itemsList.some((it) =>
+      Boolean(formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry))
     );
+    const topWarrantyBadge = formatWarrantyBadge(receipt.warrantyMonths, receipt.warrantyExpiry);
+    const warrantyLine = [
+      !hasItemWarranty && topWarrantyBadge ? `\n🛡️ *${topWarrantyBadge}*` : '',
+      receipt.notes ? `\n📝 *Note:* ${receipt.notes}` : ''
+    ].join('');
+    const igLine = resolvedShop.instagramHandle
+      ? `\n📸 *Instagram:* ${resolvedShop.instagramHandle}`
+      : '';
+
+    const text = `🧾 *${resolvedShop.shopName.toUpperCase()} — DIGITAL BILL*
+----------------------------------------
+🆔 *Bill No:* ${receipt.id}
+📅 *Date:* ${dateFormatted}
+👤 *Customer:* ${receipt.customerName || 'Valued Customer'}${deviceLine}
+
+*Items & Charges:*
+${itemsSummary}
+----------------------------------------
+${paymentDetailsLine}${upiLine}${warrantyLine}
+----------------------------------------
+📍 ${resolvedShop.address || 'Chhatarpur Chowk, Main Road, Bagdona'}
+📞 ${resolvedShop.phone || ''}${igLine}
+🙏 ${resolvedShop.receiptFooter || 'Thank you for visiting SHIVAJI MOBILE!'}`;
+
+    setCustomReceiptText(text);
+  }, [receipt, resolvedShop, shopUpiId]);
+
+  const cardData = useMemo<BrandedReceiptCardData | null>(() => {
+    if (!receipt) return null;
+    const rawItems =
+      receipt.items && receipt.items.length > 0
+        ? receipt.items
+        : [
+            {
+              productName: receipt.productName,
+              quantity: receipt.quantity,
+              unitPrice: receipt.unitPrice,
+              warrantyMonths: receipt.warrantyMonths,
+              warrantyExpiry: receipt.warrantyExpiry
+            }
+          ];
+
+    const warrantyBadges: string[] = [];
+    const lineItems = rawItems.map((it) => {
+      const subParts: string[] = [];
+      if (it.quantity > 1) {
+        subParts.push(`${it.quantity} × ₹${it.unitPrice.toLocaleString('en-IN')}`);
+      }
+      const wBadge = formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry);
+      if (wBadge) {
+        subParts.push(wBadge);
+        if (!warrantyBadges.includes(wBadge)) warrantyBadges.push(wBadge);
+      }
+      return {
+        description: it.productName,
+        subtext: subParts.length > 0 ? subParts.join(' · ') : undefined,
+        amount: Math.round(it.quantity * it.unitPrice * 100) / 100
+      };
+    });
+
+    const computedSubtotal = lineItems.reduce((sum, item) => sum + item.amount, 0);
+    const discount = Math.max(0, Number(receipt.discount) || 0);
+    const totalPayable = receipt.totalPrice;
+    const paidAmount =
+      receipt.paidAmount !== undefined ? receipt.paidAmount : totalPayable;
+    const balanceDue =
+      receipt.balanceDue !== undefined
+        ? receipt.balanceDue
+        : Math.max(0, totalPayable - paidAmount);
+
+    const statusLabel =
+      receipt.statusLabel ||
+      (balanceDue <= 0
+        ? receipt.documentType === 'REPAIR SLIP'
+          ? 'COMPLETED & TESTED'
+          : 'PAID'
+        : paidAmount > 0
+          ? 'PARTIAL DUE'
+          : 'DUE');
+
+    const fallbackWarranty = formatWarrantyBadge(receipt.warrantyMonths, receipt.warrantyExpiry);
+    const resolvedWarrantyNote =
+      warrantyBadges.length > 0
+        ? warrantyBadges.join(' | ')
+        : fallbackWarranty || receipt.notes;
+
+    return {
+      documentType: receipt.documentType || 'INVOICE',
+      referenceId: receipt.id,
+      date: receipt.date,
+      customerName: receipt.customerName || 'Walk-in Customer',
+      customerPhone: modalPhone || receipt.customerPhone,
+      deviceModel: receipt.deviceModel,
+      statusLabel,
+      statusTone: balanceDue <= 0 ? 'paid' : 'due',
+      paymentMode: receipt.paymentMode,
+      items: lineItems,
+      subtotal: computedSubtotal > 0 ? computedSubtotal : totalPayable + discount,
+      discount,
+      totalPayable,
+      paidAmount,
+      balanceDue,
+      warrantyNote: resolvedWarrantyNote
+    };
+  }, [receipt, modalPhone]);
+
+  if (!receipt || !cardData) return null;
+
+  const hasCustomLogo = Boolean((brandingSettings?.customLogoDataUrl || '').trim());
+  const activeLogoSrc = hasCustomLogo
+    ? brandingSettings!.customLogoDataUrl
+    : DEFAULT_MASTER_LOGO_SRC;
+
+  const handleSendAsImage = async () => {
+    setIsSendingImage(true);
+    setShareStatusNote('');
+    try {
+      const result = await shareElementAsWhatsAppImage({
+        elementId: captureId,
+        fileName: `Shivaji_Mobile_${receipt.id.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
+        phone: modalPhone,
+        text: customReceiptText,
+        title: `${resolvedShop.shopName} — Bill ${receipt.id}`
+      });
+      if (result.method === 'native-share') {
+        onSentSuccess?.('Branded receipt PNG shared!');
+      } else if (result.method === 'download-fallback') {
+        setShareStatusNote(result.message);
+        onSentSuccess?.('Receipt PNG downloaded & WhatsApp opened!');
+      }
+    } catch (err: any) {
+      console.error('Receipt PNG share failed:', err);
+      notify(
+        err?.message || 'Could not generate receipt PNG. Try Send as Text or Print.',
+        'error'
+      );
+    } finally {
+      setIsSendingImage(false);
+    }
+  };
+
+  const handleSendAsText = () => {
+    const waUrl = buildWhatsAppTextUrl(modalPhone, customReceiptText);
+    openSafeUrl(waUrl);
+    onSentSuccess?.('WhatsApp text receipt opened!');
+    onClose();
+  };
+
+  const handlePrintA4 = () => {
+    const cardEl = document.getElementById(captureId);
+    if (!cardEl) {
+      notify('Receipt template not ready — try Share PNG Image.', 'error');
+      return;
+    }
+    const safeTitle = `${escapeHtml(resolvedShop.shopName)} — ${escapeHtml(receipt.id)}`;
+    printHtmlViaHiddenIframe(`<!doctype html>
+      <html>
+        <head>
+          <meta charset="UTF-8" />
+          <title>${safeTitle}</title>
+          <style>
+            body { margin: 0; padding: 24px; background: #fff; display: flex; justify-content: center; font-family: system-ui, sans-serif; }
+            @media print { body { padding: 0; } }
+          </style>
+        </head>
+        <body>${cardEl.outerHTML}</body>
+      </html>`);
   };
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4">
-        <div className="bg-white dark:bg-[#111827] border-2 border-emerald-200 dark:border-emerald-500/35 rounded-2xl w-full max-w-md max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-3.5 shadow-2xl relative animate-fadeIn text-slate-900 dark:text-white">
+      <div
+        className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+        onClick={onClose}
+      >
+        <div
+          className="bg-white dark:bg-[#111827] border-2 border-emerald-200 dark:border-emerald-500/35 rounded-2xl w-full max-w-md p-5 space-y-3.5 shadow-2xl relative animate-fadeIn text-slate-900 dark:text-white my-auto max-h-[92vh] overflow-y-auto"
+          onClick={(e) => e.stopPropagation()}
+        >
           {/* Close button */}
           <button
             type="button"
@@ -254,127 +374,70 @@ export const DigitalReceiptModal: React.FC<DigitalReceiptModalProps> = ({
           </button>
 
           {/* Header */}
-          <div className="text-center pb-2 border-b border-slate-200 dark:border-slate-800">
-            <h3 className="font-display font-extrabold text-slate-900 dark:text-white text-lg tracking-tight uppercase">
-              {resolvedShop.shopName}
-            </h3>
-            <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono mt-1">
-              ✓ Digital Bill Generated Successfully
-            </p>
+          <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800 pr-6">
+            <div
+              className={`w-11 h-11 bg-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow shrink-0 overflow-hidden ${
+                hasCustomLogo ? 'rounded-xl p-1' : 'rounded-full'
+              }`}
+            >
+              <img
+                src={activeLogoSrc}
+                alt={resolvedShop.shopName}
+                className={hasCustomLogo ? 'w-full h-full object-contain' : 'w-full h-full object-cover scale-105'}
+              />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-display font-extrabold text-slate-900 dark:text-white text-sm sm:text-base tracking-tight uppercase truncate">
+                {resolvedShop.shopName}
+              </h3>
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-mono">
+                Bill Ready — Share on WhatsApp
+              </p>
+            </div>
           </div>
 
           {/* Quick Summary Box */}
-          <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+          <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400 shrink-0">Customer (ग्राहक):</span>
-              <span className="font-semibold text-slate-900 dark:text-white text-right truncate">
+              <span className="text-slate-500 dark:text-slate-400">Customer:</span>
+              <span className="font-semibold text-slate-900 dark:text-white truncate">
                 {receipt.customerName || 'Walk-in Customer'}
               </span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400 shrink-0">Service / Item:</span>
-              <span className="font-semibold text-slate-900 dark:text-white text-right truncate max-w-[200px]">
+              <span className="text-slate-500 dark:text-slate-400">Item / Service:</span>
+              <span className="font-semibold text-slate-900 dark:text-white truncate max-w-[220px]">
                 {receipt.productName}
               </span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400 shrink-0">Payment Mode (भुगतान):</span>
+              <span className="text-slate-500 dark:text-slate-400">Payment Mode:</span>
               <span className="font-mono bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded text-[10px] font-bold">
                 {receipt.paymentMode}
               </span>
             </div>
-            <div className="flex justify-between border-t border-slate-200 dark:border-slate-800 pt-2.5 text-sm font-extrabold text-teal-700 dark:text-teal-300">
-              <span>Total Amount (कुल राशि):</span>
-              <span className="font-mono text-[15px] tabular-nums">
-                ₹{Math.round(receipt.totalPrice)}
+            <div className="flex justify-between border-t border-slate-200 dark:border-slate-800 pt-2 text-sm font-extrabold text-teal-700 dark:text-teal-300">
+              <span>Total Amount:</span>
+              <span className="font-mono tabular-nums">
+                ₹{receipt.totalPrice.toLocaleString('en-IN')}
               </span>
             </div>
-            {typeof receipt.balanceDue === 'number' && receipt.balanceDue > 0 && (
-              <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-1 text-xs">
-                <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-semibold">
-                  <span>Jama / Paid ({receipt.paidMode || 'Cash'}):</span>
-                  <span className="font-mono tabular-nums">₹{Math.round(receipt.paidAmount || 0)}</span>
-                </div>
-                <div className="flex justify-between text-rose-700 dark:text-rose-400 font-bold">
-                  <span>Udhaar Baaki (Khata Book):</span>
-                  <span className="font-mono tabular-nums">₹{Math.round(receipt.balanceDue)}</span>
-                </div>
+            {(cardData.balanceDue > 0 || cardData.paidAmount < cardData.totalPayable) && (
+              <div className="flex justify-between text-[11px] font-mono">
+                <span className="text-emerald-700 dark:text-emerald-400">
+                  Paid: ₹{cardData.paidAmount.toLocaleString('en-IN')}
+                </span>
+                <span className="text-rose-600 dark:text-rose-400 font-bold">
+                  Due: ₹{cardData.balanceDue.toLocaleString('en-IN')}
+                </span>
               </div>
             )}
           </div>
 
-          {/* BILL LANGUAGE SWITCHER (ENGLISH / हिंदी) + MESSAGE PREVIEW */}
-          <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
-                🌐 Bill Language (भाषा चुनें)
-              </span>
-              <div className="inline-flex items-center bg-white dark:bg-[#111827] border border-[#2B344D] rounded-lg p-0.5">
-                <button
-                  type="button"
-                  onClick={() => handleLanguageChange('en')}
-                  className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold transition-all cursor-pointer ${
-                    receiptLang === 'en'
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLanguageChange('hi')}
-                  className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                    receiptLang === 'hi'
-                      ? 'bg-orange-500 text-[#0F1117]'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  हिंदी
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between text-[10px] pt-0.5">
-              <button
-                type="button"
-                onClick={() => setShowReceiptPreviewBox((prev) => !prev)}
-                className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-mono underline cursor-pointer"
-              >
-                {showReceiptPreviewBox ? 'Hide Bill Preview' : 'Preview / Edit Bill Message'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(customReceiptText).then(() => {
-                    notify(
-                      receiptLang === 'hi'
-                        ? 'हिंदी बिल मैसेज कॉपी हो गया!'
-                        : 'Bill message copied to clipboard!',
-                      'success'
-                    );
-                  });
-                }}
-                className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:text-emerald-300 font-mono cursor-pointer"
-              >
-                <Copy size={11} /> Copy Text
-              </button>
-            </div>
-
-            {showReceiptPreviewBox && (
-              <textarea
-                rows={8}
-                value={customReceiptText}
-                onChange={(e) => setCustomReceiptText(e.target.value)}
-                className="w-full bg-white dark:bg-[#111827] border border-[#2B344D] rounded-lg p-2.5 text-[11px] font-mono text-slate-800 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 resize-y"
-              />
-            )}
-          </div>
-
-          {/* Editable Phone Input Section */}
+          {/* Editable Phone Input */}
           <div className="space-y-1.5 bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
             <label className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 font-mono uppercase tracking-wider">
-              📱 Customer WhatsApp Number (मोबाइल नंबर)
+              Customer WhatsApp Number
             </label>
             <div className="flex">
               <span className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 border-r-0 rounded-l-xl px-3 py-2 text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center">
@@ -382,227 +445,194 @@ export const DigitalReceiptModal: React.FC<DigitalReceiptModalProps> = ({
               </span>
               <input
                 type="tel"
-                placeholder="Enter 10 or 12-digit number"
+                placeholder="Enter 10-digit mobile number"
                 value={modalPhone}
                 onChange={(e) => setModalPhone(e.target.value.replace(/\D/g, '').slice(0, 12))}
                 className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-r-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 font-mono"
               />
             </div>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400">
-              Job Card number auto-filled. You can edit it here before sending.
-            </p>
           </div>
 
-          {/* WHATSAPP + THERMAL ACTION BUTTONS */}
-          <div className="space-y-2.5 pt-1">
-            <button
-              type="button"
-              disabled={isCopyingImage}
-              onClick={handleCopyReceiptAndWhatsApp}
-              className="w-full bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-3 rounded-xl flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg shadow-emerald-500/10 disabled:opacity-50 cursor-pointer"
-            >
-              {isCopyingImage ? (
-                <>
-                  <div className="w-3.5 h-3.5 border-2 border-[#0F1117] border-t-transparent rounded-full animate-spin" />
-                  <span>Generating Photo Invoice...</span>
-                </>
-              ) : (
-                <>
-                  <span className="text-sm">📸</span>
-                  <span>Send Photo Receipt on WhatsApp (फ़ोटो रसीद भेजें) 🚀</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSendTextOnly}
-              className="w-full bg-slate-100 dark:bg-slate-800 hover:bg-gray-700 text-gray-200 font-semibold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-gray-700 cursor-pointer"
-            >
-              <span>💬 Send Text Receipt Only (मैसेज रसीद भेजें)</span>
-            </button>
-
+          {/* DUAL WHATSAPP SHARE SELECTOR (SIDE-BY-SIDE: SEND AS TEXT | SEND AS IMAGE) */}
+          <div className="space-y-2.5 pt-0.5">
             <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleSendAsText}
+                className="bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer border border-slate-700"
+              >
+                <MessageCircle size={14} className="text-[#25D366] shrink-0" />
+                <span>Send as Text</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isSendingImage}
+                onClick={handleSendAsImage}
+                className="bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md shadow-emerald-500/15 disabled:opacity-50 cursor-pointer"
+              >
+                {isSendingImage ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-[#0F1117] border-t-transparent rounded-full animate-spin shrink-0" />
+                    <span>Rendering...</span>
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon size={14} className="shrink-0" />
+                    <span>Send as Image</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Thermal Print (58mm & 80mm) + A4 */}
+            <div className="grid grid-cols-3 gap-2">
               {(['58mm', '80mm'] as ThermalPaperWidth[]).map((width) => (
                 <button
                   key={width}
                   type="button"
-                  onClick={() => handleThermalPrint(width)}
-                  className="bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-[#8AB4FF] border border-blue-200 dark:border-blue-500/40 font-bold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                  onClick={() => {
+                    const itemsList =
+                      receipt.items && receipt.items.length > 0
+                        ? receipt.items.map((it) => ({
+                            name: it.productName,
+                            quantity: it.quantity,
+                            unitPrice: it.unitPrice,
+                            warrantyMonths: it.warrantyMonths,
+                            warrantyExpiry: it.warrantyExpiry
+                          }))
+                        : [
+                            {
+                              name: receipt.productName,
+                              quantity: receipt.quantity,
+                              unitPrice: receipt.unitPrice,
+                              warrantyMonths: receipt.warrantyMonths,
+                              warrantyExpiry: receipt.warrantyExpiry
+                            }
+                          ];
+                    printThermalReceipt(
+                      {
+                        invoiceId: receipt.id,
+                        date: receipt.date,
+                        customerName: receipt.customerName,
+                        customerPhone: modalPhone || receipt.customerPhone,
+                        paymentMode: receipt.paymentMode,
+                        totalAmount: receipt.totalPrice,
+                        paidAmount: receipt.paidAmount,
+                        paidMode: receipt.paidMode,
+                        balanceDue: receipt.balanceDue,
+                        items: itemsList
+                      },
+                      width,
+                      resolvedShop.upiId || shopUpiId,
+                      resolvedShop
+                    );
+                  }}
+                  className="bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-[#8AB4FF] border border-blue-200 dark:border-blue-500/40 font-bold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
                 >
-                  <Printer size={13} />
-                  <span>{width} Thermal</span>
+                  <Printer size={12} />
+                  <span>{width}</span>
                 </button>
               ))}
+
+              <button
+                type="button"
+                onClick={handlePrintA4}
+                className="bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-bold text-[11px] py-2 rounded-xl flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+              >
+                <Printer size={12} />
+                <span>Print PDF</span>
+              </button>
             </div>
           </div>
 
-          {copySuccessNotification && (
-            <div className="bg-emerald-50 dark:bg-emerald-500/15 border-2 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 p-3 rounded-xl text-[11px] leading-relaxed animate-fadeIn">
-              <strong>💡 Quick Tip:</strong> {copySuccessNotification}
+          {shareStatusNote && (
+            <div className="bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-800 dark:text-emerald-300 p-2.5 rounded-xl text-[11px] leading-relaxed">
+              {shareStatusNote}
             </div>
           )}
 
-          <div className="text-center pt-1">
+          {/* Optional Receipt Image Preview + Message Text Editor */}
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCardPreview((v) => !v)}
+              className="text-[11px] text-teal-700 dark:text-teal-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+            >
+              {showCardPreview ? <EyeOff size={12} /> : <Eye size={12} />}
+              <span>{showCardPreview ? 'Hide Receipt Preview' : 'Preview Bill Image'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAdvancedText((v) => !v)}
+              className="text-[10px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-mono cursor-pointer"
+            >
+              {showAdvancedText ? 'Hide Text Editor' : 'Edit Text'}
+            </button>
+          </div>
+
+          {showCardPreview && (
+            <div
+              ref={previewContainerRef}
+              className="overflow-hidden bg-[#F7F5F0] p-1.5 rounded-xl border border-slate-200 dark:border-slate-800"
+            >
+              <div
+                style={{
+                  width: '100%',
+                  height: `${previewHeight}px`,
+                  position: 'relative',
+                  overflow: 'hidden'
+                }}
+              >
+                <div
+                  ref={previewCardWrapRef}
+                  style={{
+                    width: '720px',
+                    transform: `scale(${previewScale})`,
+                    transformOrigin: 'top left'
+                  }}
+                >
+                  <BrandedReceiptCard
+                    id={`${captureId}-preview`}
+                    data={cardData}
+                    shopProfile={resolvedShop}
+                    brandingSettings={brandingSettings}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showAdvancedText && (
+            <textarea
+              value={customReceiptText}
+              onChange={(e) => setCustomReceiptText(e.target.value)}
+              rows={5}
+              className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 font-mono"
+            />
+          )}
+
+          <div className="text-center pt-0.5">
             <button
               type="button"
               onClick={onClose}
-              className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 underline font-medium transition-colors cursor-pointer"
+              className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 underline font-medium cursor-pointer"
             >
-              Close &amp; Skip Window
+              Close Window
             </button>
           </div>
         </div>
       </div>
 
-      {/* HIDDEN FULL-RES PNG INVOICE CAPTURE CANVAS (Matches POS Receipt Design) */}
-      <div
-        className="absolute top-0 left-0 -translate-x-full pointer-events-none"
-        style={{ width: '400px', zIndex: -9999 }}
-      >
-        <div
-          id={captureId}
-          className="bg-white text-[#111827] p-8 space-y-6 font-sans border border-gray-100"
-          style={{ width: '400px' }}
-        >
-          <div className="text-center pb-4 border-b-2 border-[#0B468C]">
-            <h2 className="text-[17px] font-extrabold text-[#0B468C] tracking-tight leading-tight uppercase">
-              {resolvedShop.shopName}
-            </h2>
-            {resolvedShop.tagline && (
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium tracking-wide mt-1">
-                {resolvedShop.tagline}
-              </p>
-            )}
-            {(resolvedShop.address || resolvedShop.phone) && (
-              <p className="text-[9px] text-slate-500 dark:text-slate-400 mt-1">
-                {[resolvedShop.address, resolvedShop.phone ? `Contact: ${resolvedShop.phone}` : '']
-                  .filter(Boolean)
-                  .join(' | ')}
-              </p>
-            )}
-            {resolvedShop.gstin && (
-              <p className="text-[8px] text-slate-500 dark:text-slate-400 font-mono mt-0.5">
-                GSTIN: {resolvedShop.gstin}
-              </p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 text-[10px] text-slate-500 dark:text-slate-400 bg-gray-50 p-3 rounded-lg border border-gray-100">
-            <div>
-              <span className="block font-bold uppercase text-slate-500 dark:text-slate-400 text-[8px] tracking-wider">
-                Billed To:
-              </span>
-              <span className="text-gray-900 font-semibold text-[11px] block mt-0.5">
-                {receipt.customerName}
-              </span>
-              {(modalPhone || receipt.customerPhone) && (
-                <span className="text-slate-500 dark:text-slate-400 font-mono mt-0.5 block">
-                  +91 {modalPhone || receipt.customerPhone}
-                </span>
-              )}
-            </div>
-            <div className="text-right">
-              <span className="block font-bold uppercase text-slate-500 dark:text-slate-400 text-[8px] tracking-wider">
-                Invoice Details:
-              </span>
-              <span className="text-gray-900 font-mono font-bold block mt-0.5">
-                #{receipt.id.toUpperCase().slice(0, 12)}
-              </span>
-              <span className="text-slate-500 dark:text-slate-400 text-[9px] font-mono block mt-0.5">
-                {receipt.date}
-              </span>
-            </div>
-          </div>
-
-          <div>
-            <table className="w-full text-[10px] text-left border-collapse">
-              <thead>
-                <tr className="bg-[#0B468C] text-slate-900 dark:text-white uppercase text-[8px] font-bold tracking-wider">
-                  <th className="py-2 px-3 text-left rounded-l-md">Item / Service</th>
-                  <th className="py-2 px-3 text-center w-12">Qty</th>
-                  <th className="py-2 px-3 text-right w-20">Price (Rs)</th>
-                  <th className="py-2 px-3 text-right rounded-r-md w-24">Total (Rs)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="border-b border-gray-100">
-                  <td className="py-3 px-3 font-semibold text-gray-800 text-[11px] leading-snug">
-                    {receipt.productName}
-                  </td>
-                  <td className="py-3 px-3 text-center text-gray-600 font-medium">
-                    {receipt.quantity}
-                  </td>
-                  <td className="py-3 px-3 text-right text-gray-600 font-mono">
-                    ₹{Math.round(receipt.unitPrice)}
-                  </td>
-                  <td className="py-3 px-3 text-right text-gray-900 font-bold font-mono">
-                    ₹{Math.round(receipt.totalPrice)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex justify-end pt-2">
-            <div className="w-48 space-y-1.5 border-t border-gray-100 pt-3 text-[10px]">
-              <div className="flex justify-between font-extrabold text-[#0B468C] text-[12px] border-t border-gray-200 pt-2">
-                <span>Grand Total:</span>
-                <span className="font-mono text-[13px]">₹{Math.round(receipt.totalPrice)}</span>
-              </div>
-              {typeof receipt.balanceDue === 'number' && receipt.balanceDue > 0 && (
-                <>
-                  <div className="flex justify-between text-emerald-700 font-semibold">
-                    <span>Paid / Jama:</span>
-                    <span className="font-mono">₹{Math.round(receipt.paidAmount || 0)}</span>
-                  </div>
-                  <div className="flex justify-between text-red-600 font-bold">
-                    <span>Udhaar Baaki:</span>
-                    <span className="font-mono">₹{Math.round(receipt.balanceDue)}</span>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          {receipt.notes && (
-            <div className="bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 text-[9px] text-gray-600">
-              <span className="font-bold text-gray-700">Note:</span> {receipt.notes}
-            </div>
-          )}
-
-          {resolvedShop.upiId && receiptQrDataUrl && (
-            <div className="border-t border-dashed border-gray-200 pt-4 text-center space-y-2">
-              <p className="text-[9px] font-bold text-[#0B468C] uppercase tracking-wider">
-                SCAN TO PAY (UPI)
-              </p>
-              <div className="inline-block p-1.5 bg-white border-2 border-gray-100 rounded-xl shadow-sm">
-                <img
-                  src={receiptQrDataUrl}
-                  alt="UPI QR Code"
-                  className="w-28 h-28 mx-auto animate-fadeIn"
-                />
-              </div>
-              <p className="text-[8px] text-slate-500 dark:text-slate-400 font-mono tracking-wide">
-                UPI ID: <span className="font-bold text-gray-800">{resolvedShop.upiId}</span>
-              </p>
-            </div>
-          )}
-
-          <div className="border-t border-gray-100 pt-4 text-center space-y-1 text-slate-500 dark:text-slate-400 text-[8px]">
-            <p className="text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider">
-              {resolvedShop.receiptFooter || 'Thank you for your business!'}
-            </p>
-            {resolvedShop.instagramHandle && (
-              <p className="text-pink-600 font-semibold">
-                Follow for New Offers &amp; Updates: Instagram {resolvedShop.instagramHandle}
-              </p>
-            )}
-            <p>Please show this bill for warranty claim.</p>
-            <p className="text-slate-500 dark:text-slate-400">{resolvedShop.shopName}</p>
-          </div>
-        </div>
-      </div>
+      {/* Off-screen Full-Resolution Branded Receipt Card (#shivaji-receipt-card) for html-to-image PNG Export */}
+      <BrandedReceiptCard
+        id={captureId}
+        data={cardData}
+        shopProfile={resolvedShop}
+        brandingSettings={brandingSettings}
+        offscreen
+      />
     </>
   );
 };

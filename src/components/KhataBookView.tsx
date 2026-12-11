@@ -3,9 +3,14 @@ import {
   KhataParty,
   KhataEntry,
   KhataPartyType,
-  KhataPaymentMode
+  KhataPaymentMode,
+  ShopProfile,
+  ShopBrandingSettings
 } from '../types';
 import { escapeHtml } from '../utils/security';
+import { BrandedReceiptCard, BrandedReceiptCardData } from './BrandedReceiptCard';
+import { buildWhatsAppTextUrl, shareElementAsWhatsAppImage } from '../utils/shareReceiptImage';
+import { openSafeUrl } from './AppDialogProvider';
 import {
   Search,
   UserPlus,
@@ -26,7 +31,8 @@ import {
   ChevronLeft,
   Settings2,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Image as ImageIcon
 } from 'lucide-react';
 
 interface KhataBookViewProps {
@@ -36,6 +42,8 @@ interface KhataBookViewProps {
   khataEntries: KhataEntry[];
   shopUpiId: string;
   shopName?: string;
+  shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
   onUpdateShopUpiId: (upiId: string) => void;
   onAddParty: (
     party: Omit<KhataParty, 'id' | 'createdAt' | 'updatedAt'>,
@@ -79,6 +87,8 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   khataEntries,
   shopUpiId,
   shopName = 'SHIVAJI MOBILE',
+  shopProfile,
+  brandingSettings,
   onUpdateShopUpiId,
   onAddParty,
   onUpdateParty,
@@ -87,7 +97,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   onDeleteEntry
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled'>('pending');
   const [typeFilter, setTypeFilter] = useState<'all' | KhataPartyType>('all');
   const [selectedPartyId, setSelectedPartyId] = useState<string | null>(null);
 
@@ -126,6 +136,8 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   const [showReminderModal, setShowReminderModal] = useState(false);
   const [reminderText, setReminderText] = useState('');
   const [copiedReminder, setCopiedReminder] = useState(false);
+  const [isSendingReminderImg, setIsSendingReminderImg] = useState(false);
+  const [reminderImgStatus, setReminderImgStatus] = useState('');
 
   // Inline delete confirmation state
   const [confirmDeletePartyId, setConfirmDeletePartyId] = useState<string | null>(null);
@@ -341,10 +353,17 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
       recordedBy: activeUserName
     });
 
+    const isFullySettled =
+      entryModalMode === 'payment' &&
+      activePartySummary.balance > 0 &&
+      activePartySummary.balance - amt <= 0.01;
+
     showFeedback(
-      entryModalMode === 'payment'
-        ? `₹${amt.toLocaleString('en-IN')} payment recorded (${entryMode}).`
-        : `₹${amt.toLocaleString('en-IN')} udhaar added.`
+      isFullySettled
+        ? `₹${amt.toLocaleString('en-IN')} received (${entryMode}) — Account settled & moved to Settled tab! Linked bills marked Paid.`
+        : entryModalMode === 'payment'
+          ? `₹${amt.toLocaleString('en-IN')} payment recorded (${entryMode}).`
+          : `₹${amt.toLocaleString('en-IN')} udhaar added.`
     );
     setEntryModalMode(null);
   };
@@ -608,20 +627,28 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               {/* Status rounded-full filter pills */}
               <div className="flex items-center gap-1">
-                {(['all', 'pending', 'settled'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className={`px-3 py-1 text-[11px] font-semibold rounded-full transition-all cursor-pointer capitalize border ${
-                      statusFilter === st
-                        ? 'theme-accent-btn border-transparent font-bold shadow-sm'
-                        : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-card-hover)]'
-                    }`}
-                  >
-                    {st === 'all' ? 'All' : st === 'pending' ? 'Pending' : 'Settled'}
-                  </button>
-                ))}
+                {(['pending', 'settled', 'all'] as const).map((st) => {
+                  const pillCount =
+                    st === 'pending'
+                      ? kpiStats.pendingPartiesCount
+                      : st === 'settled'
+                        ? partySummaries.length - kpiStats.pendingPartiesCount
+                        : partySummaries.length;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`px-3 py-1 text-[11px] font-semibold rounded-full transition-all cursor-pointer capitalize border tabular-nums ${
+                        statusFilter === st
+                          ? 'theme-accent-btn border-transparent font-bold shadow-sm'
+                          : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-card-hover)]'
+                      }`}
+                    >
+                      {st === 'all' ? 'All' : st === 'pending' ? 'Pending' : 'Settled'} ({pillCount})
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Party type segmented filter */}
@@ -643,18 +670,34 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
             {filteredParties.length === 0 ? (
               <div className="p-8 text-center space-y-2">
                 <Wallet size={28} className="mx-auto text-gray-600" />
-                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">No Khata accounts found</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Add a customer or dealer account to track udhaar and partial payments.
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {statusFilter === 'pending' && partySummaries.length > 0 && !searchQuery
+                    ? 'All Khata accounts are settled!'
+                    : 'No Khata accounts found'}
                 </p>
-                <button
-                  type="button"
-                  onClick={openNewPartyModal}
-                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-lg cursor-pointer"
-                >
-                  <Plus size={14} />
-                  <span>Add First Account</span>
-                </button>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {statusFilter === 'pending' && partySummaries.length > 0 && !searchQuery
+                    ? 'Zero pending udhaar right now. Switch to Settled tab to view cleared accounts.'
+                    : 'Add a customer or dealer account to track udhaar and partial payments.'}
+                </p>
+                {statusFilter === 'pending' && partySummaries.length > 0 && !searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('settled')}
+                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full theme-accent-btn text-xs font-bold cursor-pointer"
+                  >
+                    View Settled Accounts ({partySummaries.length - kpiStats.pendingPartiesCount})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={openNewPartyModal}
+                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-lg cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Add First Account</span>
+                  </button>
+                )}
               </div>
             ) : (
               filteredParties.map(({ party, balance, entryCount, isOverdue }) => {
@@ -1243,65 +1286,186 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
         </div>
       )}
 
-      {/* WHATSAPP REMINDER MODAL */}
-      {showReminderModal && activePartySummary && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <MessageCircle size={15} className="text-[#25D366]" />
-                <span>WhatsApp Payment Reminder</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowReminderModal(false)}
-                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-              >
-                <X size={16} />
-              </button>
+      {/* WHATSAPP REMINDER MODAL (DUAL SHARE: SEND AS TEXT | SEND AS IMAGE) */}
+      {showReminderModal && activePartySummary && (() => {
+        const recentUdhaar = activePartySummary.entries
+          .filter((e) => e.entryType === 'udhaar')
+          .slice(0, 6);
+        const khataItems =
+          recentUdhaar.length > 0
+            ? recentUdhaar.map((e) => ({
+                description: e.description || 'Udhaar / Credit Entry',
+                subtext: formatDateTime(e.date),
+                amount: e.amount
+              }))
+            : [
+                {
+                  description: 'Total Udhaar Account Balance',
+                  subtext: 'Khata Book Statement',
+                  amount: activePartySummary.totalUdhaar
+                }
+              ];
+
+        const khataCardData: BrandedReceiptCardData = {
+          documentType: 'KHATA STATEMENT',
+          referenceId: `KHATA-${activePartySummary.party.id.slice(-6).toUpperCase()}`,
+          date: new Date().toISOString(),
+          customerName: activePartySummary.party.name,
+          customerPhone: activePartySummary.party.phone,
+          statusLabel: activePartySummary.balance > 0 ? 'PAYMENT DUE' : 'SETTLED',
+          statusTone: activePartySummary.balance > 0 ? 'due' : 'paid',
+          paymentMode: 'Khata / Udhaar',
+          items: khataItems,
+          subtotal: activePartySummary.totalUdhaar,
+          totalPayable: activePartySummary.totalUdhaar,
+          paidAmount: activePartySummary.totalPaid,
+          balanceDue: Math.max(0, activePartySummary.balance),
+          warrantyNote: activePartySummary.party.dueDate
+            ? `Promised Due Date: ${activePartySummary.party.dueDate}`
+            : 'Please clear the pending balance at your earliest convenience.'
+        };
+
+        const handleSendKhataImage = async () => {
+          setIsSendingReminderImg(true);
+          setReminderImgStatus('');
+          try {
+            const res = await shareElementAsWhatsAppImage({
+              elementId: 'shivaji-receipt-card',
+              fileName: `Khata_${activePartySummary.party.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
+              phone: activePartySummary.party.phone,
+              text: reminderText,
+              title: `${shopName} — Khata Statement`
+            });
+            if (res.method === 'native-share') {
+              showFeedback('Khata statement image shared on WhatsApp!');
+            } else if (res.method === 'download-fallback') {
+              setReminderImgStatus(res.message);
+            }
+          } catch (err: any) {
+            showFeedback(err?.message || 'Could not generate Khata statement image.', 'error');
+          } finally {
+            setIsSendingReminderImg(false);
+          }
+        };
+
+        return (
+          <>
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
+              <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md shadow-2xl">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <MessageCircle size={15} className="text-[#25D366]" />
+                    <span>WhatsApp Payment Reminder</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReminderModal(false);
+                      setReminderImgStatus('');
+                    }}
+                    className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-slate-500 dark:text-slate-400">
+                      To:{' '}
+                      <span className="text-slate-900 dark:text-white font-semibold">
+                        {activePartySummary.party.name}
+                      </span>
+                      {activePartySummary.party.phone ? (
+                        <span className="font-mono text-slate-700 dark:text-slate-300">
+                          {' '}({activePartySummary.party.phone})
+                        </span>
+                      ) : (
+                        <span className="text-amber-700 dark:text-amber-400"> (Pick contact in WhatsApp)</span>
+                      )}
+                    </div>
+                    <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
+                      Due: ₹{Math.max(0, activePartySummary.balance).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  <textarea
+                    rows={6}
+                    value={reminderText}
+                    onChange={(e) => setReminderText(e.target.value)}
+                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs text-slate-800 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-[#25D366]"
+                  />
+
+                  {/* Dual Share Selector: Send as Text | Send as Image */}
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildWhatsAppTextUrl(activePartySummary.party.phone, reminderText);
+                        openSafeUrl(url);
+                      }}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold rounded-xl transition-colors cursor-pointer"
+                    >
+                      <MessageCircle size={14} className="text-[#25D366]" />
+                      <span>Send as Text</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSendingReminderImg}
+                      onClick={handleSendKhataImage}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] font-extrabold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <ImageIcon size={14} />
+                      <span>{isSendingReminderImg ? 'Rendering...' : 'Send as Image'}</span>
+                    </button>
+                  </div>
+
+                  {reminderImgStatus && (
+                    <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-800 dark:text-emerald-300 text-[11px]">
+                      {reminderImgStatus}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      onClick={handleCopyReminder}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-lg cursor-pointer"
+                    >
+                      {copiedReminder ? (
+                        <Check size={13} className="text-emerald-700 dark:text-emerald-400" />
+                      ) : (
+                        <Copy size={13} />
+                      )}
+                      <span>{copiedReminder ? 'Copied' : 'Copy Text'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReminderModal(false);
+                        setReminderImgStatus('');
+                      }}
+                      className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white underline cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <div className="p-4 space-y-3 text-xs">
-              <div className="text-slate-500 dark:text-slate-400">
-                Sending to <span className="text-slate-900 dark:text-white font-semibold">{activePartySummary.party.name}</span>
-                {activePartySummary.party.phone ? (
-                  <span className="font-mono text-slate-700 dark:text-slate-300"> ({activePartySummary.party.phone})</span>
-                ) : (
-                  <span className="text-amber-700 dark:text-amber-400"> (No mobile saved — WhatsApp will ask to pick contact)</span>
-                )}
-              </div>
-
-              <textarea
-                rows={7}
-                value={reminderText}
-                onChange={(e) => setReminderText(e.target.value)}
-                className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs text-slate-800 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-[#25D366]"
-              />
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleCopyReminder}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 rounded-lg cursor-pointer"
-                >
-                  {copiedReminder ? <Check size={14} className="text-emerald-700 dark:text-emerald-400" /> : <Copy size={14} />}
-                  <span>{copiedReminder ? 'Copied' : 'Copy Text'}</span>
-                </button>
-
-                <a
-                  href={whatsappHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 px-4 py-2 bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] font-bold rounded-lg transition-colors"
-                >
-                  <MessageCircle size={14} />
-                  <span>Open WhatsApp</span>
-                </a>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+            <BrandedReceiptCard
+              id="shivaji-receipt-card"
+              data={khataCardData}
+              shopProfile={shopProfile}
+              brandingSettings={brandingSettings}
+              offscreen
+            />
+          </>
+        );
+      })()}
     </div>
   );
 };

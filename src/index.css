@@ -84,8 +84,14 @@
 /* Base Layout & Strict Mobile Overflow Lock (360px safe) */
 html, body, #root {
   max-width: 100vw;
+  min-height: 100dvh;
   overflow-x: hidden;
+  overflow-x: clip;
   width: 100%;
+}
+
+button, a, [role="button"] {
+  touch-action: manipulation;
 }
 
 body {
@@ -276,9 +282,13 @@ header, main, nav {
 }
 
 /* High-performance mobile scrolling & inertia */
-.overflow-y-auto {
+.overflow-y-auto,
+.overflow-x-auto {
   -webkit-overflow-scrolling: touch;
   scroll-behavior: smooth;
+}
+.overflow-x-auto {
+  overscroll-behavior-x: contain;
 }
 
 /* Hide scrollbars for horizontal carousels */

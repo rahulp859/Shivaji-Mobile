@@ -34,7 +34,9 @@ export class DbRepository {
 
   static async getCategories(): Promise<Category[]> {
     await sqliteDb.init();
-    const rows = await sqliteDb.query<any>('SELECT * FROM categories ORDER BY created_at ASC');
+    const rows = await sqliteDb.query<any>(
+      'SELECT * FROM categories ORDER BY COALESCE(sort_order, 99) ASC, created_at ASC'
+    );
     if (rows.length === 0) {
       // Seed default categories
       for (const cat of DEFAULT_CATEGORIES) {
@@ -43,27 +45,49 @@ export class DbRepository {
       return DEFAULT_CATEGORIES;
     }
 
-    return rows.map((r) => ({
-      key: r.id,
-      name: r.name,
-      icon: r.icon || 'Layers',
-      gradientFrom: r.gradient_from || '#5B8DEF',
-      gradientTo: r.gradient_to || '#2DD4BF'
-    }));
+    return rows.map((r) => {
+      let subTags: string[] = [];
+      try {
+        if (r.sub_tags) {
+          const parsed = JSON.parse(r.sub_tags);
+          if (Array.isArray(parsed)) {
+            subTags = parsed.filter((t: any) => typeof t === 'string' && t.trim()).map((t: string) => t.trim());
+          }
+        }
+      } catch {
+        subTags = [];
+      }
+      return {
+        key: r.id,
+        name: r.name,
+        icon: r.icon || 'Layers',
+        gradientFrom: r.gradient_from || '#5B8DEF',
+        gradientTo: r.gradient_to || '#2DD4BF',
+        subTags,
+        isServiceOnly: Boolean(r.is_service_only),
+        sortOrder: typeof r.sort_order === 'number' ? r.sort_order : 99
+      };
+    });
   }
 
   static async saveCategory(cat: Category): Promise<void> {
     const now = new Date().toISOString();
+    const subTagsJson = JSON.stringify(Array.isArray(cat.subTags) ? cat.subTags : []);
+    const isServiceOnlyVal = cat.isServiceOnly ? 1 : 0;
+    const sortOrderVal = typeof cat.sortOrder === 'number' ? cat.sortOrder : 99;
     await sqliteDb.run(
-      `INSERT INTO categories (id, name, icon, gradient_from, gradient_to, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO categories (id, name, icon, gradient_from, gradient_to, sub_tags, is_service_only, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          icon = excluded.icon,
          gradient_from = excluded.gradient_from,
          gradient_to = excluded.gradient_to,
+         sub_tags = excluded.sub_tags,
+         is_service_only = excluded.is_service_only,
+         sort_order = excluded.sort_order,
          updated_at = excluded.updated_at;`,
-      [cat.key, cat.name, cat.icon, cat.gradientFrom, cat.gradientTo, now, now]
+      [cat.key, cat.name, cat.icon, cat.gradientFrom, cat.gradientTo, subTagsJson, isServiceOnlyVal, sortOrderVal, now, now]
     );
     await sqliteDb.persist();
   }
@@ -73,12 +97,28 @@ export class DbRepository {
     const existing = (await sqliteDb.query<any>('SELECT * FROM categories WHERE id = ?', [key]))[0];
     if (!existing) return;
 
+    const nextSubTags =
+      updates.subTags !== undefined
+        ? JSON.stringify(updates.subTags)
+        : (existing.sub_tags ?? '[]');
+    const nextIsServiceOnly =
+      updates.isServiceOnly !== undefined
+        ? (updates.isServiceOnly ? 1 : 0)
+        : (existing.is_service_only ?? 0);
+    const nextSortOrder =
+      updates.sortOrder !== undefined
+        ? updates.sortOrder
+        : (existing.sort_order ?? 99);
+
     await sqliteDb.run(
       `UPDATE categories SET 
          name = ?, 
          icon = ?, 
          gradient_from = ?, 
-         gradient_to = ?, 
+         gradient_to = ?,
+         sub_tags = ?,
+         is_service_only = ?,
+         sort_order = ?,
          updated_at = ? 
        WHERE id = ?`,
       [
@@ -86,6 +126,9 @@ export class DbRepository {
         updates.icon !== undefined ? updates.icon : existing.icon,
         updates.gradientFrom !== undefined ? updates.gradientFrom : existing.gradient_from,
         updates.gradientTo !== undefined ? updates.gradientTo : existing.gradient_to,
+        nextSubTags,
+        nextIsServiceOnly,
+        nextSortOrder,
         now,
         key
       ]
@@ -93,9 +136,9 @@ export class DbRepository {
     await sqliteDb.persist();
   }
 
-  static async deleteCategory(key: string): Promise<void> {
+  static async deleteCategory(key: string, moveTargetKey: string = 'other'): Promise<void> {
     await sqliteDb.transaction([
-      { sql: 'UPDATE products SET category_id = "other" WHERE category_id = ?', params: [key] },
+      { sql: 'UPDATE products SET category_id = ? WHERE category_id = ?', params: [moveTargetKey, key] },
       { sql: 'DELETE FROM categories WHERE id = ?', params: [key] }
     ]);
   }
@@ -139,6 +182,7 @@ export class DbRepository {
       boxCode: r.box_code || undefined,
       glassType: r.glass_type || undefined,
       compatibleModels: r.compatible_models || undefined,
+      subTag: r.sub_tag || undefined,
       lastUpdated: r.updated_at || r.created_at || new Date().toISOString()
     };
   }
@@ -154,9 +198,9 @@ export class DbRepository {
          id, name, sku, category_id, purchase_price, selling_price,
          stock_quantity, minimum_stock, min_sell_price, description, warranty_months,
          defective_quantity, is_folder, brand, primary_model,
-         compatibility, variants, box_code, glass_type, compatible_models,
+         compatibility, variants, box_code, glass_type, compatible_models, sub_tag,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          sku = excluded.sku,
@@ -177,6 +221,7 @@ export class DbRepository {
          box_code = excluded.box_code,
          glass_type = excluded.glass_type,
          compatible_models = excluded.compatible_models,
+         sub_tag = excluded.sub_tag,
          updated_at = excluded.updated_at;`,
       [
         prod.id,
@@ -199,6 +244,7 @@ export class DbRepository {
         prod.boxCode || '',
         prod.glassType || '',
         prod.compatibleModels || '',
+        prod.subTag || '',
         now,
         now
       ]
@@ -227,19 +273,20 @@ export class DbRepository {
     const box_code = updates.boxCode !== undefined ? updates.boxCode : (existing.box_code || '');
     const glass_type = updates.glassType !== undefined ? updates.glassType : (existing.glass_type || '');
     const compatible_models = updates.compatibleModels !== undefined ? updates.compatibleModels : (existing.compatible_models || '');
+    const sub_tag = updates.subTag !== undefined ? (updates.subTag || '') : (existing.sub_tag || '');
 
     await sqliteDb.run(
       `UPDATE products SET
          name = ?, sku = ?, category_id = ?, purchase_price = ?, selling_price = ?,
          stock_quantity = ?, min_sell_price = ?, warranty_months = ?, defective_quantity = ?,
          is_folder = ?, brand = ?, primary_model = ?, compatibility = ?,
-         variants = ?, box_code = ?, glass_type = ?, compatible_models = ?, updated_at = ?
+         variants = ?, box_code = ?, glass_type = ?, compatible_models = ?, sub_tag = ?, updated_at = ?
        WHERE id = ?`,
       [
         name, sku, category_id, purchase_price, selling_price,
         stock_quantity, min_sell_price, warranty_months, defective_quantity,
         is_folder, brand, primary_model, compatibility,
-        variants, box_code, glass_type, compatible_models, now, id
+        variants, box_code, glass_type, compatible_models, sub_tag, now, id
       ]
     );
   }
@@ -262,7 +309,7 @@ export class DbRepository {
     const salesRows = await sqliteDb.query<any>(`
       SELECT s.id, s.invoice_number, s.customer_name, s.customer_mobile, s.payment_method,
              s.sale_date, s.notes, s.warranty_expiry, s.frp_record_id,
-             si.product_id, si.product_name, si.category_id, si.quantity, si.selling_price
+             si.product_id, si.product_name, si.category_id, si.quantity, si.selling_price, si.warranty_months
       FROM sales s
       JOIN sale_items si ON s.id = si.sale_id
       ORDER BY s.sale_date DESC;
@@ -292,6 +339,7 @@ export class DbRepository {
         paymentMode: r.payment_method || 'Cash',
         customerName: r.customer_name || '',
         customerPhone: r.customer_mobile || '',
+        warrantyMonths: r.warranty_months ? Number(r.warranty_months) : undefined,
         warrantyExpiry: r.warranty_expiry || undefined,
         frpRecordId: r.frp_record_id || undefined
       });
@@ -385,21 +433,32 @@ export class DbRepository {
           tx.unitPrice,
           0,
           subtotal,
-          0,
-          tx.categoryKey === 'repairing' ? 1 : 0
+          tx.warrantyMonths || 0,
+          tx.categoryKey === 'repairing' || tx.categoryKey === 'software_frp' ? 1 : 0
         ]
       }
     ];
 
     if (adjustStock) {
-      // 3. Deduct stock quantity for non-repairing products
-      ops.push({
-        sql: `UPDATE products SET 
-                stock_quantity = MAX(0, stock_quantity - ?),
-                updated_at = ?
-              WHERE id = ?`,
-        params: [tx.quantity, now, tx.productId]
-      });
+      // 3. Deduct stock quantity (and increment defective_quantity for warranty replacement claims)
+      if (tx.type === 'warranty_claim') {
+        ops.push({
+          sql: `UPDATE products SET 
+                  stock_quantity = MAX(0, stock_quantity - ?),
+                  defective_quantity = COALESCE(defective_quantity, 0) + ?,
+                  updated_at = ?
+                WHERE id = ?`,
+          params: [tx.quantity, tx.quantity, now, tx.productId]
+        });
+      } else {
+        ops.push({
+          sql: `UPDATE products SET 
+                  stock_quantity = MAX(0, stock_quantity - ?),
+                  updated_at = ?
+                WHERE id = ?`,
+          params: [tx.quantity, now, tx.productId]
+        });
+      }
     }
 
     // 4. Record into ledger
@@ -595,6 +654,12 @@ export class DbRepository {
       const imei2 = decryptSensitiveField(r.imei2_encrypted);
       const docPhoto = r.document_photo_encrypted ? decryptSensitiveField(r.document_photo_encrypted) : '';
 
+      const fileUrl = r.file_url || '';
+      const slipDriveUrl = r.slip_drive_url || '';
+      const docDriveUrl = r.doc_drive_url || '';
+      const sheetUrl = r.sheet_url || '';
+      const resolvedPhotoUrl = docDriveUrl || fileUrl || slipDriveUrl || docPhoto || undefined;
+
       return {
         id: r.id,
         tokenNo: r.token_no,
@@ -606,7 +671,14 @@ export class DbRepository {
         customerAddress: r.customer_address || '',
         idProofType: r.id_proof_type || 'Aadhaar Card',
         idProofNumber: r.id_proof_number || '',
-        customerPhotoUrl: docPhoto || undefined,
+        customerPhotoUrl: resolvedPhotoUrl,
+        fileUrl: fileUrl || slipDriveUrl || docDriveUrl || undefined,
+        slipDriveUrl: slipDriveUrl || undefined,
+        docDriveUrl: docDriveUrl || undefined,
+        sheetUrl: sheetUrl || undefined,
+        driveSyncStatus: (r.drive_sync_status || undefined) as FrpRecord['driveSyncStatus'],
+        driveSyncError: r.drive_sync_error || undefined,
+        driveFileName: r.drive_file_name || undefined,
         shopName: r.shop_name || '',
         shopkeeperName: r.shopkeeper_name || '',
         shopkeeperMobile: r.shopkeeper_mobile || '',
@@ -635,20 +707,35 @@ export class DbRepository {
     const encAadhaar = encryptSensitiveField(record.customerAadhar);
     const encImei1 = encryptSensitiveField(record.imei1);
     const encImei2 = encryptSensitiveField(record.imei2);
-    const encDocPhoto = record.customerPhotoUrl ? encryptSensitiveField(record.customerPhotoUrl) : '';
+    const safeSlipDriveUrl =
+      record.slipDriveUrl && /^https?:\/\//i.test(record.slipDriveUrl) ? record.slipDriveUrl : '';
+    const safeDocDriveUrl =
+      record.docDriveUrl && /^https?:\/\//i.test(record.docDriveUrl) ? record.docDriveUrl : '';
+    const safeFileUrl =
+      record.fileUrl && /^https?:\/\//i.test(record.fileUrl)
+        ? record.fileUrl
+        : safeSlipDriveUrl || safeDocDriveUrl;
+    // Once Drive URL exists, store only lightweight HTTPS URL (never keep heavy base64 in SQLite)
+    const photoToStore =
+      safeDocDriveUrl ||
+      safeFileUrl ||
+      (record.customerPhotoUrl && /^https?:\/\//i.test(record.customerPhotoUrl)
+        ? record.customerPhotoUrl
+        : '');
+    const encDocPhoto = photoToStore ? encryptSensitiveField(photoToStore) : '';
 
     const ops = [
       {
         sql: `INSERT INTO frp_records (
                 id, token_no, date, customer_type, customer_name, customer_mobile,
                 customer_aadhaar_encrypted, customer_address, id_proof_type, id_proof_number,
-                document_photo_encrypted,
+                document_photo_encrypted, file_url, slip_drive_url, doc_drive_url, sheet_url, drive_sync_status, drive_sync_error, drive_file_name,
                 shop_name, shopkeeper_name, shopkeeper_mobile, mobile_brand, model_name,
                 baseband_version, android_version, imei1_encrypted, imei2_encrypted,
                 serial_number, bill_status, work_type, service_charge, payment_mode,
                 service_status, technician_notes, declaration_accepted, verified_by,
                 created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 customer_type = excluded.customer_type,
                 customer_name = excluded.customer_name,
@@ -658,6 +745,13 @@ export class DbRepository {
                 id_proof_type = excluded.id_proof_type,
                 id_proof_number = excluded.id_proof_number,
                 document_photo_encrypted = excluded.document_photo_encrypted,
+                file_url = excluded.file_url,
+                slip_drive_url = excluded.slip_drive_url,
+                doc_drive_url = excluded.doc_drive_url,
+                sheet_url = excluded.sheet_url,
+                drive_sync_status = excluded.drive_sync_status,
+                drive_sync_error = excluded.drive_sync_error,
+                drive_file_name = excluded.drive_file_name,
                 shop_name = excluded.shop_name,
                 shopkeeper_name = excluded.shopkeeper_name,
                 shopkeeper_mobile = excluded.shopkeeper_mobile,
@@ -689,6 +783,13 @@ export class DbRepository {
           record.idProofType || 'Aadhaar Card',
           record.idProofNumber || '',
           encDocPhoto,
+          safeFileUrl,
+          safeSlipDriveUrl,
+          safeDocDriveUrl,
+          record.sheetUrl || '',
+          record.driveSyncStatus || '',
+          record.driveSyncError || '',
+          record.driveFileName || '',
           record.shopName || '',
           record.shopkeeperName || '',
           record.shopkeeperMobile || '',
@@ -1383,10 +1484,17 @@ export class DbRepository {
     const rows = await sqliteDb.query<any>('SELECT * FROM repair_jobs ORDER BY created_at DESC');
     return rows.map((r) => {
       let accessories: string[] = [];
+      let partsUsed: RepairJob['partsUsed'] = [];
       try {
         if (r.accessories_json) {
           const parsed = JSON.parse(r.accessories_json);
           if (Array.isArray(parsed)) accessories = parsed;
+        }
+      } catch {}
+      try {
+        if (r.parts_used_json) {
+          const parsed = JSON.parse(r.parts_used_json);
+          if (Array.isArray(parsed)) partsUsed = parsed;
         }
       } catch {}
       return {
@@ -1400,6 +1508,9 @@ export class DbRepository {
         passcodeNote: r.passcode_note || '',
         problemDescription: r.problem_description || '',
         accessoriesReceived: accessories,
+        partsUsed,
+        linkedFrpRecordId: r.linked_frp_record_id || '',
+        linkedFrpTokenNo: r.linked_frp_token_no || '',
         estimatedCost: Number(r.estimated_cost) || 0,
         advancePaid: Number(r.advance_paid) || 0,
         advanceMode: (r.advance_mode || 'Cash') as RepairJob['advanceMode'],
@@ -1420,15 +1531,17 @@ export class DbRepository {
     const now = job.updatedAt || new Date().toISOString();
     const createdAt = job.createdAt || now;
     const accessoriesStr = JSON.stringify((job.accessoriesReceived || []).slice(0, 10));
+    const partsStr = JSON.stringify((job.partsUsed || []).slice(0, 25));
 
     await sqliteDb.run(
       `INSERT INTO repair_jobs (
          id, job_token, customer_name, customer_phone, device_brand, device_model,
          imei_or_serial, passcode_note, problem_description, accessories_json,
+         parts_used_json, linked_frp_record_id, linked_frp_token_no,
          estimated_cost, advance_paid, advance_mode, final_cost, status,
          technician_name, technician_notes, expected_delivery_date, delivered_at,
          billed_tx_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          customer_name = excluded.customer_name,
          customer_phone = excluded.customer_phone,
@@ -1438,6 +1551,9 @@ export class DbRepository {
          passcode_note = excluded.passcode_note,
          problem_description = excluded.problem_description,
          accessories_json = excluded.accessories_json,
+         parts_used_json = excluded.parts_used_json,
+         linked_frp_record_id = excluded.linked_frp_record_id,
+         linked_frp_token_no = excluded.linked_frp_token_no,
          estimated_cost = excluded.estimated_cost,
          advance_paid = excluded.advance_paid,
          advance_mode = excluded.advance_mode,
@@ -1460,6 +1576,9 @@ export class DbRepository {
         job.passcodeNote || '',
         job.problemDescription || '',
         accessoriesStr,
+        partsStr,
+        job.linkedFrpRecordId || '',
+        job.linkedFrpTokenNo || '',
         Number(job.estimatedCost) || 0,
         Number(job.advancePaid) || 0,
         job.advanceMode || 'Cash',

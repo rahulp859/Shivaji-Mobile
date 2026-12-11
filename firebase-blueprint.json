@@ -28,7 +28,14 @@
         "customerAddress": { "type": "string" },
         "idProofType": { "type": "string" },
         "idProofNumber": { "type": "string" },
-        "customerPhotoUrl": { "type": "string", "description": "Compressed JPEG data URL of customer ID / ownership document photo" },
+        "customerPhotoUrl": { "type": "string", "maxLength": 600, "description": "Lightweight Google Drive HTTPS image URL for customer ID / ownership proof (no base64 stored in Firestore)" },
+        "fileUrl": { "type": "string", "maxLength": 600, "description": "Google Drive HTTPS URL of the uploaded JPEG ID proof or slip" },
+        "slipDriveUrl": { "type": "string", "maxLength": 600, "description": "Google Drive HTTPS URL of the signed Legal Undertaking Slip JPEG" },
+        "docDriveUrl": { "type": "string", "maxLength": 600, "description": "Google Drive HTTPS URL of the uploaded ID / Box Document JPEG" },
+        "sheetUrl": { "type": "string", "maxLength": 600, "description": "Google Sheet URL for Shivaji_Mobile_FRP_Register" },
+        "driveSyncStatus": { "type": "string", "enum": ["synced", "pending", "failed"], "description": "Sync status of Google Drive JPEG & Google Sheet row upload" },
+        "driveSyncError": { "type": "string", "maxLength": 300, "description": "Exact error message if Google Drive or Sheet sync failed" },
+        "driveFileName": { "type": "string", "maxLength": 180, "description": "Uploaded JPEG filename in Google Drive (FRP_<CustomerName>_<MobileNumber>.jpg)" },
         "shopName": { "type": "string" },
         "shopkeeperName": { "type": "string" },
         "shopkeeperMobile": { "type": "string" },
@@ -68,6 +75,9 @@
         "boxCode": { "type": "string", "maxLength": 40, "description": "Rack or box locator code (e.g. TG-01)" },
         "glassType": { "type": "string", "maxLength": 80, "description": "Tempered glass quality or finish type" },
         "compatibleModels": { "type": "string", "maxLength": 2000, "description": "Comma-separated universal compatible mobile models" },
+        "subTag": { "type": "string", "maxLength": 80, "description": "Optional sub-tag or product type within category" },
+        "warrantyMonths": { "type": "number", "description": "Optional store warranty period in months (0, 1, 3, 6, 12)" },
+        "defectiveQuantity": { "type": "number", "description": "Defective / supplier claim unit counter" },
         "lastUpdated": { "type": "string" },
         "userId": { "type": "string" }
       },
@@ -87,13 +97,15 @@
         "unitPrice": { "type": "number" },
         "customerName": { "type": "string" },
         "customerPhone": { "type": "string" },
+        "warrantyMonths": { "type": "number" },
+        "warrantyExpiry": { "type": "string" },
         "userId": { "type": "string" }
       },
       "required": ["productId", "quantity", "unitPrice", "type"]
     },
     "Category": {
       "title": "Category",
-      "description": "Product categories",
+      "description": "Product categories with editable sub-tags and service-only mode",
       "type": "object",
       "properties": {
         "key": { "type": "string" },
@@ -101,6 +113,9 @@
         "icon": { "type": "string" },
         "gradientFrom": { "type": "string" },
         "gradientTo": { "type": "string" },
+        "subTags": { "type": "array", "description": "Editable sub-tags/types for filtering and item tagging" },
+        "isServiceOnly": { "type": "boolean", "description": "True for service-only categories with zero stock deduction" },
+        "sortOrder": { "type": "number", "description": "Display sort order for category grid" },
         "userId": { "type": "string" }
       },
       "required": ["key", "name"]
@@ -200,6 +215,9 @@
         "passcodeNote": { "type": "string", "maxLength": 80 },
         "problemDescription": { "type": "string", "maxLength": 500 },
         "accessoriesReceived": { "type": "array" },
+        "partsUsed": { "type": "array" },
+        "linkedFrpRecordId": { "type": "string", "maxLength": 100 },
+        "linkedFrpTokenNo": { "type": "string", "maxLength": 64 },
         "estimatedCost": { "type": "number" },
         "advancePaid": { "type": "number" },
         "advanceMode": { "type": "string", "enum": ["Cash", "UPI", "Card", "Bank Transfer"] },
@@ -234,6 +252,21 @@
         "userId": { "type": "string", "maxLength": 128 }
       },
       "required": ["shopName", "userId"]
+    },
+    "ShopBrandingSettings": {
+      "title": "ShopBrandingSettings",
+      "description": "Owner bill & receipt branding settings including optional custom shop logo, uploaded UPI QR image, and authorized signature name",
+      "type": "object",
+      "properties": {
+        "customLogoDataUrl": { "type": "string", "maxLength": 180000 },
+        "upiQrImageDataUrl": { "type": "string", "maxLength": 260000 },
+        "authorizedSignatureName": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "shopId": { "type": "string", "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 254 }
+      },
+      "required": ["authorizedSignatureName", "shopId", "userId"]
     }
   },
   "firestore": {
@@ -279,7 +312,11 @@
     },
     "/shop_profiles/{profileId}": {
       "schema": "#/entities/ShopProfile",
-      "description": "Shop branding, address, GSTIN, UPI ID, and receipt footer"
+      "description": "Shop branding, address, contact, GSTIN, UPI ID, and receipt footer"
+    },
+    "/shop_settings/{settingId}": {
+      "schema": "#/entities/ShopBrandingSettings",
+      "description": "Owner bill branding assets (custom logo, uploaded UPI QR image, and authorized signature name)"
     }
   }
 }

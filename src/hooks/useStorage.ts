@@ -13,6 +13,8 @@ import {
   RepairJob,
   ShopProfile,
   DEFAULT_SHOP_PROFILE,
+  ShopBrandingSettings,
+  DEFAULT_SHOP_BRANDING,
   ZeroTrustRole
 } from '../types';
 import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
@@ -28,8 +30,134 @@ import {
 import { DbRepository, AutoBackupConfig } from '../services/dbRepository';
 import { sqliteDb, DatabaseStats } from '../services/sqliteDb';
 import { maskImei } from '../utils/security';
+import {
+  buildFrpDriveFileName,
+  flushFrpDriveQueue,
+  getPendingFrpDriveJobs,
+  getPendingFrpPreviewMap,
+  isBase64ImageUrl,
+  isRemoteHttpUrl,
+  removeFrpDriveJob,
+  saveCachedFrpSheetUrl,
+  syncFrpRecordToDriveAndSheet
+} from '../services/frpDriveSync';
 
 export { cleanFirestoreData };
+
+const VALID_FRP_PAYMENT_MODES = new Set(['Cash', 'UPI', 'Card', 'Pending', 'Store Credit']);
+const VALID_FRP_STATUSES = new Set(['Completed', 'In-Progress', 'Suspicious / Rejected']);
+const VALID_FRP_DRIVE_STATUSES = new Set(['synced', 'pending', 'failed']);
+
+/**
+ * Strictly sanitizes frp_records payloads to match firestore.rules 1-to-1:
+ * - Zero base64 images ever written to Firestore (only lightweight HTTPS Drive fileUrl & sheetUrl).
+ * - Strict key allowlist and maxLength truncation so updates never fail schema validation.
+ */
+function stripBase64FromFrpPayload(data: Record<string, any>, fallbackDocId?: string): Record<string, any> {
+  const cleanStr = (val: unknown, maxLen: number, fallback = ''): string => {
+    const s = typeof val === 'string' ? val.trim() : val == null ? '' : String(val).trim();
+    const chosen = s.length > 0 ? s : fallback;
+    return chosen.length > maxLen ? chosen.slice(0, maxLen) : chosen;
+  };
+  const normalizeHttpsUrl = (val: unknown): string => {
+    if (typeof val !== 'string') return '';
+    const cleaned = val.replace(/[\r\n\t]+/g, '').trim();
+    if (!/^https:\/\/\S+$/i.test(cleaned)) return '';
+    return `https://${cleaned.slice(8)}`.slice(0, 600);
+  };
+
+  const customerType = data.customerType === 'other_shop' ? 'other_shop' : 'direct_customer';
+  const resolvedCustomerName = cleanStr(
+    data.customerName || data.shopkeeperName || data.shopName,
+    150,
+    customerType === 'other_shop' ? 'Shop Dealer' : 'Walk-in Customer'
+  );
+  const chargeNum = Number(data.charge);
+  const safeCharge = Number.isFinite(chargeNum)
+    ? Math.min(10000000, Math.max(0, chargeNum))
+    : 0;
+
+  const fallbackId = fallbackDocId
+    ? fallbackDocId.replace(new RegExp(`^${SHARED_SHOP_ID}_`), '')
+    : `frp_${Date.now()}`;
+
+  const sanitized: Record<string, any> = {
+    id: cleanStr(data.id, 100, fallbackId),
+    tokenNo: cleanStr(data.tokenNo, 64, `FRP-${Date.now()}`),
+    date: cleanStr(data.date, 64, new Date().toISOString()),
+    customerType,
+    customerName: resolvedCustomerName,
+    customerMobile: cleanStr(data.customerMobile, 40),
+    customerAadhar: cleanStr(data.customerAadhar, 128),
+    customerAddress: cleanStr(data.customerAddress, 400),
+    idProofType: cleanStr(
+      data.idProofType,
+      64,
+      customerType === 'other_shop' ? 'No ID (Shop Dealer)' : 'Aadhaar Card'
+    ),
+    idProofNumber: cleanStr(data.idProofNumber, 128),
+    shopName: cleanStr(data.shopName, 150),
+    shopkeeperName: cleanStr(data.shopkeeperName, 150),
+    shopkeeperMobile: cleanStr(data.shopkeeperMobile, 40),
+    mobileBrand: cleanStr(data.mobileBrand, 80, 'Mobile'),
+    modelName: cleanStr(data.modelName, 120, 'Device'),
+    basebandVersion: cleanStr(data.basebandVersion, 120),
+    androidVersion: cleanStr(data.androidVersion, 64),
+    imei1: cleanStr(data.imei1, 128),
+    imei2: cleanStr(data.imei2, 128),
+    serialNumber: cleanStr(data.serialNumber, 120),
+    billStatus: cleanStr(data.billStatus, 64, 'other'),
+    workType: cleanStr(data.workType, 120, 'FRP Unlock'),
+    charge: safeCharge,
+    paymentMode: VALID_FRP_PAYMENT_MODES.has(data.paymentMode) ? data.paymentMode : 'Cash',
+    status: VALID_FRP_STATUSES.has(data.status) ? data.status : 'Completed',
+    technicianNotes: cleanStr(data.technicianNotes, 1000),
+    declarationAccepted: Boolean(data.declarationAccepted),
+    verifiedBy: cleanStr(data.verifiedBy, 120, 'Counter')
+  };
+
+  if (data.createdBy) {
+    sanitized.createdBy = cleanStr(data.createdBy, 254);
+  }
+
+  const validSlipDriveUrl = normalizeHttpsUrl(data.slipDriveUrl);
+  const validDocDriveUrl = normalizeHttpsUrl(data.docDriveUrl);
+  const validFileUrl =
+    normalizeHttpsUrl(data.fileUrl) ||
+    validSlipDriveUrl ||
+    validDocDriveUrl ||
+    normalizeHttpsUrl(data.customerPhotoUrl);
+
+  if (validSlipDriveUrl) {
+    sanitized.slipDriveUrl = validSlipDriveUrl;
+  }
+  if (validDocDriveUrl) {
+    sanitized.docDriveUrl = validDocDriveUrl;
+  }
+  if (validFileUrl) {
+    sanitized.fileUrl = validFileUrl;
+    sanitized.customerPhotoUrl = validDocDriveUrl || validFileUrl;
+  }
+
+  const validSheetUrl = normalizeHttpsUrl(data.sheetUrl);
+  if (validSheetUrl) {
+    sanitized.sheetUrl = validSheetUrl;
+  }
+
+  if (typeof data.driveSyncStatus === 'string' && VALID_FRP_DRIVE_STATUSES.has(data.driveSyncStatus)) {
+    sanitized.driveSyncStatus = data.driveSyncStatus;
+  }
+
+  const cleanSyncError = cleanStr(data.driveSyncError, 300);
+  sanitized.driveSyncError = cleanSyncError;
+
+  const cleanDriveFileName = cleanStr(data.driveFileName, 180);
+  if (cleanDriveFileName) {
+    sanitized.driveFileName = cleanDriveFileName;
+  }
+
+  return sanitized;
+}
 
 // Synchronous dual-mirror helpers (localStorage + sessionStorage) for zero data loss on F5
 function mirrorLocalState(storageKey: string, data: unknown): void {
@@ -61,6 +189,35 @@ function readMirroredArray<T>(storageKey: string): T[] {
     } catch {}
   }
   return [];
+}
+
+function readMirroredShopBranding(): ShopBrandingSettings {
+  if (typeof window === 'undefined') return DEFAULT_SHOP_BRANDING;
+  const sources = [
+    () => window.localStorage?.getItem('shivaji_shop_branding_settings'),
+    () => window.sessionStorage?.getItem('session_mirror_shivaji_shop_branding_settings')
+  ];
+  for (const getRaw of sources) {
+    try {
+      const raw = getRaw();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            ...DEFAULT_SHOP_BRANDING,
+            customLogoDataUrl: typeof parsed.customLogoDataUrl === 'string' ? parsed.customLogoDataUrl : '',
+            upiQrImageDataUrl: typeof parsed.upiQrImageDataUrl === 'string' ? parsed.upiQrImageDataUrl : '',
+            authorizedSignatureName:
+              typeof parsed.authorizedSignatureName === 'string' && parsed.authorizedSignatureName.trim()
+                ? parsed.authorizedSignatureName.trim()
+                : DEFAULT_SHOP_BRANDING.authorizedSignatureName,
+            updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined
+          };
+        }
+      }
+    } catch {}
+  }
+  return DEFAULT_SHOP_BRANDING;
 }
 
 function readMirroredShopProfile(): ShopProfile {
@@ -171,7 +328,8 @@ export function useStorage(
   fbRepairJobs?: RepairJob[],
   fbShopProfile?: ShopProfile | null,
   fbCategoriesLoaded?: boolean,
-  authRole?: ZeroTrustRole | null
+  authRole?: ZeroTrustRole | null,
+  fbShopBranding?: ShopBrandingSettings | null
 ) {
   const user = typeof userParam === 'string' ? null : userParam;
   const getActiveCloudUser = () => {
@@ -195,27 +353,51 @@ export function useStorage(
   ): Promise<void> | null => {
     const cloudUser = getActiveCloudUser();
     if (!db || !cloudUser || !authRole) return null;
-    if (collectionName === 'shop_profiles' && isStaffRestricted) return null;
+    if ((collectionName === 'shop_profiles' || collectionName === 'shop_settings') && isStaffRestricted) return null;
     const fullDocId =
-      collectionName === 'shop_profiles'
+      collectionName === 'shop_profiles' || collectionName === 'shop_settings'
         ? SHARED_SHOP_ID
         : docId.startsWith(`${SHARED_SHOP_ID}_`)
           ? docId
           : `${SHARED_SHOP_ID}_${docId}`;
     const actorEmail = getActorEmail();
+    const stripUnsafeBase64Fields = (obj: Record<string, any>): Record<string, any> => {
+      const cleaned: Record<string, any> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (typeof v === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(v.trim())) {
+          cleaned[k] = '';
+        } else {
+          cleaned[k] = v;
+        }
+      }
+      return cleaned;
+    };
+    const safeData =
+      collectionName === 'frp_records'
+        ? stripBase64FromFrpPayload(data, docId)
+        : collectionName === 'shop_settings'
+          ? data
+          : stripUnsafeBase64Fields(data);
     const payload = cleanFirestoreData({
-      ...data,
+      ...safeData,
       shopId: SHARED_SHOP_ID,
       userId: cloudUser.uid,
-      createdBy: data.createdBy || actorEmail
+      createdBy: safeData.createdBy || actorEmail
     });
-    const writePromise = setDoc(doc(db, collectionName, fullDocId), payload, { merge: true });
+    // For frp_records, always write the complete sanitized schema without merge so legacy/unknown fields
+    // or legacy base64 customerPhotoUrl never linger on resource.data and trigger permission denials.
+    const writePromise =
+      collectionName === 'frp_records'
+        ? setDoc(doc(db, collectionName, fullDocId), payload)
+        : setDoc(doc(db, collectionName, fullDocId), payload, { merge: true });
     writePromise.catch((err) => {
       handleFirestoreError(err, opType, `${collectionName}/${fullDocId}`);
       onError?.(err);
     });
     return writePromise;
   };
+  const syncToFirestoreRef = useRef(syncToFirestore);
+  syncToFirestoreRef.current = syncToFirestore;
 
   const removeFromFirestore = (collectionName: string, docId: string): Promise<void> | null => {
     if (isStaffRestricted) return null;
@@ -239,25 +421,153 @@ export function useStorage(
     return deletePromise;
   };
 
-  const sanitizeCategoryForCloud = (cat: Category, uid: string) => ({
-    name: String(cat.name || 'Category').trim().slice(0, 100) || 'Category',
-    key: String(cat.key || '').trim().toLowerCase().slice(0, 80) || 'other',
-    icon: String(cat.icon || 'Layers').trim().slice(0, 60) || 'Layers',
-    gradientFrom: String(cat.gradientFrom || '#5B8DEF').trim().slice(0, 32) || '#5B8DEF',
-    gradientTo: String(cat.gradientTo || '#2DD4BF').trim().slice(0, 32) || '#2DD4BF',
-    shopId: SHARED_SHOP_ID,
-    userId: String(uid).slice(0, 128),
-    createdBy: String(cat.createdBy || getActorEmail()).slice(0, 254)
-  });
+  const LEGACY_CATEGORY_NAME_MAP: Record<string, { oldName: string; newName: string }> = {
+    folder: { oldName: 'folder', newName: 'Folder & Display' },
+    charger: { oldName: 'charger', newName: 'Charger & Cables' },
+    headphone: { oldName: 'headphone', newName: 'Bluetooth & Audio' },
+    cover: { oldName: 'cover', newName: 'Cover & Cases' },
+    other: { oldName: 'other', newName: 'Mobile Accessories' },
+    repairing: { oldName: 'repairing', newName: 'Repairing & Parts' }
+  };
 
-  const ensureDefaultCategories = (cats: Category[]): Category[] => {
-    const merged = [...cats];
-    DEFAULT_CATEGORIES.forEach(defaultCat => {
-      if (!merged.some(c => c.key === defaultCat.key)) {
-        merged.push(defaultCat);
+  const isDeprecatedSoftwareDup = (c: Category): boolean => {
+    if (!c?.key || c.key === 'software_frp') return false;
+    const k = c.key.toLowerCase().trim();
+    const n = (c.name || '').toLowerCase().trim();
+    return (
+      k === 'software' ||
+      k === 'frp' ||
+      k.startsWith('custom_software') ||
+      k.startsWith('software_') ||
+      n === 'software' ||
+      n === 'frp' ||
+      n === 'software & frp'
+    );
+  };
+
+  const isDeprecatedLegacyCategory = (c: Category): boolean => {
+    if (!c?.key) return false;
+    const k = c.key.toLowerCase().trim();
+    return k === 'cable' || isDeprecatedSoftwareDup(c);
+  };
+
+  const sanitizeCategoryForCloud = (cat: Category, uid: string) => {
+    const payload: Record<string, any> = {
+      name: String(cat.name || 'Category').trim().slice(0, 100) || 'Category',
+      key: String(cat.key || '').trim().toLowerCase().slice(0, 80) || 'other',
+      icon: String(cat.icon || 'Layers').trim().slice(0, 60) || 'Layers',
+      gradientFrom: String(cat.gradientFrom || '#5B8DEF').trim().slice(0, 32) || '#5B8DEF',
+      gradientTo: String(cat.gradientTo || '#2DD4BF').trim().slice(0, 32) || '#2DD4BF',
+      shopId: SHARED_SHOP_ID,
+      userId: String(uid).slice(0, 128),
+      createdBy: String(cat.createdBy || getActorEmail()).slice(0, 254)
+    };
+    if (Array.isArray(cat.subTags)) {
+      payload.subTags = cat.subTags
+        .map((t) => String(t).trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 40);
+    }
+    if (cat.isServiceOnly !== undefined) {
+      payload.isServiceOnly = Boolean(cat.isServiceOnly);
+    }
+    if (typeof cat.sortOrder === 'number' && Number.isFinite(cat.sortOrder)) {
+      payload.sortOrder = Math.round(cat.sortOrder);
+    }
+    return payload;
+  };
+
+  const ensureDefaultCategories = (cats: Category[], respectDeleted = false): Category[] => {
+    let deletedKeys = new Set<string>();
+    if (respectDeleted && typeof window !== 'undefined') {
+      try {
+        const rawDel = window.localStorage?.getItem('ap_deleted_category_keys');
+        if (rawDel) {
+          const parsed = JSON.parse(rawDel);
+          if (Array.isArray(parsed)) deletedKeys = new Set(parsed);
+        }
+      } catch {}
+    }
+
+    const defaultMap = new Map(DEFAULT_CATEGORIES.map((dc) => [dc.key, dc]));
+    const byKey = new Map<string, Category>();
+
+    cats.forEach((rawCat) => {
+      if (!rawCat?.key || !rawCat?.name) return;
+      if (isDeprecatedLegacyCategory(rawCat)) return;
+      if (respectDeleted && deletedKeys.has(rawCat.key)) return;
+
+      const def = defaultMap.get(rawCat.key);
+      const renameRule = LEGACY_CATEGORY_NAME_MAP[rawCat.key];
+      const nextName =
+        renameRule && rawCat.name.trim().toLowerCase() === renameRule.oldName
+          ? renameRule.newName
+          : rawCat.name;
+
+      // Seed default subTags only when missing (preserve empty array if Owner explicitly cleared tags, or seed defaults when undefined)
+      const nextSubTags =
+        Array.isArray(rawCat.subTags) && rawCat.subTags.length > 0
+          ? rawCat.subTags
+          : rawCat.subTags === undefined && def?.subTags
+          ? [...def.subTags]
+          : Array.isArray(rawCat.subTags)
+          ? rawCat.subTags
+          : [];
+
+      const nextIcon =
+        rawCat.key === 'other' && rawCat.icon === 'Layers' && def?.icon
+          ? def.icon
+          : rawCat.icon || def?.icon || 'Layers';
+
+      byKey.set(rawCat.key, {
+        ...rawCat,
+        name: nextName,
+        icon: nextIcon,
+        subTags: nextSubTags,
+        isServiceOnly:
+          rawCat.isServiceOnly !== undefined
+            ? rawCat.isServiceOnly
+            : Boolean(def?.isServiceOnly),
+        sortOrder:
+          typeof rawCat.sortOrder === 'number' && rawCat.sortOrder !== 99
+            ? rawCat.sortOrder
+            : def?.sortOrder ?? 99
+      });
+    });
+
+    DEFAULT_CATEGORIES.forEach((defaultCat) => {
+      if (!byKey.has(defaultCat.key) && !(respectDeleted && deletedKeys.has(defaultCat.key))) {
+        byKey.set(defaultCat.key, { ...defaultCat, subTags: [...(defaultCat.subTags || [])] });
       }
     });
-    return merged;
+
+    return Array.from(byKey.values()).sort((a, b) => {
+      const sa = typeof a.sortOrder === 'number' ? a.sortOrder : 99;
+      const sb = typeof b.sortOrder === 'number' ? b.sortOrder : 99;
+      if (sa !== sb) return sa - sb;
+      return a.name.localeCompare(b.name);
+    });
+  };
+
+  const areCategoryListsEqual = (a: Category[], b: Category[]): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const ca = a[i];
+      const cb = b[i];
+      if (
+        ca.key !== cb.key ||
+        ca.name !== cb.name ||
+        ca.icon !== cb.icon ||
+        ca.gradientFrom !== cb.gradientFrom ||
+        ca.gradientTo !== cb.gradientTo ||
+        Boolean(ca.isServiceOnly) !== Boolean(cb.isServiceOnly) ||
+        (ca.sortOrder ?? 99) !== (cb.sortOrder ?? 99) ||
+        JSON.stringify(ca.subTags || []) !== JSON.stringify(cb.subTags || [])
+      ) {
+        return false;
+      }
+    }
+    return true;
   };
 
   // 1. Core States (lazily seeded from localStorage/sessionStorage mirror so F5 never flashes empty or loses offline writes)
@@ -273,10 +583,18 @@ export function useStorage(
     } catch {}
     return DEFAULT_CATEGORIES;
   });
+  const categoriesRef = useRef<Category[]>(categories);
+  categoriesRef.current = categories;
+  const cleanedLegacyCategoryKeysRef = useRef<Set<string>>(new Set());
+  const everSeenCloudCatKeysRef = useRef<Set<string>>(new Set());
   const [products, setProducts] = useState<Product[]>(() => readMirroredArray<Product>('accessories_products'));
   const [transactions, setTransactions] = useState<Transaction[]>(() => readMirroredArray<Transaction>('accessories_transactions'));
   // FRP records contain sensitive Aadhaar/IMEI and stay encrypted in SQLite + Firestore only (NEVER localStorage)
   const [frpRecords, setFrpRecords] = useState<FrpRecord[]>([]);
+  const frpRecordsRef = useRef<FrpRecord[]>(frpRecords);
+  frpRecordsRef.current = frpRecords;
+  const [pendingFrpDriveCount, setPendingFrpDriveCount] = useState<number>(0);
+  const [pendingFrpPreviews, setPendingFrpPreviews] = useState<Record<string, string>>({});
   const [khataParties, setKhataParties] = useState<KhataParty[]>(() => readMirroredArray<KhataParty>('accessories_khata_parties'));
   const [khataEntries, setKhataEntries] = useState<KhataEntry[]>(() => readMirroredArray<KhataEntry>('accessories_khata_entries'));
   const [shopExpenses, setShopExpenses] = useState<ShopExpense[]>(() => readMirroredArray<ShopExpense>('accessories_shop_expenses'));
@@ -284,6 +602,9 @@ export function useStorage(
   const [repairJobs, setRepairJobs] = useState<RepairJob[]>(() => readMirroredArray<RepairJob>('accessories_repair_jobs'));
   const [shopProfile, setShopProfileState] = useState<ShopProfile>(() => readMirroredShopProfile());
   const [shopUpiId, setShopUpiIdState] = useState<string>(() => readMirroredShopProfile().upiId || '');
+  const [brandingSettings, setBrandingSettingsState] = useState<ShopBrandingSettings>(() =>
+    readMirroredShopBranding()
+  );
   const [isDbInitialized, setIsDbInitialized] = useState<boolean>(false);
 
   // 2. Database Stats & Snapshots
@@ -614,7 +935,12 @@ export function useStorage(
           frpRecords.forEach((frp) => {
             ops.push({
               ref: doc(db, 'frp_records', `${SHARED_SHOP_ID}_${frp.id}`),
-              data: cleanFirestoreData({ ...frp, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: frp.createdBy || actorEmail })
+              data: cleanFirestoreData({
+                ...stripBase64FromFrpPayload(frp, frp.id),
+                shopId: SHARED_SHOP_ID,
+                userId: user.uid,
+                createdBy: frp.createdBy || actorEmail
+              })
             });
           });
           khataParties.forEach((party) => {
@@ -719,19 +1045,69 @@ export function useStorage(
 
     // 1. Merge all saved Firestore categories with local & default categories so custom categories never vanish on reload
     if (cloudCats.length > 0) {
+      const currentCloudKeys = new Set(
+        cloudCats
+          .filter((fc) => fc?.key && fc?.name && !isDeprecatedLegacyCategory(fc))
+          .map((fc) => fc.key)
+      );
+      const remotelyDeletedKeys: string[] = [];
+      everSeenCloudCatKeysRef.current.forEach((prevKey) => {
+        if (!currentCloudKeys.has(prevKey)) {
+          remotelyDeletedKeys.push(prevKey);
+        }
+      });
+      currentCloudKeys.forEach((k) => everSeenCloudCatKeysRef.current.add(k));
+      remotelyDeletedKeys.forEach((rk) => {
+        everSeenCloudCatKeysRef.current.delete(rk);
+        deletedKeys.add(rk);
+      });
+      if (remotelyDeletedKeys.length > 0) {
+        try {
+          window.localStorage.setItem('ap_deleted_category_keys', JSON.stringify(Array.from(deletedKeys)));
+        } catch {}
+        remotelyDeletedKeys.forEach((rk) => DbRepository.deleteCategory(rk, 'other').catch(console.error));
+      }
+
       const catsToSaveLocally: Category[] = [];
       setCategories((prev) => {
         let changed = false;
-        const nextCategories = [...prev];
+        let nextCategories = [...prev];
+
+        if (remotelyDeletedKeys.length > 0) {
+          const beforeLen = nextCategories.length;
+          nextCategories = nextCategories.filter((c) => !remotelyDeletedKeys.includes(c.key));
+          if (nextCategories.length !== beforeLen) changed = true;
+        }
 
         cloudCats.forEach((fc) => {
-          if (!fc?.key || !fc?.name || deletedKeys.has(fc.key)) return;
+          if (!fc?.key || !fc?.name || deletedKeys.has(fc.key) || isDeprecatedLegacyCategory(fc)) return;
+          const def = DEFAULT_CATEGORIES.find((d) => d.key === fc.key);
+          const renameRule = LEGACY_CATEGORY_NAME_MAP[fc.key];
+          const normalizedName =
+            renameRule && fc.name.trim().toLowerCase() === renameRule.oldName
+              ? renameRule.newName
+              : fc.name;
+          const normalizedIcon =
+            fc.key === 'other' && fc.icon === 'Layers' && def?.icon
+              ? def.icon
+              : fc.icon || def?.icon || 'Layers';
+          const normalizedSortOrder =
+            typeof fc.sortOrder === 'number' && fc.sortOrder !== 99
+              ? fc.sortOrder
+              : def?.sortOrder ?? 99;
           const cleanCloudCat: Category = {
             key: fc.key,
-            name: fc.name,
-            icon: fc.icon || 'Layers',
-            gradientFrom: fc.gradientFrom || '#5B8DEF',
-            gradientTo: fc.gradientTo || '#2DD4BF',
+            name: normalizedName,
+            icon: normalizedIcon,
+            gradientFrom: fc.gradientFrom || def?.gradientFrom || '#5B8DEF',
+            gradientTo: fc.gradientTo || def?.gradientTo || '#2DD4BF',
+            subTags: Array.isArray(fc.subTags)
+              ? fc.subTags.filter((t: any) => typeof t === 'string' && t.trim()).map((t: string) => t.trim())
+              : def?.subTags
+              ? [...def.subTags]
+              : [],
+            isServiceOnly: fc.isServiceOnly !== undefined ? Boolean(fc.isServiceOnly) : Boolean(def?.isServiceOnly),
+            sortOrder: normalizedSortOrder,
             userId: fc.userId || cloudUser.uid
           };
           const existingIdx = nextCategories.findIndex((lc) => lc.key === fc.key);
@@ -741,11 +1117,16 @@ export function useStorage(
             changed = true;
           } else {
             const existing = nextCategories[existingIdx];
+            const prevTags = JSON.stringify(existing.subTags || []);
+            const nextTags = JSON.stringify(cleanCloudCat.subTags || []);
             if (
               existing.name !== cleanCloudCat.name ||
               existing.icon !== cleanCloudCat.icon ||
               existing.gradientFrom !== cleanCloudCat.gradientFrom ||
-              existing.gradientTo !== cleanCloudCat.gradientTo
+              existing.gradientTo !== cleanCloudCat.gradientTo ||
+              prevTags !== nextTags ||
+              Boolean(existing.isServiceOnly) !== Boolean(cleanCloudCat.isServiceOnly) ||
+              (existing.sortOrder ?? 99) !== (cleanCloudCat.sortOrder ?? 99)
             ) {
               nextCategories[existingIdx] = cleanCloudCat;
               catsToSaveLocally.push(cleanCloudCat);
@@ -755,7 +1136,8 @@ export function useStorage(
         });
 
         if (!changed) return prev;
-        const finalCats = ensureDefaultCategories(nextCategories);
+        const finalCats = ensureDefaultCategories(nextCategories, true);
+        if (areCategoryListsEqual(prev, finalCats)) return prev;
         try {
           window.localStorage.setItem('accessories_categories', JSON.stringify(finalCats));
         } catch {}
@@ -765,11 +1147,20 @@ export function useStorage(
       catsToSaveLocally.forEach((c) => DbRepository.saveCategory(c).catch(console.error));
     }
 
-    // 2. Backfill any local categories (Owner-only) missing from Firestore
+    // 2. Backfill any local categories (Owner-only) missing from Firestore & clean deprecated duplicates
     if (isDbInitialized && !isStaffRestricted) {
       const cloudKeySet = new Set(cloudCats.map((c) => c.key));
-      categories.forEach((localCat) => {
-        if (!localCat?.key || !localCat?.name || deletedKeys.has(localCat.key)) return;
+      // Clean up legacy 'cable' or duplicate 'software' categories from Firestore once migrated
+      cloudCats.forEach((fc) => {
+        if (isDeprecatedLegacyCategory(fc) && !cleanedLegacyCategoryKeysRef.current.has(fc.key)) {
+          cleanedLegacyCategoryKeysRef.current.add(fc.key);
+          removeFromFirestore('categories', fc.key);
+          DbRepository.deleteCategory(fc.key, fc.key === 'cable' ? 'charger' : 'software_frp').catch(console.error);
+        }
+      });
+
+      categoriesRef.current.forEach((localCat) => {
+        if (!localCat?.key || !localCat?.name || deletedKeys.has(localCat.key) || isDeprecatedLegacyCategory(localCat)) return;
         const syncTag = `${SHARED_SHOP_ID}:${localCat.key}`;
         if (!cloudKeySet.has(localCat.key) && !syncedCategoryKeysRef.current.has(syncTag)) {
           syncedCategoryKeysRef.current.add(syncTag);
@@ -794,7 +1185,7 @@ export function useStorage(
     user?.uid,
     categoriesCloudLoaded,
     isDbInitialized,
-    categories,
+    isStaffRestricted,
     fbCategories
   ]);
 
@@ -852,6 +1243,28 @@ export function useStorage(
         DbRepository.setShopProfile(mergedCloudProfile).catch(console.error);
       }
     }
+
+    if (fbShopBranding) {
+      const mergedCloudBranding: ShopBrandingSettings = {
+        customLogoDataUrl: (fbShopBranding.customLogoDataUrl || '').trim(),
+        upiQrImageDataUrl: (fbShopBranding.upiQrImageDataUrl || '').trim(),
+        authorizedSignatureName:
+          (fbShopBranding.authorizedSignatureName || '').trim() ||
+          DEFAULT_SHOP_BRANDING.authorizedSignatureName,
+        updatedAt: fbShopBranding.updatedAt,
+        shopId: SHARED_SHOP_ID,
+        createdBy: fbShopBranding.createdBy
+      };
+      const isBrandingDifferent =
+        mergedCloudBranding.customLogoDataUrl !== brandingSettings.customLogoDataUrl ||
+        mergedCloudBranding.upiQrImageDataUrl !== brandingSettings.upiQrImageDataUrl ||
+        mergedCloudBranding.authorizedSignatureName !== brandingSettings.authorizedSignatureName;
+
+      if (isBrandingDifferent) {
+        setBrandingSettingsState(mergedCloudBranding);
+        mirrorLocalState('shivaji_shop_branding_settings', mergedCloudBranding);
+      }
+    }
   }, [
     isCloudAuthenticated,
     user?.uid,
@@ -860,6 +1273,7 @@ export function useStorage(
     khataParties.length,
     khataEntries.length,
     fbShopProfile,
+    fbShopBranding,
     shopExpenses.length,
     gallaClosings.length,
     repairJobs.length,
@@ -907,6 +1321,9 @@ export function useStorage(
     }
     if (prod.compatibleModels && prod.compatibleModels.trim()) {
       payload.compatibleModels = prod.compatibleModels.trim().slice(0, 2000);
+    }
+    if (prod.subTag && prod.subTag.trim()) {
+      payload.subTag = prod.subTag.trim().slice(0, 80);
     }
     if (Array.isArray(prod.compatibility) && prod.compatibility.length > 0) {
       payload.compatibility = prod.compatibility.map((c) => String(c).trim()).filter(Boolean).slice(0, 100);
@@ -1182,12 +1599,117 @@ export function useStorage(
   // ACTIONS: CATEGORIES
   // =========================================================================
 
+  // Safe Non-Destructive 9-Category Migration (Cable -> Charger & Cables [Data Cable], duplicate Software -> Software & FRP)
+  const categoryMigrationDoneRef = useRef(false);
+  useEffect(() => {
+    if (!isDbInitialized || categoryMigrationDoneRef.current) return;
+
+    const needsProductMigration = products.some((p) => {
+      const ck = (p.categoryKey || '').toLowerCase();
+      return (
+        ck === 'cable' ||
+        ck === 'software' ||
+        ck === 'frp' ||
+        ck.startsWith('custom_software')
+      );
+    });
+
+    const needsCategoryMigration =
+      categories.some((c) => isDeprecatedLegacyCategory(c)) ||
+      categories.some((c) => {
+        const r = LEGACY_CATEGORY_NAME_MAP[c.key];
+        return r && c.name.trim().toLowerCase() === r.oldName;
+      }) ||
+      !categories.some((c) => c.key === 'battery') ||
+      !categories.some((c) => c.key === 'software_frp') ||
+      categories.some((c) => {
+        const def = DEFAULT_CATEGORIES.find((d) => d.key === c.key);
+        return def && (def.subTags?.length || 0) > 0 && c.subTags === undefined;
+      });
+
+    if (!needsProductMigration && !needsCategoryMigration) {
+      categoryMigrationDoneRef.current = true;
+      return;
+    }
+
+    categoryMigrationDoneRef.current = true;
+    const nowIso = new Date().toISOString();
+    const migratedProducts: Product[] = [];
+
+    if (needsProductMigration) {
+      products.forEach((p) => {
+        const ck = (p.categoryKey || '').toLowerCase();
+        if (ck === 'cable') {
+          migratedProducts.push({
+            ...p,
+            categoryKey: 'charger',
+            subTag: p.subTag?.trim() ? p.subTag : 'Data Cable',
+            lastUpdated: nowIso
+          });
+        } else if (ck === 'software' || ck === 'frp' || ck.startsWith('custom_software')) {
+          migratedProducts.push({
+            ...p,
+            categoryKey: 'software_frp',
+            lastUpdated: nowIso
+          });
+        }
+      });
+
+      const migratedById = new Map(migratedProducts.map((mp) => [mp.id, mp]));
+      setProducts((prev) => {
+        const next = prev.map((p) => migratedById.get(p.id) || p);
+        mirrorLocalState('accessories_products', next);
+        return next;
+      });
+
+      migratedProducts.forEach((mp) => {
+        DbRepository.saveProduct(mp).catch(console.error);
+        if (!isStaffRestricted) {
+          writeProductToFirestore(mp, OperationType.UPDATE);
+        }
+      });
+    }
+
+    const removedLegacyKeys = categories
+      .filter((c) => isDeprecatedLegacyCategory(c))
+      .map((c) => c.key);
+
+    const normalizedCategories = ensureDefaultCategories(categories, true);
+    setCategories((prev) =>
+      areCategoryListsEqual(prev, normalizedCategories) ? prev : normalizedCategories
+    );
+    mirrorLocalState('accessories_categories', normalizedCategories);
+
+    normalizedCategories.forEach((cat) => {
+      DbRepository.saveCategory(cat).catch(console.error);
+      if (!isStaffRestricted) {
+        const cloudUser = getActiveCloudUser();
+        if (cloudUser && db) {
+          syncToFirestore(
+            'categories',
+            cat.key,
+            sanitizeCategoryForCloud(cat, cloudUser.uid),
+            OperationType.UPDATE
+          );
+        }
+      }
+    });
+
+    removedLegacyKeys.forEach((oldKey) => {
+      DbRepository.deleteCategory(oldKey, oldKey === 'cable' ? 'charger' : 'software_frp').catch(console.error);
+      if (!isStaffRestricted) {
+        removeFromFirestore('categories', oldKey);
+      }
+    });
+  }, [isDbInitialized, products, categories, isStaffRestricted]);
+
   const addNewCategory = async (
     name: string,
     icon: string,
     gradientFrom: string,
     gradientTo: string,
-    onCloudError?: (errorMessage: string) => void
+    onCloudError?: (errorMessage: string) => void,
+    options?: { subTags?: string[]; isServiceOnly?: boolean }
   ): Promise<{ category: Category; cloudSynced: boolean; queuedOffline: boolean; cloudError?: string } | null> => {
     const trimmed = name.trim().slice(0, 100);
     if (!trimmed) return null;
@@ -1204,12 +1726,18 @@ export function useStorage(
     }
 
     const cloudUser = getActiveCloudUser();
+    const maxSort = categories.reduce((m, c) => Math.max(m, typeof c.sortOrder === 'number' ? c.sortOrder : 10), 10);
     const newCat: Category = {
       key,
       name: trimmed,
       icon: (icon || 'Layers').slice(0, 60),
       gradientFrom: (gradientFrom || '#5B8DEF').slice(0, 32),
       gradientTo: (gradientTo || '#2DD4BF').slice(0, 32),
+      subTags: Array.isArray(options?.subTags)
+        ? options!.subTags.map((t) => t.trim()).filter(Boolean).slice(0, 40)
+        : [],
+      isServiceOnly: Boolean(options?.isServiceOnly),
+      sortOrder: maxSort + 1,
       shopId: SHARED_SHOP_ID,
       createdBy: getActorEmail(),
       ...(cloudUser ? { userId: cloudUser.uid } : {})
@@ -1246,8 +1774,6 @@ export function useStorage(
       const payload = sanitizeCategoryForCloud(newCat, cloudUser.uid);
       syncedCategoryKeysRef.current.add(`${SHARED_SHOP_ID}:${newCat.key}`);
 
-      // Non-blocking syncToFirestore: persistentLocalCache writes to IndexedDB immediately
-      // even when offline and automatically syncs to Cloud Firestore when internet reconnects.
       const writePromise = syncToFirestore('categories', newCat.key, payload, OperationType.CREATE, (err) => {
         syncedCategoryKeysRef.current.delete(`${SHARED_SHOP_ID}:${newCat.key}`);
         const errMsg = err?.message || err?.code || 'Unable to save category to Firestore.';
@@ -1297,7 +1823,15 @@ export function useStorage(
           name: (updatedFields.name !== undefined ? updatedFields.name : existing.name).trim().slice(0, 100),
           icon: (updatedFields.icon !== undefined ? updatedFields.icon : existing.icon).slice(0, 60),
           gradientFrom: (updatedFields.gradientFrom !== undefined ? updatedFields.gradientFrom : existing.gradientFrom).slice(0, 32),
-          gradientTo: (updatedFields.gradientTo !== undefined ? updatedFields.gradientTo : existing.gradientTo).slice(0, 32)
+          gradientTo: (updatedFields.gradientTo !== undefined ? updatedFields.gradientTo : existing.gradientTo).slice(0, 32),
+          subTags:
+            updatedFields.subTags !== undefined
+              ? updatedFields.subTags.map((t) => String(t).trim()).filter(Boolean).slice(0, 40)
+              : existing.subTags || [],
+          isServiceOnly:
+            updatedFields.isServiceOnly !== undefined
+              ? Boolean(updatedFields.isServiceOnly)
+              : Boolean(existing.isServiceOnly)
         }
       : null;
 
@@ -1308,7 +1842,7 @@ export function useStorage(
     });
 
     try {
-      await DbRepository.updateCategory(key, updatedFields);
+      await DbRepository.updateCategory(key, finalCat || updatedFields);
     } catch (localErr) {
       console.error('Failed to update category locally in SQLite:', localErr);
     }
@@ -1352,8 +1886,13 @@ export function useStorage(
     return { cloudSynced, queuedOffline, cloudError };
   };
 
-  const deleteCategory = (key: string) => {
+  const deleteCategory = (key: string, moveTargetKey: string = 'other') => {
     if (isStaffRestricted) return;
+    const safeTarget =
+      moveTargetKey && moveTargetKey !== key && categories.some((c) => c.key === moveTargetKey)
+        ? moveTargetKey
+        : categories.find((c) => c.key !== key)?.key || 'other';
+
     try {
       const rawDel = window.localStorage.getItem('ap_deleted_category_keys');
       const parsed: string[] = rawDel ? JSON.parse(rawDel) : [];
@@ -1362,28 +1901,127 @@ export function useStorage(
       }
     } catch {}
 
+    const nowIso = new Date().toISOString();
     const affectedProducts = products
       .filter((p) => p.categoryKey === key)
-      .map((p) => ({ ...p, categoryKey: 'other', lastUpdated: new Date().toISOString() }));
+      .map((p) => ({ ...p, categoryKey: safeTarget, lastUpdated: nowIso }));
 
     setCategories((prev) => {
       const next = prev.filter((c) => c.key !== key);
       mirrorLocalState('accessories_categories', next);
       return next;
     });
-    setProducts((prevProducts) => {
-      const next = prevProducts.map((p) =>
-        p.categoryKey === key ? { ...p, categoryKey: 'other', lastUpdated: new Date().toISOString() } : p
-      );
-      mirrorLocalState('accessories_products', next);
-      return next;
-    });
+    if (affectedProducts.length > 0) {
+      setProducts((prevProducts) => {
+        const next = prevProducts.map((p) =>
+          p.categoryKey === key ? { ...p, categoryKey: safeTarget, lastUpdated: nowIso } : p
+        );
+        mirrorLocalState('accessories_products', next);
+        return next;
+      });
+    }
 
-    DbRepository.deleteCategory(key).catch(console.error);
+    DbRepository.deleteCategory(key, safeTarget).catch(console.error);
 
     syncedCategoryKeysRef.current.delete(`${SHARED_SHOP_ID}:${key}`);
     removeFromFirestore('categories', key);
     affectedProducts.forEach((p) => writeProductToFirestore(p, OperationType.UPDATE));
+  };
+
+  // =========================================================================
+  // ACTIONS: CATEGORY SUB-TAGS / TYPES (OWNER ONLY — AUTO-UPDATES PRODUCTS)
+  // =========================================================================
+
+  const addCategorySubTag = async (categoryKey: string, rawTag: string): Promise<boolean> => {
+    if (isStaffRestricted) return false;
+    const cleanTag = rawTag.trim().slice(0, 80);
+    if (!cleanTag) return false;
+    const cat = categories.find((c) => c.key === categoryKey);
+    if (!cat) return false;
+    const existingTags = Array.isArray(cat.subTags) ? cat.subTags : [];
+    if (existingTags.some((t) => t.toLowerCase() === cleanTag.toLowerCase())) {
+      return false;
+    }
+    const nextTags = [...existingTags, cleanTag].slice(0, 40);
+    await updateCategory(categoryKey, { subTags: nextTags });
+    return true;
+  };
+
+  const renameCategorySubTag = async (
+    categoryKey: string,
+    oldTag: string,
+    rawNewTag: string
+  ): Promise<number> => {
+    if (isStaffRestricted) return 0;
+    const cleanNew = rawNewTag.trim().slice(0, 80);
+    if (!cleanNew || oldTag === cleanNew) return 0;
+    const cat = categories.find((c) => c.key === categoryKey);
+    if (!cat) return 0;
+
+    const existingTags = Array.isArray(cat.subTags) ? cat.subTags : [];
+    const dedupedNextTags: string[] = [];
+    existingTags.forEach((t) => {
+      const candidate = t === oldTag ? cleanNew : t;
+      if (!dedupedNextTags.some((x) => x.toLowerCase() === candidate.toLowerCase())) {
+        dedupedNextTags.push(candidate);
+      }
+    });
+    if (!dedupedNextTags.some((x) => x.toLowerCase() === cleanNew.toLowerCase())) {
+      dedupedNextTags.push(cleanNew);
+    }
+
+    await updateCategory(categoryKey, { subTags: dedupedNextTags.slice(0, 40) });
+
+    const nowIso = new Date().toISOString();
+    const updatedProducts: Product[] = products
+      .filter((p) => p.categoryKey === categoryKey && (p.subTag || '').toLowerCase() === oldTag.toLowerCase())
+      .map((p) => ({ ...p, subTag: cleanNew, lastUpdated: nowIso }));
+
+    if (updatedProducts.length > 0) {
+      const updatedMap = new Map(updatedProducts.map((u) => [u.id, u]));
+      setProducts((prev) => {
+        const next = prev.map((p) => updatedMap.get(p.id) || p);
+        mirrorLocalState('accessories_products', next);
+        return next;
+      });
+      updatedProducts.forEach((up) => {
+        DbRepository.updateProductFields(up.id, { subTag: cleanNew }).catch(console.error);
+        writeProductToFirestore(up, OperationType.UPDATE);
+      });
+    }
+
+    return updatedProducts.length;
+  };
+
+  const deleteCategorySubTag = async (categoryKey: string, tagToRemove: string): Promise<number> => {
+    if (isStaffRestricted) return 0;
+    const cat = categories.find((c) => c.key === categoryKey);
+    if (!cat) return 0;
+
+    const nextTags = (cat.subTags || []).filter(
+      (t) => t.toLowerCase() !== tagToRemove.toLowerCase()
+    );
+    await updateCategory(categoryKey, { subTags: nextTags });
+
+    const nowIso = new Date().toISOString();
+    const clearedProducts: Product[] = products
+      .filter((p) => p.categoryKey === categoryKey && (p.subTag || '').toLowerCase() === tagToRemove.toLowerCase())
+      .map((p) => ({ ...p, subTag: '', lastUpdated: nowIso }));
+
+    if (clearedProducts.length > 0) {
+      const clearedMap = new Map(clearedProducts.map((c) => [c.id, c]));
+      setProducts((prev) => {
+        const next = prev.map((p) => clearedMap.get(p.id) || p);
+        mirrorLocalState('accessories_products', next);
+        return next;
+      });
+      clearedProducts.forEach((cp) => {
+        DbRepository.updateProductFields(cp.id, { subTag: '' }).catch(console.error);
+        writeProductToFirestore(cp, OperationType.UPDATE);
+      });
+    }
+
+    return clearedProducts.length;
   };
 
   // =========================================================================
@@ -1562,12 +2200,240 @@ export function useStorage(
   };
 
   // =========================================================================
-  // ACTIONS: FRP POLICE REGISTER (ENCRYPTED STORAGE)
+  // ACTIONS: FRP POLICE REGISTER (GOOGLE DRIVE + SHEET SYNC + OFFLINE QUEUE)
   // =========================================================================
+
+  const refreshFrpDriveQueueState = useCallback(async () => {
+    try {
+      const [jobs, previews] = await Promise.all([
+        getPendingFrpDriveJobs(),
+        getPendingFrpPreviewMap()
+      ]);
+      setPendingFrpDriveCount(jobs.length);
+      setPendingFrpPreviews(previews);
+    } catch {
+      // ignore IndexedDB read errors
+    }
+  }, []);
+
+  const applyFrpDriveSyncResult = useCallback(
+    (
+      recordId: string,
+      result: {
+        fileUrl?: string;
+        slipDriveUrl?: string;
+        docDriveUrl?: string;
+        sheetUrl?: string;
+        fileName: string;
+        mode?: 'cors' | 'no-cors';
+      }
+    ) => {
+      if (result.sheetUrl) {
+        saveCachedFrpSheetUrl(result.sheetUrl);
+      }
+
+      const currentItem = frpRecordsRef.current.find((item) => item.id === recordId);
+      if (!currentItem) {
+        refreshFrpDriveQueueState();
+        return;
+      }
+
+      const nextSlipDriveUrl = result.slipDriveUrl || currentItem.slipDriveUrl;
+      const nextDocDriveUrl = result.docDriveUrl || currentItem.docDriveUrl;
+      const nextFileUrl =
+        result.fileUrl || nextSlipDriveUrl || nextDocDriveUrl || currentItem.fileUrl;
+      const nextSheetUrl = result.sheetUrl || currentItem.sheetUrl;
+      // Clear any temporary local base64 photo once Drive URLs are returned
+      const nextPhotoUrl = nextDocDriveUrl || nextFileUrl
+        ? nextDocDriveUrl || nextFileUrl
+        : isRemoteHttpUrl(currentItem.customerPhotoUrl)
+          ? currentItem.customerPhotoUrl
+          : currentItem.customerPhotoUrl;
+
+      const updated: FrpRecord = {
+        ...currentItem,
+        fileUrl: nextFileUrl,
+        slipDriveUrl: nextSlipDriveUrl,
+        docDriveUrl: nextDocDriveUrl,
+        sheetUrl: nextSheetUrl,
+        customerPhotoUrl: nextPhotoUrl,
+        driveSyncStatus: 'synced',
+        driveSyncError: '',
+        driveFileName: result.fileName || currentItem.driveFileName
+      };
+
+      setFrpRecords((prev) =>
+        prev.map((item) => (item.id === recordId ? updated : item))
+      );
+      DbRepository.saveFrpRecord(updated, false).catch(console.error);
+      syncToFirestoreRef.current('frp_records', recordId, updated, OperationType.UPDATE);
+      refreshFrpDriveQueueState();
+    },
+    [refreshFrpDriveQueueState]
+  );
+
+  const applyFrpDriveSyncError = useCallback(
+    (recordId: string, errorMessage: string) => {
+      const cleanErr = String(errorMessage || 'Network/Apps Script error').trim().slice(0, 280);
+      const currentItem = frpRecordsRef.current.find((item) => item.id === recordId);
+      if (!currentItem) {
+        refreshFrpDriveQueueState();
+        return;
+      }
+
+      const updated: FrpRecord = {
+        ...currentItem,
+        driveSyncStatus: 'failed',
+        driveSyncError: cleanErr
+      };
+
+      setFrpRecords((prev) =>
+        prev.map((item) => (item.id === recordId ? updated : item))
+      );
+      DbRepository.saveFrpRecord(updated, false).catch(console.error);
+      syncToFirestoreRef.current('frp_records', recordId, updated, OperationType.UPDATE);
+      refreshFrpDriveQueueState();
+    },
+    [refreshFrpDriveQueueState]
+  );
+
+  const retryFrpDriveSync = useCallback(
+    async (
+      recordId?: string
+    ): Promise<{ syncedCount: number; remainingCount: number; lastError?: string }> => {
+      const flushResult = await flushFrpDriveQueue(
+        applyFrpDriveSyncResult,
+        recordId,
+        applyFrpDriveSyncError
+      );
+
+      // If a specific record was requested and wasn't in the IndexedDB queue, sync it fresh now
+      if (recordId && flushResult.syncedCount === 0 && !flushResult.lastError) {
+        const target = frpRecordsRef.current.find((r) => r.id === recordId);
+        if (target && target.driveSyncStatus !== 'synced') {
+          const localPreview = isBase64ImageUrl(target.customerPhotoUrl)
+            ? target.customerPhotoUrl
+            : pendingFrpPreviews[recordId];
+          const outcome = await syncFrpRecordToDriveAndSheet(
+            target,
+            { docBase64: localPreview },
+            target.verifiedBy || getActorEmail()
+          );
+          if (outcome.status === 'synced') {
+            applyFrpDriveSyncResult(recordId, {
+              fileUrl: outcome.fileUrl,
+              slipDriveUrl: outcome.slipDriveUrl,
+              docDriveUrl: outcome.docDriveUrl,
+              sheetUrl: outcome.sheetUrl,
+              fileName: outcome.fileName,
+              mode: outcome.mode
+            });
+            return { syncedCount: 1, remainingCount: Math.max(0, flushResult.remainingCount) };
+          }
+          if (outcome.status === 'failed') {
+            const errText = outcome.error || 'Sync failed';
+            applyFrpDriveSyncError(recordId, errText);
+            return {
+              syncedCount: 0,
+              remainingCount: Math.max(1, flushResult.remainingCount),
+              lastError: errText
+            };
+          }
+        }
+      }
+
+      await refreshFrpDriveQueueState();
+      return flushResult;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [applyFrpDriveSyncResult, applyFrpDriveSyncError, pendingFrpPreviews, refreshFrpDriveQueueState]
+  );
+
+  const uploadFrpSlipToDrive = useCallback(
+    async (
+      record: FrpRecord,
+      slipImageBase64?: string,
+      docImageBase64?: string
+    ): Promise<{
+      status: 'synced' | 'pending' | 'failed';
+      fileUrl?: string;
+      slipDriveUrl?: string;
+      docDriveUrl?: string;
+      sheetUrl?: string;
+      error?: string;
+    }> => {
+      const outcome = await syncFrpRecordToDriveAndSheet(
+        record,
+        {
+          slipBase64: slipImageBase64 || '',
+          docBase64: docImageBase64 || ''
+        },
+        record.verifiedBy || getActorEmail()
+      );
+      if (outcome.status === 'synced') {
+        applyFrpDriveSyncResult(record.id, {
+          fileUrl: outcome.fileUrl,
+          slipDriveUrl: outcome.slipDriveUrl,
+          docDriveUrl: outcome.docDriveUrl,
+          sheetUrl: outcome.sheetUrl,
+          fileName: outcome.fileName,
+          mode: outcome.mode
+        });
+      } else if (outcome.status === 'failed') {
+        applyFrpDriveSyncError(record.id, outcome.error || 'Sync failed');
+      } else {
+        await refreshFrpDriveQueueState();
+      }
+      return {
+        status: outcome.status,
+        fileUrl: outcome.fileUrl,
+        slipDriveUrl: outcome.slipDriveUrl,
+        docDriveUrl: outcome.docDriveUrl,
+        sheetUrl: outcome.sheetUrl,
+        error: outcome.error
+      };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [applyFrpDriveSyncResult, applyFrpDriveSyncError, refreshFrpDriveQueueState]
+  );
+
+  // Automatically hydrate offline Drive/Sheet queue and flush whenever internet reconnects
+  useEffect(() => {
+    if (!isDbInitialized) return;
+    let cancelled = false;
+
+    const runAutoFlush = async () => {
+      await refreshFrpDriveQueueState();
+      if (cancelled) return;
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        await flushFrpDriveQueue(applyFrpDriveSyncResult, undefined, applyFrpDriveSyncError);
+        if (!cancelled) {
+          await refreshFrpDriveQueueState();
+        }
+      }
+    };
+
+    runAutoFlush();
+
+    const handleBackOnline = () => {
+      flushFrpDriveQueue(applyFrpDriveSyncResult, undefined, applyFrpDriveSyncError).then(() => {
+        if (!cancelled) {
+          refreshFrpDriveQueueState();
+        }
+      });
+    };
+
+    window.addEventListener('online', handleBackOnline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', handleBackOnline);
+    };
+  }, [isDbInitialized, applyFrpDriveSyncResult, applyFrpDriveSyncError, refreshFrpDriveQueueState]);
 
   const addFrpRecord = (
     record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
-    addToLedger: boolean = true
+    addToLedger: boolean = true,
+    options?: { deferDriveSync?: boolean; docImageBase64?: string }
   ) => {
     const maxTokenNum = frpRecords.reduce((max, r) => {
       const m = (r.tokenNo || '').match(/(\d+)$/);
@@ -1576,20 +2442,64 @@ export function useStorage(
     }, 1000);
     const tokenNumber = maxTokenNum + 1;
     const actorEmail = getActorEmail();
+    const recordDate = record.date || new Date().toISOString();
+    const rawDocBase64 = isBase64ImageUrl(options?.docImageBase64)
+      ? options?.docImageBase64
+      : isBase64ImageUrl(record.customerPhotoUrl)
+        ? record.customerPhotoUrl
+        : undefined;
+    const driveFileName = buildFrpDriveFileName(
+      record.customerName,
+      record.customerMobile || record.shopkeeperMobile || '',
+      recordDate
+    );
+
     const newFrp: FrpRecord = {
       ...record,
       id: `frp_${Math.random().toString(36).substring(2, 9)}`,
       tokenNo: `FRP-${tokenNumber}`,
-      date: record.date || new Date().toISOString(),
+      date: recordDate,
+      driveSyncStatus: 'pending',
+      driveSyncError: undefined,
+      driveFileName,
       shopId: SHARED_SHOP_ID,
       createdBy: actorEmail
     };
 
     setFrpRecords((prev) => [newFrp, ...prev]);
 
-    // Save to SQLite with automatic field-level encryption for Aadhaar & IMEI
+    // Save lightweight record to SQLite (base64 is never persisted into Firestore or bloated in SQLite)
     DbRepository.saveFrpRecord(newFrp, addToLedger).catch(console.error);
     syncToFirestore('frp_records', newFrp.id, newFrp, OperationType.CREATE);
+
+    // Offload JPEG to Google Drive + append row to Shivaji_Mobile_FRP_Register Google Sheet in background
+    // (When deferDriveSync is true, FrpRegisterView captures Legal Undertaking Slip + attached ID doc and sends both in 1 POST)
+    if (!options?.deferDriveSync) {
+      syncFrpRecordToDriveAndSheet(
+        newFrp,
+        { slipBase64: '', docBase64: rawDocBase64 || '' },
+        newFrp.verifiedBy || actorEmail
+      )
+        .then((outcome) => {
+          if (outcome.status === 'synced') {
+            applyFrpDriveSyncResult(newFrp.id, {
+              fileUrl: outcome.fileUrl,
+              slipDriveUrl: outcome.slipDriveUrl,
+              docDriveUrl: outcome.docDriveUrl,
+              sheetUrl: outcome.sheetUrl,
+              fileName: outcome.fileName,
+              mode: outcome.mode
+            });
+          } else if (outcome.status === 'failed') {
+            applyFrpDriveSyncError(newFrp.id, outcome.error || 'Sync failed');
+          } else {
+            refreshFrpDriveQueueState();
+          }
+        })
+        .catch((err: any) => {
+          applyFrpDriveSyncError(newFrp.id, err?.message || 'Unexpected sync error');
+        });
+    }
 
     if (addToLedger && newFrp.charge > 0) {
       const displayCustomerName =
@@ -1644,15 +2554,36 @@ export function useStorage(
     return newFrp;
   };
 
-  const updateFrpRecord = (id: string, updates: Partial<FrpRecord>) => {
+  const updateFrpRecord = (
+    id: string,
+    updates: Partial<FrpRecord>,
+    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+  ) => {
     if (!id) return;
-    const existing = frpRecords.find((item) => item.id === id);
-    const updatedFrp: FrpRecord | null = existing ? { ...existing, ...updates } : null;
+    const existing = frpRecordsRef.current.find((item) => item.id === id) || frpRecords.find((item) => item.id === id);
+    const newDocBase64 = isBase64ImageUrl(options?.docImageBase64)
+      ? options?.docImageBase64
+      : isBase64ImageUrl(updates.customerPhotoUrl)
+        ? updates.customerPhotoUrl
+        : undefined;
+    const hasNewBase64Photo = Boolean(newDocBase64);
+    const nextUpdates: Partial<FrpRecord> = hasNewBase64Photo || options?.deferDriveSync
+      ? {
+          ...updates,
+          driveSyncStatus: 'pending',
+          driveFileName: buildFrpDriveFileName(
+            updates.customerName || existing?.customerName || 'Customer',
+            updates.customerMobile || existing?.customerMobile || '',
+            existing?.date
+          )
+        }
+      : updates;
+    const updatedFrp: FrpRecord | null = existing ? { ...existing, ...nextUpdates } : null;
 
     setFrpRecords((prev) =>
       prev.map((item) => {
         if (item.id === id) {
-          const updated = { ...item, ...updates };
+          const updated = { ...item, ...nextUpdates };
           DbRepository.saveFrpRecord(updated, false).catch(console.error);
           return updated;
         }
@@ -1679,9 +2610,38 @@ export function useStorage(
         mirrorLocalState('accessories_transactions', next);
         return next;
       });
+
+      if (!options?.deferDriveSync && newDocBase64) {
+        syncFrpRecordToDriveAndSheet(
+          updatedFrp,
+          { slipBase64: '', docBase64: newDocBase64 },
+          updatedFrp.verifiedBy || getActorEmail()
+        )
+          .then((outcome) => {
+            if (outcome.status === 'synced') {
+              applyFrpDriveSyncResult(id, {
+                fileUrl: outcome.fileUrl,
+                slipDriveUrl: outcome.slipDriveUrl,
+                docDriveUrl: outcome.docDriveUrl,
+                sheetUrl: outcome.sheetUrl,
+                fileName: outcome.fileName,
+                mode: outcome.mode
+              });
+            } else if (outcome.status === 'failed') {
+              applyFrpDriveSyncError(id, outcome.error || 'Sync failed');
+            } else {
+              refreshFrpDriveQueueState();
+            }
+          })
+          .catch((err: any) => {
+            applyFrpDriveSyncError(id, err?.message || 'Unexpected sync error');
+          });
+      }
     }
 
-    syncToFirestore('frp_records', id, updatedFrp || updates, OperationType.UPDATE);
+    if (updatedFrp) {
+      syncToFirestore('frp_records', id, updatedFrp, OperationType.UPDATE);
+    }
     refreshDbStats();
   };
 
@@ -1694,6 +2654,7 @@ export function useStorage(
       return next;
     });
 
+    removeFrpDriveJob(id).then(() => refreshFrpDriveQueueState()).catch(() => {});
     DbRepository.deleteFrpRecord(id).catch(console.error);
     removeFromFirestore('frp_records', id);
     removeFromFirestore('transactions', `tx_frp_${id}`);
@@ -1851,6 +2812,124 @@ export function useStorage(
     const matchedParty = khataParties.find((p) => p.id === newEntry.partyId);
     if (matchedParty) {
       syncToFirestore('khata_parties', matchedParty.id, { ...matchedParty, updatedAt: now }, OperationType.UPDATE);
+    }
+
+    // FIFO auto-settlement of linked credit bills (POS Products, FRP/Software, Repair Jobs)
+    if (newEntry.entryType === 'payment') {
+      const partyEntries = [
+        ...khataEntries.filter((e) => e.partyId === newEntry.partyId),
+        newEntry
+      ];
+      const udhaarList = partyEntries
+        .filter((e) => e.entryType === 'udhaar')
+        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      const totalUdhaar = udhaarList.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const totalPaid = partyEntries
+        .filter((e) => e.entryType === 'payment')
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const remainingBalance = Math.round((totalUdhaar - totalPaid) * 100) / 100;
+
+      const isUpfrontBillingJama = (newEntry.description || '').startsWith('Jama at Billing');
+
+      // Run FIFO bill settlement for Khata payments (or if the entire account is now <= ₹0)
+      if (!isUpfrontBillingJama || remainingBalance <= 0.01) {
+        const settledTxIds = new Set<string>();
+        let paidPool = totalPaid;
+        for (const u of udhaarList) {
+          const uAmt = Number(u.amount) || 0;
+          if (paidPool >= uAmt - 0.01) {
+            paidPool = Math.max(0, paidPool - uAmt);
+            if (u.referenceTxId) {
+              settledTxIds.add(u.referenceTxId);
+            }
+          } else {
+            break;
+          }
+        }
+        if (remainingBalance <= 0.01) {
+          udhaarList.forEach((u) => {
+            if (u.referenceTxId) settledTxIds.add(u.referenceTxId);
+          });
+        }
+
+        if (settledTxIds.size > 0) {
+          const resolvedMode = newEntry.paymentMode || 'Cash';
+          const settledModeLabel = `Paid via Khata (${resolvedMode})`.slice(0, 64);
+          const settledFrpIds = new Set<string>();
+          const updatedTxById = new Map<string, Transaction>();
+
+          transactions.forEach((tx) => {
+            if (!settledTxIds.has(tx.id)) return;
+            const rawMode = (tx.paymentMode || '').toLowerCase();
+            const isStillCredit =
+              !rawMode.includes('paid via khata') &&
+              (rawMode.includes('credit') ||
+                rawMode === 'pending' ||
+                rawMode.includes('udhaar') ||
+                rawMode.includes('udhar'));
+            if (!isStillCredit) return;
+
+            const settlementNote = `Settled via Khata (${resolvedMode})`;
+            const updatedNotes = tx.notes
+              ? tx.notes.includes('Settled via Khata')
+                ? tx.notes
+                : `${tx.notes} • ${settlementNote}`
+              : settlementNote;
+            const updatedTx: Transaction = {
+              ...tx,
+              paymentMode: settledModeLabel,
+              notes: updatedNotes.slice(0, 1000)
+            };
+            updatedTxById.set(tx.id, updatedTx);
+
+            const linkedFrpId =
+              tx.frpRecordId || (tx.id.startsWith('tx_frp_') ? tx.id.slice('tx_frp_'.length) : '');
+            if (linkedFrpId) {
+              settledFrpIds.add(linkedFrpId);
+            }
+          });
+
+          if (updatedTxById.size > 0) {
+            setTransactions((prev) => {
+              const next = prev.map((tx) => updatedTxById.get(tx.id) || tx);
+              mirrorLocalState('accessories_transactions', next);
+              return next;
+            });
+
+            updatedTxById.forEach((updatedTx) => {
+              DbRepository.recordSaleTransaction(updatedTx, undefined, false).catch(console.error);
+              syncToFirestore('transactions', updatedTx.id, updatedTx, OperationType.UPDATE);
+            });
+          }
+
+          if (settledFrpIds.size > 0) {
+            const frpResolvedMode: FrpRecord['paymentMode'] =
+              resolvedMode === 'Card'
+                ? 'Card'
+                : resolvedMode === 'UPI' || resolvedMode === 'Bank Transfer'
+                  ? 'UPI'
+                  : 'Cash';
+            const updatedFrpById = new Map<string, FrpRecord>();
+
+            frpRecords.forEach((frp) => {
+              if (!settledFrpIds.has(frp.id) || frp.paymentMode !== 'Pending') return;
+              updatedFrpById.set(frp.id, {
+                ...frp,
+                paymentMode: frpResolvedMode
+              });
+            });
+
+            if (updatedFrpById.size > 0) {
+              setFrpRecords((prev) => prev.map((frp) => updatedFrpById.get(frp.id) || frp));
+
+              updatedFrpById.forEach((updatedFrp) => {
+                DbRepository.saveFrpRecord(updatedFrp, false).catch(console.error);
+                syncToFirestore('frp_records', updatedFrp.id, updatedFrp, OperationType.UPDATE);
+              });
+            }
+          }
+        }
+      }
     }
 
     return newEntry;
@@ -2087,9 +3166,121 @@ export function useStorage(
     syncShopProfileToCloud(next);
   };
 
+  const updateBrandingSettings = (nextBranding: ShopBrandingSettings) => {
+    if (isStaffRestricted) return;
+    const cleaned: ShopBrandingSettings = {
+      customLogoDataUrl: (nextBranding.customLogoDataUrl || '').trim().slice(0, 180000),
+      upiQrImageDataUrl: (nextBranding.upiQrImageDataUrl || '').trim().slice(0, 260000),
+      authorizedSignatureName:
+        (nextBranding.authorizedSignatureName || '').trim().slice(0, 100) ||
+        DEFAULT_SHOP_BRANDING.authorizedSignatureName,
+      updatedAt: new Date().toISOString(),
+      shopId: SHARED_SHOP_ID,
+      createdBy: getActorEmail()
+    };
+    setBrandingSettingsState(cleaned);
+    mirrorLocalState('shivaji_shop_branding_settings', cleaned);
+    const cloudUser = getActiveCloudUser();
+    if (cloudUser && db) {
+      syncToFirestore(
+        'shop_settings',
+        SHARED_SHOP_ID,
+        {
+          customLogoDataUrl: cleaned.customLogoDataUrl,
+          upiQrImageDataUrl: cleaned.upiQrImageDataUrl,
+          authorizedSignatureName: cleaned.authorizedSignatureName,
+          updatedAt: cleaned.updatedAt,
+          shopId: SHARED_SHOP_ID,
+          createdBy: cleaned.createdBy
+        },
+        OperationType.WRITE
+      );
+    }
+  };
+
   // =========================================================================
   // ACTIONS: MOBILE REPAIR JOB CARDS
   // =========================================================================
+
+  const sanitizeJobParts = (parts?: RepairJob['partsUsed']): NonNullable<RepairJob['partsUsed']> => {
+    if (!Array.isArray(parts)) return [];
+    const merged = new Map<string, NonNullable<RepairJob['partsUsed']>[number]>();
+    parts.slice(0, 25).forEach((p) => {
+      if (!p || !p.productId) return;
+      const qty = Math.max(1, Math.round(Number(p.quantity) || 1));
+      const existing = merged.get(p.productId);
+      if (existing) {
+        existing.quantity += qty;
+      } else {
+        merged.set(p.productId, {
+          productId: String(p.productId).slice(0, 100),
+          productName: String(p.productName || 'Spare Part').trim().slice(0, 160),
+          categoryKey: String(p.categoryKey || 'other').slice(0, 80),
+          quantity: qty,
+          unitPrice: Math.max(0, Number(p.unitPrice) || 0),
+          costPrice: Math.max(0, Number(p.costPrice) || 0)
+        });
+      }
+    });
+    return Array.from(merged.values());
+  };
+
+  /**
+   * Computes net inventory quantity delta when RepairJob parts or status change.
+   * Positive delta => deduct from inventory stock.
+   * Negative delta => restore back to inventory stock (e.g. part removed or job Cancelled).
+   */
+  const applyRepairPartsStockDelta = (
+    prevParts: RepairJob['partsUsed'] | undefined,
+    prevStatus: RepairJob['status'] | null,
+    nextParts: RepairJob['partsUsed'] | undefined,
+    nextStatus: RepairJob['status'] | null
+  ) => {
+    const heldMap = (parts: RepairJob['partsUsed'] | undefined, status: RepairJob['status'] | null) => {
+      const m = new Map<string, number>();
+      if (!status || status === 'Cancelled' || !Array.isArray(parts)) return m;
+      parts.forEach((p) => {
+        if (!p?.productId) return;
+        const qty = Math.max(0, Math.round(Number(p.quantity) || 0));
+        if (qty > 0) m.set(p.productId, (m.get(p.productId) || 0) + qty);
+      });
+      return m;
+    };
+
+    const oldHeld = heldMap(prevParts, prevStatus);
+    const newHeld = heldMap(nextParts, nextStatus);
+    const allProductIds = new Set<string>([...oldHeld.keys(), ...newHeld.keys()]);
+
+    const deltaByProductId = new Map<string, number>();
+    allProductIds.forEach((pid) => {
+      const delta = (newHeld.get(pid) || 0) - (oldHeld.get(pid) || 0);
+      if (delta !== 0) deltaByProductId.set(pid, delta);
+    });
+
+    if (deltaByProductId.size === 0) return;
+
+    const updatedProductsMap = new Map<string, Product>();
+    products.forEach((p) => {
+      const delta = deltaByProductId.get(p.id);
+      if (!delta) return;
+      const nextQty = Math.max(0, (Number(p.quantity) || 0) - delta);
+      if (nextQty === p.quantity) return;
+      updatedProductsMap.set(p.id, { ...p, quantity: nextQty });
+    });
+
+    if (updatedProductsMap.size === 0) return;
+
+    setProducts((prev) => {
+      const next = prev.map((p) => updatedProductsMap.get(p.id) || p);
+      mirrorLocalState('accessories_products', next);
+      return next;
+    });
+
+    updatedProductsMap.forEach((updatedProd) => {
+      DbRepository.saveProduct(updatedProd).catch(console.error);
+      syncToFirestore('products', updatedProd.id, updatedProd, OperationType.UPDATE);
+    });
+  };
 
   const addRepairJob = (
     jobInput: Omit<RepairJob, 'id' | 'jobToken' | 'createdAt' | 'updatedAt'>
@@ -2101,6 +3292,8 @@ export function useStorage(
       return Math.max(max, isNaN(num) ? 1000 : num);
     }, 1000);
     const nextToken = `JOB-${maxTokenNum + 1}`;
+    const cleanParts = sanitizeJobParts(jobInput.partsUsed);
+    const nextStatus = jobInput.status || 'Pending';
 
     const newJob: RepairJob = {
       id: `job_${Math.random().toString(36).substring(2, 10)}`,
@@ -2113,11 +3306,14 @@ export function useStorage(
       passcodeNote: (jobInput.passcodeNote || '').trim().slice(0, 80),
       problemDescription: jobInput.problemDescription.trim().slice(0, 500),
       accessoriesReceived: (jobInput.accessoriesReceived || []).slice(0, 10),
+      partsUsed: cleanParts,
+      linkedFrpRecordId: (jobInput.linkedFrpRecordId || '').trim().slice(0, 100),
+      linkedFrpTokenNo: (jobInput.linkedFrpTokenNo || '').trim().slice(0, 64),
       estimatedCost: Math.max(0, Number(jobInput.estimatedCost) || 0),
       advancePaid: Math.max(0, Number(jobInput.advancePaid) || 0),
       advanceMode: jobInput.advanceMode || 'Cash',
       finalCost: Math.max(0, Number(jobInput.finalCost) || Number(jobInput.estimatedCost) || 0),
-      status: jobInput.status || 'Pending',
+      status: nextStatus,
       technicianName: (jobInput.technicianName || '').trim().slice(0, 120),
       technicianNotes: (jobInput.technicianNotes || '').trim().slice(0, 600),
       expectedDeliveryDate: (jobInput.expectedDeliveryDate || '').trim().slice(0, 32),
@@ -2128,6 +3324,10 @@ export function useStorage(
       shopId: SHARED_SHOP_ID,
       createdBy: getActorEmail()
     };
+
+    if (cleanParts.length > 0) {
+      applyRepairPartsStockDelta([], null, cleanParts, nextStatus);
+    }
 
     setRepairJobs((prev) => {
       const next = [newJob, ...prev];
@@ -2146,6 +3346,12 @@ export function useStorage(
     const existing = repairJobs.find((j) => j.id === id);
     if (!existing) return;
 
+    const nextParts =
+      updates.partsUsed !== undefined
+        ? sanitizeJobParts(updates.partsUsed)
+        : existing.partsUsed || [];
+    const nextStatus = updates.status !== undefined ? updates.status : existing.status;
+
     const updatedJob: RepairJob = {
       ...existing,
       ...updates,
@@ -2156,11 +3362,18 @@ export function useStorage(
       deviceModel: (updates.deviceModel !== undefined ? updates.deviceModel : existing.deviceModel).trim().slice(0, 120),
       problemDescription: (updates.problemDescription !== undefined ? updates.problemDescription : existing.problemDescription).trim().slice(0, 500),
       accessoriesReceived: (updates.accessoriesReceived !== undefined ? updates.accessoriesReceived : (existing.accessoriesReceived || [])).slice(0, 10),
+      partsUsed: nextParts,
+      linkedFrpRecordId: (updates.linkedFrpRecordId !== undefined ? updates.linkedFrpRecordId : (existing.linkedFrpRecordId || '')).trim().slice(0, 100),
+      linkedFrpTokenNo: (updates.linkedFrpTokenNo !== undefined ? updates.linkedFrpTokenNo : (existing.linkedFrpTokenNo || '')).trim().slice(0, 64),
       estimatedCost: Math.max(0, Number(updates.estimatedCost !== undefined ? updates.estimatedCost : existing.estimatedCost) || 0),
       advancePaid: Math.max(0, Number(updates.advancePaid !== undefined ? updates.advancePaid : existing.advancePaid) || 0),
       finalCost: Math.max(0, Number(updates.finalCost !== undefined ? updates.finalCost : existing.finalCost) || 0),
+      status: nextStatus,
       updatedAt: now
     };
+
+    // Apply live stock delta if parts list or Cancelled status changed
+    applyRepairPartsStockDelta(existing.partsUsed, existing.status, nextParts, nextStatus);
 
     setRepairJobs((prev) => {
       const next = prev.map((j) => (j.id === id ? updatedJob : j));
@@ -2173,6 +3386,12 @@ export function useStorage(
 
   const deleteRepairJob = (id: string) => {
     if (isStaffRestricted || !id) return;
+    const existing = repairJobs.find((j) => j.id === id);
+    // If an undelivered & uncancelled job had parts attached, restore them back to stock
+    if (existing && existing.status !== 'Delivered' && existing.status !== 'Cancelled' && existing.partsUsed?.length) {
+      applyRepairPartsStockDelta(existing.partsUsed, existing.status, [], 'Cancelled');
+    }
+
     setRepairJobs((prev) => {
       const next = prev.filter((j) => j.id !== id);
       mirrorLocalState('accessories_repair_jobs', next);
@@ -2423,6 +3642,10 @@ export function useStorage(
       }
 
       if (cloudFrpRecords && cloudFrpRecords.length > 0) {
+        const latestSheet = cloudFrpRecords.find((r) => isRemoteHttpUrl(r.sheetUrl))?.sheetUrl;
+        if (latestSheet) {
+          saveCachedFrpSheetUrl(latestSheet);
+        }
         setFrpRecords((prev) => {
           const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
             prev,
@@ -2549,18 +3772,26 @@ export function useStorage(
     repairJobs,
     shopUpiId,
     shopProfile,
+    brandingSettings,
     addProduct,
     updateProduct,
     deleteProduct,
     addNewCategory,
     updateCategory,
     deleteCategory,
+    addCategorySubTag,
+    renameCategorySubTag,
+    deleteCategorySubTag,
     addTransaction,
     deleteTransaction,
     clearAllTransactions,
     addFrpRecord,
     updateFrpRecord,
     deleteFrpRecord,
+    pendingFrpDriveCount,
+    pendingFrpPreviews,
+    retryFrpDriveSync,
+    uploadFrpSlipToDrive,
     addKhataParty,
     updateKhataParty,
     deleteKhataParty,
@@ -2576,6 +3807,7 @@ export function useStorage(
     deleteRepairJob,
     updateShopUpiId,
     updateShopProfile,
+    updateBrandingSettings,
     restoreDatabase,
     mergeCloudData,
     isSynced,

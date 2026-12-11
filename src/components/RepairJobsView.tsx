@@ -1,9 +1,18 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   RepairJob,
+  RepairJobPart,
   RepairJobStatus,
   Transaction,
   ShopProfile,
+  ShopBrandingSettings,
+  Product,
+  Category,
+  FrpRecord,
+  CustomerType,
+  FrpWorkType,
+  BillStatus,
+  IdProofType,
   MOBILE_BRANDS,
   REPAIR_COMMON_FAULTS,
   REPAIR_ACCESSORIES_LIST
@@ -11,6 +20,7 @@ import {
 import {
   Wrench,
   Plus,
+  Minus,
   Search,
   Printer,
   MessageCircle,
@@ -27,9 +37,27 @@ import {
   Calendar,
   ExternalLink,
   AlertCircle,
-  Tag
+  Tag,
+  Package,
+  ShieldCheck,
+  Camera,
+  Upload,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import {
+  compressFrpDocumentToJpeg,
+  getDriveDisplayImageUrl,
+  getDriveFallbackImageUrl,
+  isRemoteHttpUrl
+} from '../services/frpDriveSync';
+import {
+  WORK_TYPES,
+  BILL_STATUS_OPTIONS,
+  DIRECT_ID_PROOF_TYPES,
+  DEALER_ID_PROOF_TYPES
+} from './FrpRegisterView';
 import { printThermalJobSlip, printThermalReceipt, ThermalPaperWidth } from '../utils/thermalPrint';
 import {
   SaleReceiptTextPayload,
@@ -37,13 +65,21 @@ import {
   buildRepairStatusWhatsAppMessage
 } from '../utils/whatsappReceipt';
 import { DigitalReceiptModal, extractTenDigitPhone } from './DigitalReceiptModal';
+import { BrandedReceiptCard, BrandedReceiptCardData } from './BrandedReceiptCard';
+import { buildWhatsAppTextUrl, shareElementAsWhatsAppImage } from '../utils/shareReceiptImage';
+import { openSafeUrl } from './AppDialogProvider';
+import { Image as ImageIcon } from 'lucide-react';
 
 interface RepairJobsViewProps {
   isAdmin: boolean;
   activeUserName: string;
   repairJobs: RepairJob[];
+  products?: Product[];
+  categories?: Category[];
+  frpRecords?: FrpRecord[];
   shopUpiId: string;
   shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
   onAddRepairJob: (job: Omit<RepairJob, 'id' | 'jobToken' | 'createdAt' | 'updatedAt'>) => RepairJob;
   onUpdateRepairJob: (id: string, updates: Partial<RepairJob>) => void;
   onDeleteRepairJob: (id: string) => void;
@@ -58,6 +94,11 @@ interface RepairJobsViewProps {
     paidNow?: number;
     paidNowMode?: 'Cash' | 'UPI' | 'Bank Transfer' | 'Card' | 'Adjustment';
   }) => void;
+  onAddFrpRecord?: (
+    record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
+    addToLedger?: boolean
+  ) => FrpRecord;
+  onUpdateFrpRecord?: (id: string, updates: Partial<FrpRecord>) => void;
 }
 
 const STATUS_BADGE_MAP: Record<RepairJobStatus, string> = {
@@ -116,13 +157,19 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
   isAdmin,
   activeUserName,
   repairJobs,
+  products = [],
+  categories = [],
+  frpRecords = [],
   shopUpiId,
   shopProfile,
+  brandingSettings,
   onAddRepairJob,
   onUpdateRepairJob,
   onDeleteRepairJob,
   onAddTransaction,
-  onRecordCreditSaleToKhata
+  onRecordCreditSaleToKhata,
+  onAddFrpRecord,
+  onUpdateFrpRecord
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'ready' | 'delivered' | 'cancelled'>('all');
@@ -149,6 +196,31 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
   const [jobStatus, setJobStatus] = useState<RepairJobStatus>('Pending');
   const [formError, setFormError] = useState('');
 
+  // Spare Parts (Live Inventory Connection) State
+  const [selectedParts, setSelectedParts] = useState<RepairJobPart[]>([]);
+  const [isPartsPickerOpen, setIsPartsPickerOpen] = useState(false);
+  const [partsCategoryFilter, setPartsCategoryFilter] = useState<string>('all');
+  const [partsSearchQuery, setPartsSearchQuery] = useState('');
+
+  // Software / FRP Police KYC & Bill Photo State (matches FrpRegisterView)
+  const [softwareKycEnabled, setSoftwareKycEnabled] = useState(false);
+  const [swCustomerType, setSwCustomerType] = useState<CustomerType>('direct_customer');
+  const [swWorkType, setSwWorkType] = useState<FrpWorkType>('Flashing / Bootloop Repair');
+  const [swBillStatus, setSwBillStatus] = useState<BillStatus>('bill_available');
+  const [swIdProofType, setSwIdProofType] = useState<IdProofType>('Aadhaar Card');
+  const [swIdNumber, setSwIdNumber] = useState('');
+  const [swShopName, setSwShopName] = useState('');
+  const [swShopkeeperMobile, setSwShopkeeperMobile] = useState('');
+  const [swImei2, setSwImei2] = useState('');
+  const [swBasebandVersion, setSwBasebandVersion] = useState('');
+  const [swPhotoUrl, setSwPhotoUrl] = useState('');
+  const [swPhotoProcessing, setSwPhotoProcessing] = useState(false);
+  const [swPhotoError, setSwPhotoError] = useState<string | null>(null);
+  const [swDeclarationAccepted, setSwDeclarationAccepted] = useState(true);
+  const swCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const swGalleryInputRef = useRef<HTMLInputElement | null>(null);
+  const partsSectionRef = useRef<HTMLDivElement | null>(null);
+
   // Barcode Scanner for IMEI/Serial inside Job Form
   const [isImeiScannerOpen, setIsImeiScannerOpen] = useState(false);
 
@@ -171,6 +243,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
   const [waJob, setWaJob] = useState<RepairJob | null>(null);
   const [waMessage, setWaMessage] = useState('');
   const [waCopied, setWaCopied] = useState(false);
+  const [isSendingWaImg, setIsSendingWaImg] = useState(false);
+  const [waImgStatus, setWaImgStatus] = useState('');
   const [waLang, setWaLang] = useState<ReceiptLanguage>(() => {
     try {
       return localStorage.getItem('shivaji_receipt_lang') === 'hi' ? 'hi' : 'en';
@@ -248,6 +322,22 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     });
   }, [repairJobs, searchQuery, statusFilter]);
 
+  const resetSoftwareKycFields = () => {
+    setSoftwareKycEnabled(false);
+    setSwCustomerType('direct_customer');
+    setSwWorkType('Flashing / Bootloop Repair');
+    setSwBillStatus('bill_available');
+    setSwIdProofType('Aadhaar Card');
+    setSwIdNumber('');
+    setSwShopName('');
+    setSwShopkeeperMobile('');
+    setSwImei2('');
+    setSwBasebandVersion('');
+    setSwPhotoUrl('');
+    setSwPhotoError(null);
+    setSwDeclarationAccepted(true);
+  };
+
   const openCreateModal = () => {
     setEditingJob(null);
     setCustomerName('');
@@ -258,6 +348,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     setPasscodeNote('');
     setProblemDescription('');
     setAccessoriesReceived(['SIM Tray']);
+    setSelectedParts([]);
+    setIsPartsPickerOpen(false);
+    setPartsCategoryFilter('all');
+    setPartsSearchQuery('');
+    resetSoftwareKycFields();
     setEstimatedCost('');
     setAdvancePaid('');
     setAdvanceMode('Cash');
@@ -269,7 +364,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     setIsFormOpen(true);
   };
 
-  const openEditModal = (job: RepairJob) => {
+  const openEditModal = (job: RepairJob, focusParts: boolean = false) => {
     setEditingJob(job);
     setCustomerName(job.customerName);
     setCustomerPhone(job.customerPhone || '');
@@ -279,6 +374,10 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     setPasscodeNote(job.passcodeNote || '');
     setProblemDescription(job.problemDescription || '');
     setAccessoriesReceived(job.accessoriesReceived || []);
+    setSelectedParts(Array.isArray(job.partsUsed) ? job.partsUsed.map((p) => ({ ...p })) : []);
+    setIsPartsPickerOpen(focusParts);
+    setPartsCategoryFilter('all');
+    setPartsSearchQuery('');
     setEstimatedCost(String(job.estimatedCost || ''));
     setAdvancePaid(String(job.advancePaid || ''));
     setAdvanceMode(job.advanceMode || 'Cash');
@@ -287,7 +386,253 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     setTechnicianNotes(job.technicianNotes || '');
     setJobStatus(job.status);
     setFormError('');
+
+    // Hydrate linked FRP / Software KYC record if present
+    const linkedFrp = job.linkedFrpRecordId
+      ? frpRecords.find((f) => f.id === job.linkedFrpRecordId)
+      : undefined;
+    if (linkedFrp) {
+      setSoftwareKycEnabled(true);
+      setSwCustomerType(linkedFrp.customerType || 'direct_customer');
+      setSwWorkType((linkedFrp.workType as FrpWorkType) || 'FRP Unlock');
+      setSwBillStatus(linkedFrp.billStatus || 'bill_available');
+      setSwIdProofType(linkedFrp.idProofType || 'Aadhaar Card');
+      setSwIdNumber(linkedFrp.customerAadhar || linkedFrp.idProofNumber || '');
+      setSwShopName(linkedFrp.shopName || '');
+      setSwShopkeeperMobile(linkedFrp.shopkeeperMobile || '');
+      setSwImei2(linkedFrp.imei2 || '');
+      setSwBasebandVersion(linkedFrp.basebandVersion || '');
+      setSwPhotoUrl(linkedFrp.fileUrl || linkedFrp.customerPhotoUrl || '');
+      setSwPhotoError(null);
+      setSwDeclarationAccepted(Boolean(linkedFrp.declarationAccepted));
+    } else {
+      resetSoftwareKycFields();
+    }
+
     setIsFormOpen(true);
+    if (focusParts) {
+      window.setTimeout(() => {
+        partsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    }
+  };
+
+  // --- SPARE PARTS HELPERS (Live Inventory Sync) ---
+  const folderCategoryKey = useMemo(() => {
+    const match = categories.find(
+      (c) => c.key === 'folder' || c.name.toLowerCase().includes('folder') || c.name.toLowerCase().includes('display')
+    );
+    return match ? match.key : 'folder';
+  }, [categories]);
+
+  const getAvailableStockForProduct = (product: Product): number => {
+    const alreadyHeldByEditing =
+      editingJob && editingJob.status !== 'Cancelled'
+        ? (editingJob.partsUsed || [])
+            .filter((p) => p.productId === product.id)
+            .reduce((sum, p) => sum + (Number(p.quantity) || 0), 0)
+        : 0;
+    const currentlySelected = selectedParts
+      .filter((p) => p.productId === product.id)
+      .reduce((sum, p) => sum + (Number(p.quantity) || 0), 0);
+    return Math.max(0, (Number(product.quantity) || 0) + alreadyHeldByEditing - currentlySelected);
+  };
+
+  const partsSubtotal = useMemo(
+    () =>
+      selectedParts.reduce(
+        (sum, p) => sum + (Math.max(1, Number(p.quantity) || 1) * Math.max(0, Number(p.unitPrice) || 0)),
+        0
+      ),
+    [selectedParts]
+  );
+
+  // Filter & rank inventory products by category, search query, and smart deviceModel/compatibleModels match
+  const pickerProducts = useMemo(() => {
+    const q = partsSearchQuery.trim().toLowerCase();
+    const modelTokens = `${deviceBrand} ${deviceModel}`
+      .toLowerCase()
+      .split(/[\s,/+-]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2 && t !== 'mobile' && t !== 'phone');
+    const cleanModelLower = deviceModel.trim().toLowerCase();
+
+    const scored = products
+      .filter((p) => p.categoryKey !== 'repairing')
+      .filter((p) => {
+        if (partsCategoryFilter !== 'all' && p.categoryKey !== partsCategoryFilter) return false;
+        if (!q) return true;
+        const compatJoined = [...(p.compatibility || []), p.compatibleModels || ''].join(' ');
+        const hay = `${p.name} ${p.brand || ''} ${p.primaryModel || ''} ${compatJoined} ${p.boxCode || ''} ${p.glassType || ''} ${p.sku || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .map((p) => {
+        const compatJoined = [...(p.compatibility || []), p.compatibleModels || ''].join(',');
+        const hay = `${p.name} ${p.brand || ''} ${p.primaryModel || ''} ${compatJoined} ${p.boxCode || ''}`.toLowerCase();
+        const compatList = compatJoined
+          .split(/[,/|\n]+/)
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+
+        let matchScore = 0;
+        if (cleanModelLower.length >= 2) {
+          if (compatList.some((c) => c === cleanModelLower || c.includes(cleanModelLower) || cleanModelLower.includes(c))) {
+            matchScore += 100;
+          } else if (hay.includes(cleanModelLower)) {
+            matchScore += 80;
+          }
+        }
+        modelTokens.forEach((tok) => {
+          if (hay.includes(tok)) matchScore += 15;
+        });
+
+        return { product: p, matchScore, isModelMatch: matchScore >= 60 };
+      })
+      .sort((a, b) => {
+        if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
+        const aInStock = getAvailableStockForProduct(a.product) > 0 ? 1 : 0;
+        const bInStock = getAvailableStockForProduct(b.product) > 0 ? 1 : 0;
+        if (bInStock !== aInStock) return bInStock - aInStock;
+        return a.product.name.localeCompare(b.product.name);
+      });
+
+    return scored.slice(0, 40);
+  }, [products, partsCategoryFilter, partsSearchQuery, deviceBrand, deviceModel, selectedParts, editingJob]);
+
+  const handleAddPartToJob = (product: Product) => {
+    const avail = getAvailableStockForProduct(product);
+    if (avail <= 0) {
+      setFormError(`"${product.name}" is out of stock (0 available).`);
+      return;
+    }
+    setFormError('');
+    const unitPrice = Math.max(0, Number(product.recommendedSellPrice) || 0);
+    setSelectedParts((prev) => {
+      const idx = prev.findIndex((p) => p.productId === product.id);
+      if (idx >= 0) {
+        return prev.map((p, i) => (i === idx ? { ...p, quantity: p.quantity + 1 } : p));
+      }
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          productName: product.name,
+          categoryKey: product.categoryKey,
+          quantity: 1,
+          unitPrice,
+          costPrice: Math.max(0, Number(product.purchaseCost) || 0)
+        }
+      ];
+    });
+    // Auto-add part rate into Estimated Cost so shopkeeper never forgets
+    if (unitPrice > 0) {
+      setEstimatedCost((prev) => {
+        const curr = Math.max(0, Number(prev) || 0);
+        return String(Math.round(curr + unitPrice));
+      });
+    }
+  };
+
+  const handleChangePartQty = (productId: string, delta: number) => {
+    const prod = products.find((p) => p.id === productId);
+    const existing = selectedParts.find((p) => p.productId === productId);
+    if (!existing) return;
+
+    if (delta > 0 && prod && getAvailableStockForProduct(prod) <= 0) {
+      setFormError(`No more stock left for "${existing.productName}".`);
+      return;
+    }
+    setFormError('');
+
+    const nextQty = existing.quantity + delta;
+    if (nextQty <= 0) {
+      handleRemovePartFromJob(productId);
+      return;
+    }
+
+    setSelectedParts((prev) =>
+      prev.map((p) => (p.productId === productId ? { ...p, quantity: nextQty } : p))
+    );
+    if (existing.unitPrice > 0) {
+      setEstimatedCost((prev) => {
+        const curr = Math.max(0, Number(prev) || 0);
+        return String(Math.max(0, Math.round(curr + delta * existing.unitPrice)));
+      });
+    }
+  };
+
+  const handleChangePartRate = (productId: string, nextRateStr: string) => {
+    const nextRate = Math.max(0, Number(nextRateStr) || 0);
+    const existing = selectedParts.find((p) => p.productId === productId);
+    if (!existing) return;
+    const diff = (nextRate - existing.unitPrice) * existing.quantity;
+    setSelectedParts((prev) =>
+      prev.map((p) => (p.productId === productId ? { ...p, unitPrice: nextRate } : p))
+    );
+    if (diff !== 0) {
+      setEstimatedCost((prev) => {
+        const curr = Math.max(0, Number(prev) || 0);
+        return String(Math.max(0, Math.round(curr + diff)));
+      });
+    }
+  };
+
+  const handleRemovePartFromJob = (productId: string) => {
+    const existing = selectedParts.find((p) => p.productId === productId);
+    if (!existing) return;
+    const refund = existing.quantity * existing.unitPrice;
+    setSelectedParts((prev) => prev.filter((p) => p.productId !== productId));
+    if (refund > 0) {
+      setEstimatedCost((prev) => {
+        const curr = Math.max(0, Number(prev) || 0);
+        return String(Math.max(0, Math.round(curr - refund)));
+      });
+    }
+  };
+
+  // --- SOFTWARE / FRP BILL & ID PHOTO COMPRESSOR (1024px, quality 0.75 for Google Drive) ---
+  const compressPhotoToJpeg = (img: HTMLImageElement): string => {
+    return compressFrpDocumentToJpeg(img, img.naturalWidth, img.naturalHeight, 1024, 0.75);
+  };
+
+  const handleSoftwarePhotoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSwPhotoError(null);
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type.toLowerCase())) {
+      setSwPhotoError('Only JPEG, PNG, or WebP photos are supported.');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setSwPhotoError('Image is too large (max 15 MB).');
+      return;
+    }
+    setSwPhotoProcessing(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          setSwPhotoUrl(compressPhotoToJpeg(img));
+        } catch {
+          setSwPhotoError('Could not process photo. Please retake or pick another JPEG.');
+        } finally {
+          setSwPhotoProcessing(false);
+        }
+      };
+      img.onerror = () => {
+        setSwPhotoError('Invalid image file.');
+        setSwPhotoProcessing(false);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => {
+      setSwPhotoError('Failed to read selected photo.');
+      setSwPhotoProcessing(false);
+    };
+    reader.readAsDataURL(file);
   };
 
   const toggleAccessory = (acc: string) => {
@@ -303,6 +648,26 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
       if (trimmed.toLowerCase().includes(fault.toLowerCase())) return prev;
       return `${trimmed}, ${fault}`;
     });
+
+    const fLower = fault.toLowerCase();
+    // Smart trigger: Folder / Display opens Folder inventory picker automatically
+    if (fLower.includes('folder') || fLower.includes('display')) {
+      setPartsCategoryFilter(folderCategoryKey);
+      setPartsSearchQuery('');
+      setIsPartsPickerOpen(true);
+      window.setTimeout(() => {
+        partsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 80);
+    } else if (fLower.includes('battery') || fLower.includes('charging') || fLower.includes('back glass')) {
+      setPartsCategoryFilter('all');
+      setPartsSearchQuery(
+        fLower.includes('battery') ? 'battery' : fLower.includes('charging') ? 'charg' : 'panel'
+      );
+      setIsPartsPickerOpen(true);
+    } else if (fLower.includes('software') || fLower.includes('hang on logo')) {
+      // Smart trigger: Software / Hang on Logo opens full FRP / Software KYC & Bill Photo section
+      setSoftwareKycEnabled(true);
+    }
   };
 
   const handleSaveJob = (printAfterSave: boolean = false) => {
@@ -318,11 +683,60 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
       setFormError('Fault / problem description is required.');
       return;
     }
+    if (softwareKycEnabled && !swDeclarationAccepted) {
+      setFormError('Please confirm the Software / FRP customer verification undertaking checkbox.');
+      return;
+    }
 
     const estNum = Math.max(0, Number(estimatedCost) || 0);
     const advNum = Math.max(0, Number(advancePaid) || 0);
 
+    // Sync / Create linked FRP & Software KYC record (addToLedger = false to prevent double billing!)
+    let linkedFrpRecordId = editingJob?.linkedFrpRecordId || '';
+    let linkedFrpTokenNo = editingJob?.linkedFrpTokenNo || '';
+
+    if (softwareKycEnabled && onAddFrpRecord) {
+      const isAadhaar = swIdProofType === 'Aadhaar Card';
+      const frpPayload: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> = {
+        customerType: swCustomerType,
+        customerName: customerName.trim(),
+        customerMobile: customerPhone.trim(),
+        customerAadhar: isAadhaar ? swIdNumber.trim() : '',
+        idProofType: swIdProofType,
+        idProofNumber: !isAadhaar && swIdProofType !== 'No ID (Shop Dealer)' ? swIdNumber.trim() : '',
+        customerPhotoUrl: swPhotoUrl || undefined,
+        shopName: swCustomerType === 'other_shop' ? swShopName.trim() : '',
+        shopkeeperName: swCustomerType === 'other_shop' ? customerName.trim() : '',
+        shopkeeperMobile: swCustomerType === 'other_shop' ? swShopkeeperMobile.trim() : '',
+        mobileBrand: deviceBrand.trim(),
+        modelName: deviceModel.trim(),
+        basebandVersion: swBasebandVersion.trim(),
+        imei1: imeiOrSerial.trim() || 'Not Provided',
+        imei2: swImei2.trim(),
+        billStatus: swBillStatus,
+        workType: swWorkType,
+        charge: estNum,
+        paymentMode: 'Pending',
+        status: jobStatus === 'Delivered' ? 'Completed' : 'In-Progress',
+        technicianNotes: `${editingJob ? `Linked Job ${editingJob.jobToken}` : 'Linked from Repair Job Card'}${technicianNotes.trim() ? ` • ${technicianNotes.trim()}` : ''}`,
+        declarationAccepted: swDeclarationAccepted,
+        verifiedBy: technicianName.trim() || activeUserName || 'Counter'
+      };
+
+      if (linkedFrpRecordId && onUpdateFrpRecord) {
+        onUpdateFrpRecord(linkedFrpRecordId, frpPayload);
+      } else {
+        const createdFrp = onAddFrpRecord(frpPayload, false);
+        linkedFrpRecordId = createdFrp.id;
+        linkedFrpTokenNo = createdFrp.tokenNo;
+      }
+    }
+
     if (editingJob) {
+      const nextFinal =
+        editingJob.finalCost > 0 && editingJob.finalCost !== editingJob.estimatedCost
+          ? editingJob.finalCost
+          : estNum;
       onUpdateRepairJob(editingJob.id, {
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
@@ -332,17 +746,23 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         passcodeNote: passcodeNote.trim(),
         problemDescription: problemDescription.trim(),
         accessoriesReceived,
+        partsUsed: selectedParts,
+        linkedFrpRecordId,
+        linkedFrpTokenNo,
         estimatedCost: estNum,
         advancePaid: advNum,
         advanceMode,
-        finalCost: editingJob.finalCost > 0 ? editingJob.finalCost : estNum,
+        finalCost: nextFinal,
         status: jobStatus,
         technicianName: technicianName.trim(),
         technicianNotes: technicianNotes.trim(),
         expectedDeliveryDate
       });
       setIsFormOpen(false);
-      showBanner('success', `Job ${editingJob.jobToken} updated.`);
+      showBanner(
+        'success',
+        `Job ${editingJob.jobToken} updated${selectedParts.length > 0 ? ` (${selectedParts.length} stock part${selectedParts.length > 1 ? 's' : ''} synced)` : ''}${linkedFrpTokenNo ? ` · ${linkedFrpTokenNo} synced` : ''}.`
+      );
       if (printAfterSave) {
         printThermalJobSlip(
           {
@@ -355,6 +775,9 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
             passcodeNote: passcodeNote.trim(),
             problemDescription: problemDescription.trim(),
             accessoriesReceived,
+            partsUsed: selectedParts,
+            linkedFrpRecordId,
+            linkedFrpTokenNo,
             estimatedCost: estNum,
             advancePaid: advNum,
             expectedDeliveryDate,
@@ -375,6 +798,9 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         passcodeNote: passcodeNote.trim(),
         problemDescription: problemDescription.trim(),
         accessoriesReceived,
+        partsUsed: selectedParts,
+        linkedFrpRecordId,
+        linkedFrpTokenNo,
         estimatedCost: estNum,
         advancePaid: advNum,
         advanceMode,
@@ -385,7 +811,10 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         expectedDeliveryDate
       });
       setIsFormOpen(false);
-      showBanner('success', `Job Card ${created.jobToken} created for ${created.customerName}.`);
+      showBanner(
+        'success',
+        `Job Card ${created.jobToken} created${selectedParts.length > 0 ? ` & ${selectedParts.length} part${selectedParts.length > 1 ? 's' : ''} deducted from stock` : ''}${linkedFrpTokenNo ? ` · KYC saved (${linkedFrpTokenNo})` : ''}.`
+      );
       if (printAfterSave) {
         printThermalJobSlip(created, '58mm', 'customer', shopProfile);
       }
@@ -453,9 +882,16 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         ? `Partial (${isPartialMode ? deliverPartialMode : deliverJob.advanceMode || 'Cash'} + Udhaar)`
         : effectiveTxMode;
 
+    const attachedParts = deliverJob.partsUsed || [];
+    const partsSummaryStr =
+      attachedParts.length > 0
+        ? `Parts: ${attachedParts.map((p) => `${p.productName} x${p.quantity}`).join(', ')}`
+        : '';
+
     const noteParts = [
       `Job ${deliverJob.jobToken}`,
       deliverJob.problemDescription.slice(0, 60),
+      partsSummaryStr,
       advPaid > 0 ? `Advance ₹${advPaid} (${deliverJob.advanceMode || 'Cash'})` : '',
       udhaarBaaki > 0 && paidNowAtDelivery > 0
         ? `Jama ₹${paidNowAtDelivery} (${deliverPartialMode}) | Udhaar Baaki ₹${udhaarBaaki}`
@@ -502,8 +938,26 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
       billedTransactionId: tx.id
     });
 
+    // Sync linked FRP / Software KYC record status & payment mode on delivery
+    if (deliverJob.linkedFrpRecordId && onUpdateFrpRecord) {
+      const frpPayMode: FrpRecord['paymentMode'] =
+        udhaarBaaki > 0
+          ? 'Pending'
+          : effectiveTxMode === 'Card'
+            ? 'Card'
+            : effectiveTxMode === 'UPI' || effectiveTxMode === 'Bank Transfer'
+              ? 'UPI'
+              : 'Cash';
+      onUpdateFrpRecord(deliverJob.linkedFrpRecordId, {
+        status: 'Completed',
+        charge: finalAmount,
+        paymentMode: frpPayMode
+      });
+    }
+
     const serviceTitle = `${deliverJob.deviceBrand} ${deliverJob.deviceModel} — ${deliverJob.problemDescription}`;
     const receiptNoteParts = [
+      partsSummaryStr,
       advPaid > 0 ? `Advance Paid: ₹${advPaid.toLocaleString('en-IN')} (${deliverJob.advanceMode || 'Cash'})` : '',
       deliverNotes.trim()
     ].filter(Boolean);
@@ -829,6 +1283,31 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       {job.technicianName && <span>Tech: {job.technicianName}</span>}
                       <span>In: {formatShortDate(job.createdAt)}</span>
                     </div>
+
+                    {/* Attached Stock Parts & Linked FRP KYC Badges */}
+                    {((job.partsUsed && job.partsUsed.length > 0) || job.linkedFrpTokenNo) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {job.partsUsed?.map((part) => (
+                          <span
+                            key={part.productId}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 tabular-nums"
+                          >
+                            <Package size={10} />
+                            <span className="truncate max-w-[160px]">{part.productName}</span>
+                            <span className="font-mono font-bold">×{part.quantity}</span>
+                            {part.unitPrice > 0 && (
+                              <span className="font-mono opacity-80">· ₹{(part.unitPrice * part.quantity).toLocaleString('en-IN')}</span>
+                            )}
+                          </span>
+                        ))}
+                        {job.linkedFrpTokenNo && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                            <ShieldCheck size={10} />
+                            <span>KYC {job.linkedFrpTokenNo}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Middle: Pricing summary */}
@@ -890,6 +1369,18 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                         className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold cursor-pointer transition-colors"
                       >
                         Mark Ready
+                      </button>
+                    )}
+
+                    {!isClosed && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(job, true)}
+                        title="Add or edit Spare Parts (Folder, Battery, Glass...) from Inventory Stock"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/20 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer transition-colors"
+                      >
+                        <Package size={12} />
+                        <span>+ Parts</span>
                       </button>
                     )}
 
@@ -1095,16 +1586,27 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   Fault / Problem Description *
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {REPAIR_COMMON_FAULTS.map((fault) => (
-                    <button
-                      key={fault}
-                      type="button"
-                      onClick={() => appendFaultChip(fault)}
-                      className="px-2 py-1 rounded-md bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF]/40 text-[11px] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-                    >
-                      + {fault}
-                    </button>
-                  ))}
+                  {REPAIR_COMMON_FAULTS.map((fault) => {
+                    const isFolderChip = fault === 'Folder / Display Change';
+                    const isSoftwareChip = fault === 'Software / Hang on Logo';
+                    const isActive = problemDescription.toLowerCase().includes(fault.toLowerCase());
+                    return (
+                      <button
+                        key={fault}
+                        type="button"
+                        onClick={() => appendFaultChip(fault)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all cursor-pointer ${
+                          isActive
+                            ? 'theme-accent-btn border-transparent font-bold shadow-xs'
+                            : isFolderChip || isSoftwareChip
+                              ? 'bg-blue-50/70 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 border-blue-200 dark:border-blue-500/35 text-blue-700 dark:text-blue-300'
+                              : 'bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF]/40 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        + {fault}
+                      </button>
+                    );
+                  })}
                 </div>
                 <textarea
                   rows={2}
@@ -1113,6 +1615,550 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   placeholder="Describe exact customer complaint (e.g. Display broken, touch not working, charging IC issue)..."
                   className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 dark:focus:border-blue-400 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none resize-none"
                 />
+              </div>
+
+              {/* ================================================================= */}
+              {/* SPARE PARTS FROM INVENTORY STOCK (Folder, Battery, Glass, etc.)   */}
+              {/* ================================================================= */}
+              <div
+                ref={partsSectionRef}
+                className="rounded-2xl border p-3.5 space-y-3"
+                style={{ backgroundColor: 'var(--theme-canvas)', borderColor: 'var(--theme-border)' }}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-blue-500/15 text-blue-400 border border-blue-500/25">
+                      <Package size={14} />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <span>Spare Parts Used (Stock Sync)</span>
+                        {selectedParts.length > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold theme-accent-btn tabular-nums">
+                            {selectedParts.reduce((s, p) => s + p.quantity, 0)} pcs · ₹{partsSubtotal.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </h4>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Folder, Battery, Jack ya koi bhi part add karein — Inventory stock se auto-minus hoga (Cancel/Remove par wapas add).
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsPartsPickerOpen((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer border ${
+                      isPartsPickerOpen
+                        ? 'theme-accent-btn border-transparent shadow-xs'
+                        : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text)] hover:bg-[var(--theme-card-hover)]'
+                    }`}
+                  >
+                    <Plus size={13} />
+                    <span>{isPartsPickerOpen ? 'Hide Stock Picker' : 'Add Part from Stock'}</span>
+                    {isPartsPickerOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  </button>
+                </div>
+
+                {/* Selected Parts Attached to This Job */}
+                {selectedParts.length > 0 && (
+                  <div className="space-y-1.5">
+                    {selectedParts.map((part) => (
+                      <div
+                        key={part.productId}
+                        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 rounded-xl px-3 py-2 border"
+                        style={{ backgroundColor: 'var(--theme-card)', borderColor: 'var(--theme-border)' }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {part.productName}
+                          </p>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                            Stock synced · Line total ₹{(part.unitPrice * part.quantity).toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1">
+                            <span className="text-[10px] text-slate-500 font-mono">₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={part.unitPrice}
+                              onChange={(e) => handleChangePartRate(part.productId, e.target.value)}
+                              className="w-16 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-slate-900 dark:text-white tabular-nums outline-none"
+                              title="Selling rate charged for this part"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 rounded-full px-1 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() => handleChangePartQty(part.productId, -1)}
+                              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                            >
+                              <Minus size={11} />
+                            </button>
+                            <span className="text-xs font-mono font-bold px-1.5 tabular-nums text-slate-900 dark:text-white">
+                              {part.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleChangePartQty(part.productId, 1)}
+                              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                            >
+                              <Plus size={11} />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePartFromJob(part.productId)}
+                            title="Remove part & restore stock"
+                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer transition-colors"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Expandable Live Inventory Picker */}
+                {isPartsPickerOpen && (
+                  <div className="space-y-2.5 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                    {/* Category Filter Pills + Search */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setPartsCategoryFilter('all')}
+                        className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border cursor-pointer transition-all ${
+                          partsCategoryFilter === 'all'
+                            ? 'theme-accent-btn border-transparent font-bold'
+                            : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
+                        }`}
+                      >
+                        All Stock
+                      </button>
+                      {categories
+                        .filter((c) => c.key !== 'repairing')
+                        .map((cat) => (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            onClick={() => setPartsCategoryFilter(cat.key)}
+                            className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border cursor-pointer transition-all ${
+                              partsCategoryFilter === cat.key
+                                ? 'theme-accent-btn border-transparent font-bold'
+                                : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
+                            }`}
+                          >
+                            {cat.name}
+                          </button>
+                        ))}
+                    </div>
+
+                    <div className="relative">
+                      <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={partsSearchQuery}
+                        onChange={(e) => setPartsSearchQuery(e.target.value)}
+                        placeholder={
+                          deviceModel
+                            ? `Search Folder / Battery / Universal model (auto-matching ${deviceModel})...`
+                            : 'Search Folder, Battery, Jack, Box Code or Compatible Model...'
+                        }
+                        className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-blue-500 rounded-full pl-8 pr-8 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
+                      />
+                      {partsSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setPartsSearchQuery('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+
+                    {pickerProducts.length === 0 ? (
+                      <p className="text-[11px] text-center py-4 text-slate-500 dark:text-slate-400">
+                        No matching products found in Inventory. Add items in Inventory first or clear the search filter.
+                      </p>
+                    ) : (
+                      <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5">
+                        {pickerProducts.map(({ product, isModelMatch }) => {
+                          const avail = getAvailableStockForProduct(product);
+                          const inJob = selectedParts.find((p) => p.productId === product.id);
+                          return (
+                            <div
+                              key={product.id}
+                              className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 border transition-colors"
+                              style={{ backgroundColor: 'var(--theme-card)', borderColor: 'var(--theme-border)' }}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                    {product.name}
+                                  </span>
+                                  {isModelMatch && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                      Matches {deviceModel}
+                                    </span>
+                                  )}
+                                  {product.boxCode && (
+                                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-200/60 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                      {product.boxCode}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex-wrap">
+                                  <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                                    ₹{(Number(product.recommendedSellPrice) || 0).toLocaleString('en-IN')}
+                                  </span>
+                                  <span>•</span>
+                                  <span className={`font-semibold tabular-nums ${avail <= 0 ? 'text-rose-400' : avail <= 3 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                                    Stock: {avail}
+                                  </span>
+                                  {(product.compatibleModels || (product.compatibility && product.compatibility.length > 0)) && (
+                                    <>
+                                      <span>•</span>
+                                      <span className="truncate max-w-[200px]">
+                                        {product.compatibleModels || product.compatibility?.join(', ')}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={avail <= 0}
+                                onClick={() => handleAddPartToJob(product)}
+                                className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all cursor-pointer ${
+                                  avail <= 0
+                                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                                    : 'theme-accent-btn shadow-xs active:scale-95'
+                                }`}
+                              >
+                                {inJob ? `+ Add (${inJob.quantity})` : '+ Add'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* ================================================================= */}
+              {/* SOFTWARE / FRP POLICE KYC & BILL PHOTO SECTION (Same as FRP Tab)  */}
+              {/* ================================================================= */}
+              <div
+                className="rounded-2xl border p-3.5 space-y-3"
+                style={{ backgroundColor: 'var(--theme-canvas)', borderColor: 'var(--theme-border)' }}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+                      <ShieldCheck size={14} />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <span>Software / FRP Police KYC &amp; Bill Photo</span>
+                        {editingJob?.linkedFrpTokenNo && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            Linked: {editingJob.linkedFrpTokenNo}
+                          </span>
+                        )}
+                      </h4>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        FRP / Lock / Flashing ke liye Bill/ID photo, Aadhaar aur ownership proof yahi save karein — FRP Register me auto-sync hoga.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSoftwareKycEnabled((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer border ${
+                      softwareKycEnabled
+                        ? 'theme-accent-btn border-transparent shadow-xs'
+                        : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
+                    }`}
+                  >
+                    <ShieldCheck size={13} />
+                    <span>{softwareKycEnabled ? 'KYC Enabled ✓' : 'Enable Software KYC'}</span>
+                  </button>
+                </div>
+
+                {softwareKycEnabled && (
+                  <div className="space-y-3 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                    {/* Customer Type + Software Work Type */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Customer Source
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(
+                            [
+                              { key: 'direct_customer', label: 'Direct Customer' },
+                              { key: 'other_shop', label: 'Shop / Dealer' }
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => {
+                                setSwCustomerType(opt.key);
+                                if (opt.key === 'other_shop') {
+                                  setSwBillStatus('shop_dealer_no_id');
+                                  setSwIdProofType('No ID (Shop Dealer)');
+                                } else if (swIdProofType === 'No ID (Shop Dealer)') {
+                                  setSwBillStatus('bill_available');
+                                  setSwIdProofType('Aadhaar Card');
+                                }
+                              }}
+                              className={`py-1.5 px-2.5 rounded-full text-[11px] font-semibold border cursor-pointer transition-all ${
+                                swCustomerType === opt.key
+                                  ? 'theme-accent-btn border-transparent font-bold'
+                                  : 'bg-transparent border-[var(--theme-border)] text-[var(--theme-text-muted)]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Software / Unlock Work Type
+                        </label>
+                        <select
+                          value={swWorkType}
+                          onChange={(e) => setSwWorkType(e.target.value as FrpWorkType)}
+                          className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-900 dark:text-white outline-none"
+                        >
+                          {WORK_TYPES.map((wt) => (
+                            <option key={wt} value={wt}>
+                              {wt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {swCustomerType === 'other_shop' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Dealer / Shop Name
+                          </label>
+                          <input
+                            type="text"
+                            value={swShopName}
+                            onChange={(e) => setSwShopName(e.target.value)}
+                            placeholder="e.g. Balaji Mobile Care"
+                            className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Shopkeeper Mobile
+                          </label>
+                          <input
+                            type="tel"
+                            value={swShopkeeperMobile}
+                            onChange={(e) => setSwShopkeeperMobile(e.target.value)}
+                            placeholder="10-digit mobile"
+                            className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Ownership / Bill Proof Status */}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Ownership / Bill Proof Status
+                      </label>
+                      <select
+                        value={swBillStatus}
+                        onChange={(e) => setSwBillStatus(e.target.value as BillStatus)}
+                        className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-900 dark:text-white outline-none"
+                      >
+                        {BILL_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* ID Proof Type, Number, IMEI 2 & Baseband */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          ID Proof Type
+                        </label>
+                        <select
+                          value={swIdProofType}
+                          onChange={(e) => setSwIdProofType(e.target.value as IdProofType)}
+                          className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-900 dark:text-white outline-none"
+                        >
+                          {(swCustomerType === 'other_shop' ? DEALER_ID_PROOF_TYPES : DIRECT_ID_PROOF_TYPES).map((idType) => (
+                            <option key={idType} value={idType}>
+                              {idType}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {swIdProofType !== 'No ID (Shop Dealer)' && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            {swIdProofType} No.
+                          </label>
+                          <input
+                            type="text"
+                            value={swIdNumber}
+                            onChange={(e) => setSwIdNumber(e.target.value)}
+                            placeholder={swIdProofType === 'Aadhaar Card' ? '12-digit Aadhaar' : 'ID Number'}
+                            className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-xs font-mono text-slate-900 dark:text-white outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          IMEI 2 (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={swImei2}
+                          onChange={(e) => setSwImei2(e.target.value)}
+                          placeholder="Second IMEI"
+                          className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-xs font-mono text-slate-900 dark:text-white outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Baseband / Version
+                        </label>
+                        <input
+                          type="text"
+                          value={swBasebandVersion}
+                          onChange={(e) => setSwBasebandVersion(e.target.value)}
+                          placeholder="e.g. Android 14"
+                          className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-900 dark:text-white outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Bill / Aadhaar / ID Photo Capture (Same as FRP Register) */}
+                    <div
+                      className="rounded-xl border p-3 space-y-2.5"
+                      style={{ backgroundColor: 'var(--theme-card)', borderColor: 'var(--theme-border)' }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-bold text-slate-900 dark:text-white">
+                            Bill / Aadhaar / Customer Photo Proof
+                          </p>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Capture GST Bill, Mobile Box, ya Aadhaar ID directly with camera or upload JPEG (auto-compressed).
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            ref={swCameraInputRef}
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={handleSoftwarePhotoFile}
+                            className="hidden"
+                          />
+                          <input
+                            ref={swGalleryInputRef}
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={handleSoftwarePhotoFile}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            disabled={swPhotoProcessing}
+                            onClick={() => swCameraInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full theme-accent-btn text-[11px] font-bold cursor-pointer"
+                          >
+                            <Camera size={13} />
+                            <span>{swPhotoProcessing ? 'Processing...' : 'Take Bill / ID Pic'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={swPhotoProcessing}
+                            onClick={() => swGalleryInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--theme-border)] text-[11px] font-semibold text-[var(--theme-text)] hover:bg-[var(--theme-card-hover)] cursor-pointer"
+                          >
+                            <Upload size={13} />
+                            <span>Upload</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {swPhotoError && (
+                        <p className="text-[11px] text-rose-400 font-medium">{swPhotoError}</p>
+                      )}
+
+                      {swPhotoUrl && (
+                        <div className="flex items-center gap-3 p-2 rounded-xl bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800">
+                          <img
+                            src={getDriveDisplayImageUrl(swPhotoUrl)}
+                            onError={(e) => {
+                              const fallback = getDriveFallbackImageUrl(swPhotoUrl);
+                              if (fallback && e.currentTarget.src !== fallback) {
+                                e.currentTarget.src = fallback;
+                              }
+                            }}
+                            alt="Bill or ID Proof"
+                            className="w-16 h-16 rounded-lg object-cover border border-slate-300 dark:border-slate-700 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-emerald-500">
+                              ✓ Bill / Document Photo Attached
+                            </p>
+                            <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                              {isRemoteHttpUrl(swPhotoUrl)
+                                ? 'Stored in Google Drive · Synced with FRP Google Sheet'
+                                : `~${Math.max(1, Math.round((swPhotoUrl.length * 3) / 4 / 1024))} KB JPEG · Uploads to Google Drive & FRP Sheet`}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSwPhotoUrl('')}
+                            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+                            title="Remove photo"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Undertaking Checkbox */}
+                    <label className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={swDeclarationAccepted}
+                        onChange={(e) => setSwDeclarationAccepted(e.target.checked)}
+                        className="mt-0.5 rounded accent-emerald-500 cursor-pointer"
+                      />
+                      <span>
+                        Customer ownership verified &amp; legal Police KYC undertaking accepted (auto-logged to FRP / Software Register without double billing).
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
 
               {/* Accessories Received */}
@@ -1400,6 +2446,23 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
               {/* Settlement Breakdown */}
               <div className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-1.5 text-xs">
+                {deliverJob.partsUsed && deliverJob.partsUsed.length > 0 && (
+                  <div className="pb-1.5 mb-1.5 border-b border-slate-200 dark:border-slate-800 space-y-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-blue-500">
+                      Stock Parts Included (Already Deducted)
+                    </div>
+                    {deliverJob.partsUsed.map((part) => (
+                      <div key={part.productId} className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                        <span className="truncate pr-2">
+                          {part.productName} × {part.quantity}
+                        </span>
+                        <span className="font-mono tabular-nums shrink-0">
+                          ₹{(part.unitPrice * part.quantity).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="flex justify-between text-slate-500 dark:text-slate-400">
                   <span>Final Repair Charge</span>
                   <span className="font-mono text-slate-900 dark:text-white tabular-nums">
@@ -1725,34 +2788,141 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                 className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 focus:border-emerald-500 rounded-xl p-3 text-xs text-slate-800 dark:text-slate-100 outline-none resize-y leading-relaxed font-mono"
               />
 
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopyWaMessage}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
-                >
-                  {waCopied ? <Check size={14} className="text-emerald-700 dark:text-emerald-400" /> : <Copy size={14} />}
-                  <span>{waCopied ? 'Copied' : 'Copy Text'}</span>
-                </button>
-
-                {sanitizePhoneForWa(waJob.customerPhone) ? (
-                  <a
-                    href={`https://wa.me/${sanitizePhoneForWa(waJob.customerPhone)}?text=${encodeURIComponent(
-                      waMessage
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0F1117] font-bold text-xs transition-colors"
+              <div className="space-y-2.5 pt-1">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = buildWhatsAppTextUrl(waJob.customerPhone, waMessage);
+                      openSafeUrl(url);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs transition-colors cursor-pointer"
                   >
-                    <ExternalLink size={14} />
-                    <span>Open WhatsApp</span>
-                  </a>
-                ) : (
-                  <span className="text-[11px] text-amber-700 dark:text-amber-300">Add mobile number to open WhatsApp directly</span>
+                    <MessageCircle size={14} className="text-[#25D366]" />
+                    <span>Send as Text</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSendingWaImg}
+                    onClick={async () => {
+                      setIsSendingWaImg(true);
+                      setWaImgStatus('');
+                      try {
+                        const res = await shareElementAsWhatsAppImage({
+                          elementId: 'shivaji-receipt-card',
+                          fileName: `Repair_Slip_${waJob.jobToken.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
+                          phone: waJob.customerPhone,
+                          text: waMessage,
+                          title: `Repair Slip — ${waJob.jobToken}`
+                        });
+                        if (res.method === 'native-share') {
+                          showBanner('success', 'Repair slip image shared on WhatsApp!');
+                        } else if (res.method === 'download-fallback') {
+                          setWaImgStatus(res.message);
+                        }
+                      } catch (err: any) {
+                        showBanner('error', err?.message || 'Could not generate repair slip image.');
+                      } finally {
+                        setIsSendingWaImg(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] font-extrabold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <ImageIcon size={14} />
+                    <span>{isSendingWaImg ? 'Rendering...' : 'Send as Image'}</span>
+                  </button>
+                </div>
+
+                {waImgStatus && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-800 dark:text-emerald-300 text-[11px]">
+                    {waImgStatus}
+                  </div>
                 )}
+
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={handleCopyWaMessage}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-600 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                  >
+                    {waCopied ? <Check size={13} className="text-emerald-700 dark:text-emerald-400" /> : <Copy size={13} />}
+                    <span>{waCopied ? 'Copied' : 'Copy Text'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWaJob(null);
+                      setWaImgStatus('');
+                    }}
+                    className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white underline cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
             </div>
           </div>
+          {(() => {
+            const totalAmt = Math.max(0, Number(waJob.finalCost || waJob.estimatedCost) || 0);
+            const advAmt = Math.max(0, Number(waJob.advancePaid) || 0);
+            const balAmt = Math.max(0, totalAmt - advAmt);
+            const partsItems = (waJob.partsUsed || []).map((p) => ({
+              description: p.productName,
+              subtext: p.quantity > 1 ? `${p.quantity} × ₹${p.unitPrice.toLocaleString('en-IN')}` : 'Spare Part',
+              amount: Math.round(p.quantity * p.unitPrice * 100) / 100
+            }));
+            const partsSum = partsItems.reduce((s, p) => s + p.amount, 0);
+            const laborAmt = Math.max(0, totalAmt - partsSum);
+            const slipItems =
+              partsItems.length > 0
+                ? [
+                    ...partsItems,
+                    ...(laborAmt > 0
+                      ? [{ description: `Repair / Service (${waJob.problemDescription})`, amount: laborAmt }]
+                      : [])
+                  ]
+                : [
+                    {
+                      description: waJob.problemDescription || 'Mobile Repair Service',
+                      subtext: waJob.imeiOrSerial ? `IMEI/SN: ${waJob.imeiOrSerial}` : undefined,
+                      amount: totalAmt
+                    }
+                  ];
+
+            const slipCardData: BrandedReceiptCardData = {
+              documentType: 'REPAIR SLIP',
+              referenceId: waJob.jobToken,
+              date: waJob.updatedAt || waJob.createdAt,
+              customerName: waJob.customerName,
+              customerPhone: waJob.customerPhone,
+              deviceModel: `${waJob.deviceBrand} ${waJob.deviceModel}`.trim(),
+              statusLabel: waJob.status.toUpperCase(),
+              statusTone:
+                waJob.status === 'Delivered' || waJob.status === 'Ready'
+                  ? 'paid'
+                  : waJob.status === 'Cancelled'
+                    ? 'due'
+                    : 'progress',
+              paymentMode: waJob.advanceMode || 'Cash',
+              items: slipItems,
+              subtotal: totalAmt,
+              totalPayable: totalAmt,
+              paidAmount: waJob.status === 'Delivered' ? totalAmt : advAmt,
+              balanceDue: waJob.status === 'Delivered' ? 0 : balAmt,
+              warrantyNote: waJob.technicianNotes || (waJob.expectedDeliveryDate ? `Expected Delivery: ${waJob.expectedDeliveryDate}` : undefined)
+            };
+
+            return (
+              <BrandedReceiptCard
+                id="shivaji-receipt-card"
+                data={slipCardData}
+                shopProfile={shopProfile}
+                brandingSettings={brandingSettings}
+                offscreen
+              />
+            );
+          })()}
         </div>
       )}
 
@@ -1769,8 +2939,9 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
       <DigitalReceiptModal
         receipt={deliverReceipt}
         shopProfile={shopProfile}
+        brandingSettings={brandingSettings}
         shopUpiId={shopUpiId}
-        captureId="repair-tab-receipt-capture-area"
+        captureId="shivaji-receipt-card"
         onClose={() => setDeliverReceipt(null)}
         onSentSuccess={(msg) => showBanner('success', msg)}
       />

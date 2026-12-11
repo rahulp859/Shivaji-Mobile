@@ -50,7 +50,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   if (isVerifying) {
     return (
       <main
-        className="min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-10 relative overflow-hidden font-sans"
+        className="min-h-[100dvh] w-full max-w-full flex flex-col items-center justify-center px-4 sm:px-6 py-8 relative overflow-x-hidden overflow-y-auto font-sans"
         style={{ backgroundColor: 'var(--theme-canvas)', color: 'var(--theme-text)' }}
       >
         <div
@@ -66,16 +66,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           }}
         >
           <div
-            className="w-20 h-20 rounded-full p-1.5 flex items-center justify-center overflow-hidden mb-5 border"
+            className="w-20 h-20 rounded-full flex items-center justify-center overflow-hidden mb-5 border bg-white"
             style={{
-              backgroundColor: 'var(--theme-canvas)',
               borderColor: 'var(--theme-accent-border)'
             }}
           >
             <img
-              src="./logo.png"
+              src="./assets/aistudio/00_Original_Master_Logo_a3504ad0.png"
+              onError={(e) => {
+                const target = e.currentTarget;
+                if (!target.dataset.fallbackApplied) {
+                  target.dataset.fallbackApplied = '1';
+                  target.src = './logo.png';
+                }
+              }}
               alt="Shivaji Mobile Logo"
-              className="w-full h-full object-contain"
+              className="w-full h-full object-cover scale-105"
               referrerPolicy="no-referrer"
             />
           </div>
@@ -102,7 +108,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   return (
     <main
-      className="min-h-[100dvh] w-full flex flex-col items-center justify-center px-4 py-10 relative overflow-hidden font-sans"
+      className="min-h-[100dvh] w-full max-w-full overflow-x-hidden overflow-y-auto flex flex-col items-center px-3 sm:px-4 py-4 sm:py-10 relative font-sans"
       style={{ backgroundColor: 'var(--theme-canvas)', color: 'var(--theme-text)' }}
     >
       {/* Soft Ambient Elevation Glow */}
@@ -111,50 +117,53 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         style={{ background: 'var(--theme-ambient)' }}
       />
 
-      {/* Sleek Pill Theme Switcher (Top-Right) */}
+      <div className="relative z-10 w-full max-w-md my-auto flex flex-col items-center min-w-0">
+      {/* Sleek Pill Theme Switcher (Normal Flow — Never overlaps card on 360px phones) */}
       {onSetTheme && (
-        <div
-          className="fixed top-4 right-4 z-20 inline-flex items-center rounded-full p-1 border"
-          style={{
-            backgroundColor: 'var(--theme-card)',
-            borderColor: 'var(--theme-border)',
-            boxShadow: 'var(--theme-shadow)'
-          }}
-          role="group"
-          aria-label="Theme Switcher"
-        >
-          <button
-            type="button"
-            onClick={() => onSetTheme('charcoal')}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer"
-            style={
-              themeMode === 'charcoal'
-                ? { backgroundColor: '#F8B88B', color: '#18181B' }
-                : { color: 'var(--theme-text-muted)' }
-            }
+        <div className="relative z-20 w-full flex justify-end mb-3 sm:mb-4">
+          <div
+            className="inline-flex items-center rounded-full p-1 border max-w-full"
+            style={{
+              backgroundColor: 'var(--theme-card)',
+              borderColor: 'var(--theme-border)',
+              boxShadow: 'var(--theme-shadow)'
+            }}
+            role="group"
+            aria-label="Theme Switcher"
           >
-            <Sparkles size={11} />
-            <span>Charcoal Gold</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSetTheme('midnight')}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer"
-            style={
-              themeMode === 'midnight'
-                ? { backgroundColor: '#38BDF8', color: '#0B132B' }
-                : { color: 'var(--theme-text-muted)' }
-            }
-          >
-            <Moon size={11} />
-            <span>Midnight Sky</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => onSetTheme('charcoal')}
+              className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap"
+              style={
+                themeMode === 'charcoal'
+                  ? { backgroundColor: '#F8B88B', color: '#18181B' }
+                  : { color: 'var(--theme-text-muted)' }
+              }
+            >
+              <Sparkles size={11} className="shrink-0" />
+              <span>Charcoal Gold</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetTheme('midnight')}
+              className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap"
+              style={
+                themeMode === 'midnight'
+                  ? { backgroundColor: '#38BDF8', color: '#0B132B' }
+                  : { color: 'var(--theme-text-muted)' }
+              }
+            >
+              <Moon size={11} className="shrink-0" />
+              <span>Midnight Sky</span>
+            </button>
+          </div>
         </div>
       )}
 
       {/* Centered Commercial Login Card */}
       <section
-        className="relative z-10 w-full max-w-md rounded-3xl p-6 sm:p-8 border space-y-6"
+        className="relative z-10 w-full max-w-md rounded-3xl p-5 sm:p-8 border space-y-5 sm:space-y-6 min-w-0"
         style={{
           backgroundColor: 'var(--theme-card)',
           borderColor: 'var(--theme-border)',
@@ -164,16 +173,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         {/* Shop Identity */}
         <div className="flex flex-col items-center text-center">
           <div
-            className="w-20 h-20 rounded-full p-1.5 flex items-center justify-center overflow-hidden mb-4 border"
+            className="w-20 h-20 rounded-full flex items-center justify-center overflow-hidden mb-4 border bg-white"
             style={{
-              backgroundColor: 'var(--theme-canvas)',
               borderColor: 'var(--theme-accent-border)'
             }}
           >
             <img
-              src="./logo.png"
+              src="./assets/aistudio/00_Original_Master_Logo_a3504ad0.png"
+              onError={(e) => {
+                const target = e.currentTarget;
+                if (!target.dataset.fallbackApplied) {
+                  target.dataset.fallbackApplied = '1';
+                  target.src = './logo.png';
+                }
+              }}
               alt="Shivaji Mobile Logo"
-              className="w-full h-full object-contain"
+              className="w-full h-full object-cover scale-105"
               referrerPolicy="no-referrer"
             />
           </div>
@@ -346,6 +361,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </p>
         )}
       </section>
+      </div>
     </main>
   );
 };

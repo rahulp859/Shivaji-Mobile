@@ -344,6 +344,50 @@ export const MIGRATIONS = [
       ALTER TABLE products ADD COLUMN compatible_models TEXT DEFAULT '';
       CREATE INDEX IF NOT EXISTS idx_products_box_code ON products(box_code);
     `
+  },
+  {
+    version: 7,
+    name: '007_add_repair_job_parts_and_frp_link',
+    sql: `
+      ALTER TABLE repair_jobs ADD COLUMN parts_used_json TEXT DEFAULT '[]';
+      ALTER TABLE repair_jobs ADD COLUMN linked_frp_record_id TEXT DEFAULT '';
+      ALTER TABLE repair_jobs ADD COLUMN linked_frp_token_no TEXT DEFAULT '';
+    `
+  },
+  {
+    version: 8,
+    name: '008_add_category_subtags_and_product_subtag',
+    sql: `
+      ALTER TABLE categories ADD COLUMN sub_tags TEXT DEFAULT '[]';
+      ALTER TABLE categories ADD COLUMN is_service_only INTEGER DEFAULT 0;
+      ALTER TABLE categories ADD COLUMN sort_order INTEGER DEFAULT 99;
+      ALTER TABLE products ADD COLUMN sub_tag TEXT DEFAULT '';
+    `
+  },
+  {
+    version: 9,
+    name: '009_add_frp_drive_sheet_urls',
+    sql: `
+      ALTER TABLE frp_records ADD COLUMN file_url TEXT DEFAULT '';
+      ALTER TABLE frp_records ADD COLUMN sheet_url TEXT DEFAULT '';
+      ALTER TABLE frp_records ADD COLUMN drive_sync_status TEXT DEFAULT '';
+      ALTER TABLE frp_records ADD COLUMN drive_file_name TEXT DEFAULT '';
+    `
+  },
+  {
+    version: 10,
+    name: '010_add_frp_drive_sync_error',
+    sql: `
+      ALTER TABLE frp_records ADD COLUMN drive_sync_error TEXT DEFAULT '';
+    `
+  },
+  {
+    version: 11,
+    name: '011_add_frp_slip_and_doc_drive_urls',
+    sql: `
+      ALTER TABLE frp_records ADD COLUMN slip_drive_url TEXT DEFAULT '';
+      ALTER TABLE frp_records ADD COLUMN doc_drive_url TEXT DEFAULT '';
+    `
   }
 ];
 

@@ -183,7 +183,14 @@ export const GallaExpenseView: React.FC<GallaExpenseViewProps> = ({
       const mode = (tx.paymentMode || 'Cash').toLowerCase();
       if (mode === 'cash') {
         cashSales += netAtDelivery;
-      } else if (mode.includes('credit') || mode === 'pending' || mode.includes('udhaar')) {
+      } else if (
+        mode.includes('credit') ||
+        mode === 'pending' ||
+        mode.includes('udhaar') ||
+        mode.includes('udhar') ||
+        mode.includes('khata')
+      ) {
+        // Credit / Khata-settled bills are counted in Cash/UPI on the exact day each payment is received (via khataCashIn / khataUpiIn)
         creditSales += netAtDelivery;
       } else {
         upiSales += netAtDelivery;

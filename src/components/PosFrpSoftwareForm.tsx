@@ -19,6 +19,7 @@ import {
   Building2
 } from 'lucide-react';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { compressFrpFileToJpeg } from '../services/frpDriveSync';
 
 interface PosFrpSoftwareFormProps {
   activeUserName?: string;
@@ -66,41 +67,7 @@ const BILL_STATUS_OPTIONS: { value: BillStatus; label: string }[] = [
   { value: 'other', label: 'Other Proof' }
 ];
 
-function compressImageToDataUrl(file: File, maxDim = 960, quality = 0.72): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read selected image file'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file'));
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width >= height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas context unavailable'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        resolve(dataUrl);
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
-  });
-}
+// Image compression uses shared compressFrpFileToJpeg(file, 1024, 0.75) for Google Drive upload
 
 export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
   activeUserName,
@@ -180,7 +147,7 @@ export const PosFrpSoftwareForm: React.FC<PosFrpSoftwareFormProps> = ({
     try {
       setIsCompressingPhoto(true);
       setErrorMsg('');
-      const compressed = await compressImageToDataUrl(file, 960, 0.72);
+      const compressed = await compressFrpFileToJpeg(file, 1024, 0.75);
       setCustomerPhotoUrl(compressed);
     } catch {
       setErrorMsg('Failed to process document photo. Try another image.');

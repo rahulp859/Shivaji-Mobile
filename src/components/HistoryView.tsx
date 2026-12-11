@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { Transaction, Category, Product, ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
+import { Transaction, Category, Product, ShopProfile, ShopBrandingSettings, DEFAULT_SHOP_PROFILE, KhataEntry, formatWarrantyBadge, computeWarrantyExpiry } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { escapeHtml } from '../utils/security';
 import { printThermalReceipt, printHtmlViaHiddenIframe } from '../utils/thermalPrint';
 import { useAppDialog, openSafeUrl } from './AppDialogProvider';
+import { DigitalReceiptData, DigitalReceiptModal } from './DigitalReceiptModal';
 import { 
   ArrowUpRight, 
   ArrowDownLeft, 
@@ -24,16 +25,19 @@ import {
   RefreshCw,
   Clock,
   AlertTriangle,
-  RotateCcw
+  RotateCcw,
+  Wallet
 } from 'lucide-react';
 
 interface HistoryViewProps {
   isAdmin?: boolean;
   transactions: Transaction[];
+  khataEntries?: KhataEntry[];
   categories: Category[];
   products: Product[];
   shopUpiId?: string;
   shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
   deleteTransaction: (id: string) => void;
   clearAllTransactions: () => void;
   addTransaction: (tx: Omit<Transaction, 'id' | 'date'>) => void;
@@ -42,10 +46,12 @@ interface HistoryViewProps {
 export const HistoryView: React.FC<HistoryViewProps> = ({
   isAdmin = false,
   transactions,
+  khataEntries = [],
   categories,
   products,
   shopUpiId,
   shopProfile,
+  brandingSettings,
   deleteTransaction,
   clearAllTransactions,
   addTransaction
@@ -58,7 +64,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'warranty'>('ledger');
 
   // --- LEDGER FILTERS ---
-  const [filterType, setFilterType] = useState<'all' | 'procurement' | 'sale' | 'warranty_claim'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'procurement' | 'sale' | 'warranty_claim' | 'khata_payment'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // --- WARRANTY REGISTRY FILTERS ---
@@ -73,6 +79,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [showSwapReceiptModal, setShowSwapReceiptModal] = useState<boolean>(false);
   const [swapReceiptDetails, setSwapReceiptDetails] = useState<any | null>(null);
   const [swapReceiptText, setSwapReceiptText] = useState<string>('');
+  const [shareInvoiceReceipt, setShareInvoiceReceipt] = useState<DigitalReceiptData | null>(null);
 
   // Indian currency formatting helper
   const formatCurrency = (val: number) => {
@@ -83,42 +90,76 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     }).format(val);
   };
 
-  // --- FILTERED TRANSACTIONS (Chronological sorting: newest first) ---
-  const sortedAndFilteredTransactions = useMemo(() => {
-    return [...transactions]
-      .filter((t) => {
-        const matchesType = filterType === 'all' || t.type === filterType;
-        const matchesQuery = 
-          t.productName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          (t.notes && t.notes.toLowerCase().includes(searchQuery.toLowerCase())) ||
-          (t.customerName && t.customerName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-          (t.customerPhone && t.customerPhone.toLowerCase().includes(searchQuery.toLowerCase())) ||
-          t.id.toLowerCase().includes(searchQuery.toLowerCase());
-        return matchesType && matchesQuery;
-      })
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [transactions, filterType, searchQuery]);
+  // --- UNIFIED CHRONOLOGICAL LEDGER FEED (Transactions + Khata Vasooli Payments) ---
+  const ledgerFeed = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    type LedgerItem =
+      | { kind: 'tx'; date: string; tx: Transaction }
+      | { kind: 'khata'; date: string; entry: KhataEntry };
 
-  // --- LEDGER BALANCING STATS ---
+    const items: LedgerItem[] = [];
+
+    if (filterType !== 'khata_payment') {
+      transactions.forEach((t) => {
+        const matchesType = filterType === 'all' || t.type === filterType;
+        if (!matchesType) return;
+        const matchesQuery =
+          !q ||
+          t.productName.toLowerCase().includes(q) ||
+          (t.notes && t.notes.toLowerCase().includes(q)) ||
+          (t.customerName && t.customerName.toLowerCase().includes(q)) ||
+          (t.customerPhone && t.customerPhone.toLowerCase().includes(q)) ||
+          (t.paymentMode && t.paymentMode.toLowerCase().includes(q)) ||
+          t.id.toLowerCase().includes(q);
+        if (matchesQuery) {
+          items.push({ kind: 'tx', date: t.date, tx: t });
+        }
+      });
+    }
+
+    if (filterType === 'all' || filterType === 'khata_payment') {
+      khataEntries.forEach((entry) => {
+        if (entry.entryType !== 'payment') return;
+        const matchesQuery =
+          !q ||
+          entry.partyName.toLowerCase().includes(q) ||
+          (entry.description && entry.description.toLowerCase().includes(q)) ||
+          (entry.paymentMode && entry.paymentMode.toLowerCase().includes(q)) ||
+          entry.id.toLowerCase().includes(q) ||
+          'khata vasooli payment'.includes(q);
+        if (matchesQuery) {
+          items.push({ kind: 'khata', date: entry.date, entry });
+        }
+      });
+    }
+
+    return items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [transactions, khataEntries, filterType, searchQuery]);
+
+  // --- LEDGER BALANCING STATS (Gross Sales strictly from Transactions — Zero Double-Counting!) ---
   const ledgerStats = useMemo(() => {
     const outboundSales = transactions.filter((t) => t.type === 'sale');
     const inboundProcures = transactions.filter((t) => t.type === 'procurement');
     const warrantySwaps = transactions.filter((t) => t.type === 'warranty_claim');
+    const khataPayments = khataEntries.filter((e) => e.entryType === 'payment');
 
     const totalInboundCost = inboundProcures.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
     const totalOutboundRev = outboundSales.reduce((sum, t) => sum + (t.quantity * t.unitPrice), 0);
+    const totalKhataCollected = khataPayments.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
     const netCashflow = totalOutboundRev - totalInboundCost;
 
     return {
       totalInboundCost,
       totalOutboundRev,
+      totalKhataCollected,
       netCashflow,
       inboundCount: inboundProcures.length,
       outboundCount: outboundSales.length,
-      warrantySwapCount: warrantySwaps.length
+      warrantySwapCount: warrantySwaps.length,
+      khataPaymentCount: khataPayments.length
     };
-  }, [transactions]);
+  }, [transactions, khataEntries]);
 
   // --- EXTRACT TRANSACTIONS ELIGIBLE FOR WARRANTY REGISTRY ---
   // Sales of products that contain a warrantyExpiry value
@@ -259,6 +300,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       paymentMode: 'Free Swap'
     });
 
+    const resolvedExpiryText =
+      formatWarrantyBadge(swapOriginalTx.warrantyMonths, swapOriginalTx.warrantyExpiry) ||
+      swapOriginalTx.warrantyExpiry ||
+      'Original Purchase Warranty';
+
     // Generate Invoice/Receipt Info for Swap
     const receipt = {
       id: swapId,
@@ -268,8 +314,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       customerPhone: swapOriginalTx.customerPhone || '',
       reason: swapReason.trim(),
       date: generatedDateString,
-      originalExpiry: swapOriginalTx.warrantyExpiry,
-      warrantyExpiry: swapOriginalTx.warrantyExpiry // Original warranty expiry remains fully active!
+      originalExpiry: swapOriginalTx.warrantyExpiry || resolvedExpiryText,
+      warrantyExpiry: swapOriginalTx.warrantyExpiry || resolvedExpiryText // Original warranty expiry remains fully active!
     };
 
     const waText = `*${resolvedShop.shopName.toUpperCase()}* 🛡️📱
@@ -287,7 +333,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
 ----------------------------------------
 🛡️ *Warranty Status:* REMAINS ACTIVE
-📅 *Warranty Period Ends:* ${receipt.originalExpiry}
+📅 *Coverage:* ${resolvedExpiryText}
 ----------------------------------------
 *Policy:* Your original purchase warranty remains active and unaffected by this replacement.
 
@@ -483,9 +529,13 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
 
             {/* Quick Summary Badges */}
             <div className="bg-slate-50/95 dark:bg-[#090D16]/90 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap gap-2 text-[10px]">
+              <span className="text-slate-500 dark:text-slate-400">
+                Khata Vasooli: <strong className="text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">{formatCurrency(ledgerStats.totalKhataCollected)} ({ledgerStats.khataPaymentCount})</strong>
+              </span>
+              <span className="text-gray-600 font-mono">|</span>
               <span className="text-slate-500 dark:text-slate-400">Claims Logged: <strong className="text-emerald-700 dark:text-emerald-400 font-mono">{ledgerStats.warrantySwapCount} claims</strong></span>
               <span className="text-gray-600 font-mono">|</span>
-              <span className="text-slate-500 dark:text-slate-400">Total Activities: <strong className="text-slate-900 dark:text-white font-mono">{transactions.length} records</strong></span>
+              <span className="text-slate-500 dark:text-slate-400">Total Activities: <strong className="text-slate-900 dark:text-white font-mono">{transactions.length + ledgerStats.khataPaymentCount} records</strong></span>
             </div>
           </div>
 
@@ -516,6 +566,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                 {[
                   { key: 'all', label: 'All' },
                   { key: 'sale', label: 'Sales' },
+                  { key: 'khata_payment', label: `Khata Vasooli (${ledgerStats.khataPaymentCount})` },
                   { key: 'procurement', label: 'Purchases' },
                   { key: 'warranty_claim', label: 'Swaps' }
                 ].map((btn) => (
@@ -563,21 +614,92 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                   </button>
                 )}
                 <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-[#090D16] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800">
-                  {sortedAndFilteredTransactions.length} items found
+                  {ledgerFeed.length} items found
                 </span>
               </div>
             </div>
 
-            {sortedAndFilteredTransactions.length === 0 ? (
+            {ledgerFeed.length === 0 ? (
               <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-xs italic">
                 No matching transactions found in the database.
               </div>
             ) : (
               <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[450px] overflow-y-auto">
-                {sortedAndFilteredTransactions.map((t) => {
+                {ledgerFeed.map((item) => {
+                  if (item.kind === 'khata') {
+                    const entry = item.entry;
+                    const dateObj = new Date(entry.date);
+                    return (
+                      <div key={`khata_${entry.id}`} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#1D212E]/40 transition-colors">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
+                            <Wallet size={15} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-50 dark:bg-emerald-500/15 px-1.5 py-0.5 rounded border border-emerald-500/25">
+                                KHATA VASOOLI
+                              </span>
+                              <h5 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                {entry.partyName}
+                              </h5>
+                              <span className="text-[8px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                                {entry.paymentMode || 'Cash'}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono text-slate-500 dark:text-slate-400 mt-1.5">
+                              <span className="px-1 rounded-[3px] text-[7px] font-bold uppercase bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                                Khata Payment
+                              </span>
+                              <span>•</span>
+                              <span className="flex items-center gap-0.5">
+                                <Calendar size={10} />
+                                {dateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                              {entry.recordedBy && (
+                                <>
+                                  <span>•</span>
+                                  <span>By {entry.recordedBy}</span>
+                                </>
+                              )}
+                            </div>
+                            {entry.description && (
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-1.5 flex items-center gap-1">
+                                <FileText size={10} className="text-gray-600" />
+                                <span className="italic line-clamp-1">"{entry.description}"</span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t border-slate-200 dark:border-slate-800 sm:border-t-0">
+                          <div className="text-left sm:text-right">
+                            <span className="text-xs font-mono font-bold block text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              +{formatCurrency(entry.amount)}
+                            </span>
+                            <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono block">
+                              Khata Recovery • Galla In
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const t = item.tx;
                   const dateObj = new Date(t.date);
                   const isSale = t.type === 'sale';
                   const isClaim = t.type === 'warranty_claim';
+                  const matchedProd = products.find((p) => p.id === t.productId);
+                  const resolvedWarrantyMonths =
+                    t.warrantyMonths || (isSale ? matchedProd?.warrantyMonths || 0 : 0);
+                  const resolvedWarrantyExpiry =
+                    t.warrantyExpiry ||
+                    (isSale && resolvedWarrantyMonths > 0
+                      ? computeWarrantyExpiry(resolvedWarrantyMonths, dateObj)
+                      : undefined);
+                  const warrantyBadge = isSale
+                    ? formatWarrantyBadge(resolvedWarrantyMonths, resolvedWarrantyExpiry)
+                    : '';
 
                   return (
                     <div key={t.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#1D212E]/40 transition-colors">
@@ -625,11 +747,11 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                               <Calendar size={10} />
                               {dateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                             </span>
-                            {t.warrantyExpiry && (
+                            {warrantyBadge && (
                               <>
                                 <span>•</span>
-                                <span className="text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-0.5">
-                                  🛡️ End: {t.warrantyExpiry}
+                                <span className="text-emerald-700 dark:text-emerald-400 font-bold inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-200/80 dark:border-emerald-500/30">
+                                  🛡️ {warrantyBadge}
                                 </span>
                               </>
                             )}
@@ -669,7 +791,24 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                          {isSale && Boolean(warrantyBadge) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenSwapModal({
+                                  ...t,
+                                  warrantyMonths: resolvedWarrantyMonths || undefined,
+                                  warrantyExpiry: resolvedWarrantyExpiry
+                                })
+                              }
+                              className="px-2 py-1 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 rounded-lg text-amber-700 dark:text-amber-300 text-[10px] font-mono font-bold transition-all border border-amber-300 dark:border-amber-500/40 shrink-0 flex items-center gap-1 cursor-pointer"
+                              title="1-tap ₹0 Warranty Replacement (deducts 1 good stock, logs 1 Defective / Supplier Claim)"
+                            >
+                              <RefreshCw size={11} />
+                              <span>Warranty Replace</span>
+                            </button>
+                          )}
                           {isSale && (
                             <>
                               <button
@@ -689,7 +828,8 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                                           name: t.productName,
                                           quantity: t.quantity,
                                           unitPrice: t.unitPrice,
-                                          warrantyExpiry: t.warrantyExpiry
+                                          warrantyMonths: resolvedWarrantyMonths || undefined,
+                                          warrantyExpiry: resolvedWarrantyExpiry
                                         }
                                       ]
                                     },
@@ -721,7 +861,8 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                                           name: t.productName,
                                           quantity: t.quantity,
                                           unitPrice: t.unitPrice,
-                                          warrantyExpiry: t.warrantyExpiry
+                                          warrantyMonths: resolvedWarrantyMonths || undefined,
+                                          warrantyExpiry: resolvedWarrantyExpiry
                                         }
                                       ]
                                     },
@@ -737,36 +878,34 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                               </button>
                             </>
                           )}
-                          {isSale && t.customerPhone && (
+                          {isSale && (
                             <button
+                              type="button"
                               onClick={() => {
-                                const warrantySnippet = t.warrantyExpiry 
-                                  ? `\n🛡️ *Warranty Expiry:* ${t.warrantyExpiry}\n` 
-                                  : '';
-                                const waMsg = `*${resolvedShop.shopName.toUpperCase()}* 📱 Receipt
-----------------------------------------
-👤 *Customer:* ${t.customerName || 'Valued Customer'}
-📅 *Date:* ${new Date(t.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-
-*Details:*
-📦 *Product:* ${t.productName}
-🔢 *Qty:* ${t.quantity} unit(s)
-💰 *Rate:* ₹${t.unitPrice}
-${warrantySnippet}
-----------------------------------------
-💵 *Grand Total:* ₹${t.quantity * t.unitPrice}
-💳 *Paid Via:* ${t.paymentMode || 'Cash'}
-----------------------------------------
-${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
-                                
-                                const cleanDigits = (t.customerPhone || '').replace(/\D/g, '');
-                                const formattedPhone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
-                                openSafeUrl(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(waMsg)}`);
+                                const total = Math.round(t.quantity * t.unitPrice * 100) / 100;
+                                const isCredit = t.paymentMode === 'Store Credit' || t.paymentMode === 'Pending';
+                                setShareInvoiceReceipt({
+                                  id: t.id,
+                                  date: t.date,
+                                  customerName: t.customerName || 'Walk-in Customer',
+                                  customerPhone: t.customerPhone || '',
+                                  productName: t.productName,
+                                  quantity: t.quantity,
+                                  unitPrice: t.unitPrice,
+                                  totalPrice: total,
+                                  paymentMode: t.paymentMode || 'Cash',
+                                  paidAmount: isCredit ? 0 : total,
+                                  balanceDue: isCredit ? total : 0,
+                                  warrantyMonths: resolvedWarrantyMonths || undefined,
+                                  warrantyExpiry: resolvedWarrantyExpiry,
+                                  notes: t.notes,
+                                  documentType: 'INVOICE'
+                                });
                               }}
-                              className="px-2 py-1 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 rounded-lg text-emerald-700 dark:text-emerald-400 text-[10px] font-mono font-bold transition-all border border-emerald-200 dark:border-emerald-500/35 shrink-0"
-                              title="Resend invoice on WhatsApp"
+                              className="px-2 py-1 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 rounded-lg text-emerald-700 dark:text-emerald-400 text-[10px] font-mono font-bold transition-all border border-emerald-200 dark:border-emerald-500/35 shrink-0 cursor-pointer"
+                              title="Share invoice on WhatsApp (Text or Branded PNG)"
                             >
-                              WA 🚀
+                              WA
                             </button>
                           )}
 
@@ -993,24 +1132,26 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                                   <span className="text-teal-700 dark:text-teal-300">Claimed: {new Date(claim.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                                   <p className="text-slate-500 dark:text-slate-400 line-clamp-1 truncate text-[9px] italic">"{claim.notes}"</p>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const ok = await confirmAction({
-                                      title: 'Delete Warranty Claim',
-                                      message: 'Delete this warranty claim record and restore active inventory?',
-                                      confirmLabel: 'Delete Claim',
-                                      destructive: true
-                                    });
-                                    if (ok) {
-                                      deleteTransaction(claim.id);
-                                    }
-                                  }}
-                                  className="text-slate-500 dark:text-slate-400 hover:text-red-400 transition-colors shrink-0 p-0.5"
-                                  title="Delete Replacement Claim"
-                                >
-                                  <Trash2 size={10} />
-                                </button>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const ok = await confirmAction({
+                                        title: 'Delete Warranty Claim',
+                                        message: 'Delete this warranty claim record and restore active inventory?',
+                                        confirmLabel: 'Delete Claim',
+                                        destructive: true
+                                      });
+                                      if (ok) {
+                                        deleteTransaction(claim.id);
+                                      }
+                                    }}
+                                    className="text-slate-500 dark:text-slate-400 hover:text-red-400 transition-colors shrink-0 p-0.5"
+                                    title="Delete Replacement Claim"
+                                  >
+                                    <Trash2 size={10} />
+                                  </button>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -1034,24 +1175,26 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
                           Issue Replacement Swap
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const ok = await confirmAction({
-                              title: 'Delete Sale Invoice',
-                              message: 'Permanently delete this original sale invoice and restore its corresponding inventory count?',
-                              confirmLabel: 'Delete Invoice',
-                              destructive: true
-                            });
-                            if (ok) {
-                              deleteTransaction(originalSale.id);
-                            }
-                          }}
-                          className="p-2 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-500/15 hover:border-rose-500/30 rounded-xl text-rose-700 dark:text-rose-400 transition-colors"
-                          title="Delete Original Sale Invoice & Void Warranty"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await confirmAction({
+                                title: 'Delete Sale Invoice',
+                                message: 'Permanently delete this original sale invoice and restore its corresponding inventory count?',
+                                confirmLabel: 'Delete Invoice',
+                                destructive: true
+                              });
+                              if (ok) {
+                                deleteTransaction(originalSale.id);
+                              }
+                            }}
+                            className="p-2 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-500/15 hover:border-rose-500/30 rounded-xl text-rose-700 dark:text-rose-400 transition-colors"
+                            title="Delete Original Sale Invoice & Void Warranty"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1249,6 +1392,15 @@ ${resolvedShop.receiptFooter || 'Thank You! Visit Again.'} 🙏`;
           </div>
         </div>
       )}
+
+      <DigitalReceiptModal
+        receipt={shareInvoiceReceipt}
+        shopProfile={resolvedShop}
+        brandingSettings={brandingSettings}
+        shopUpiId={shopUpiId}
+        captureId="shivaji-receipt-card"
+        onClose={() => setShareInvoiceReceipt(null)}
+      />
     </div>
   );
 };

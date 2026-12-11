@@ -13,7 +13,7 @@ service cloud.firestore {
     // ZERO-TRUST AUTHENTICATION & ROLE HELPERS
     // ----------------------------------------------------
     function authEmail() {
-      return (request.auth != null && request.auth.token.email is string)
+      return (request.auth != null && 'email' in request.auth.token && request.auth.token.email is string)
         ? request.auth.token.email.lower()
         : '';
     }
@@ -38,11 +38,11 @@ service cloud.firestore {
     }
 
     function isSharedShop(data) {
-      return data.shopId == 'shivaji_mobile_main';
+      return 'shopId' in data && data.shopId == 'shivaji_mobile_main';
     }
 
     function isLegacyOwnerDoc(data) {
-      return data.userId == 'V55Zh0P1LyWE9UZ8Majo1RtACze2';
+      return 'userId' in data && data.userId == 'V55Zh0P1LyWE9UZ8Majo1RtACze2';
     }
 
     function isWorkspaceDoc(data) {
@@ -97,12 +97,19 @@ service cloud.firestore {
     }
 
     function isValidCategory(data) {
-      return data.keys().hasOnly(['key', 'name', 'icon', 'gradientFrom', 'gradientTo', 'userId', 'shopId', 'createdBy']) &&
+      return data.keys().hasOnly([
+        'key', 'name', 'icon', 'gradientFrom', 'gradientTo',
+        'subTags', 'isServiceOnly', 'sortOrder',
+        'userId', 'shopId', 'createdBy'
+      ]) &&
         isNonEmptyString(data.key, 80) &&
         isNonEmptyString(data.name, 100) &&
         isNonEmptyString(data.icon, 60) &&
         isNonEmptyString(data.gradientFrom, 32) &&
         isNonEmptyString(data.gradientTo, 32) &&
+        (!('subTags' in data) || data.subTags == null || (data.subTags is list && data.subTags.size() <= 40)) &&
+        isOptionalBool(data, 'isServiceOnly') &&
+        isOptionalNumber(data, 'sortOrder') &&
         isSharedShop(data) &&
         isNonEmptyString(data.userId, 128) &&
         isOptionalString(data, 'createdBy', 254);
@@ -113,7 +120,8 @@ service cloud.firestore {
         'id', 'name', 'sku', 'categoryKey', 'quantity', 'purchaseCost',
         'minSellPrice', 'recommendedSellPrice', 'lastUpdated', 'warrantyMonths',
         'defectiveQuantity', 'userId', 'shopId', 'createdBy', 'isFolder', 'brand',
-        'primaryModel', 'variants', 'compatibility', 'boxCode', 'glassType', 'compatibleModels'
+        'primaryModel', 'variants', 'compatibility', 'boxCode', 'glassType',
+        'compatibleModels', 'subTag'
       ]) &&
         isNonEmptyString(data.id, 100) &&
         isNonEmptyString(data.name, 200) &&
@@ -136,14 +144,15 @@ service cloud.firestore {
         (!('compatibility' in data) || (data.compatibility is list && data.compatibility.size() <= 100)) &&
         isOptionalString(data, 'boxCode', 40) &&
         isOptionalString(data, 'glassType', 80) &&
-        isOptionalString(data, 'compatibleModels', 2000);
+        isOptionalString(data, 'compatibleModels', 2000) &&
+        isOptionalString(data, 'subTag', 80);
     }
 
     function isValidTransaction(data) {
       return data.keys().hasOnly([
         'id', 'type', 'productId', 'productName', 'categoryKey', 'quantity',
         'unitPrice', 'date', 'notes', 'paymentMode', 'customerPhone',
-        'customerName', 'warrantyExpiry', 'frpRecordId', 'frpTokenNo',
+        'customerName', 'warrantyMonths', 'warrantyExpiry', 'frpRecordId', 'frpTokenNo',
         'userId', 'shopId', 'createdBy'
       ]) &&
         isNonEmptyString(data.id, 100) &&
@@ -158,6 +167,7 @@ service cloud.firestore {
         isOptionalString(data, 'paymentMode', 64) &&
         isOptionalString(data, 'customerPhone', 40) &&
         isOptionalString(data, 'customerName', 150) &&
+        isOptionalNumber(data, 'warrantyMonths') &&
         isOptionalString(data, 'warrantyExpiry', 64) &&
         isOptionalString(data, 'frpRecordId', 100) &&
         isOptionalString(data, 'frpTokenNo', 64) &&
@@ -166,11 +176,12 @@ service cloud.firestore {
         isOptionalString(data, 'createdBy', 254);
     }
 
-    function isValidFrpRecord(data) {
+    function isValidFrpRecord(data, isUpdate) {
       return data.keys().hasOnly([
         'id', 'tokenNo', 'date', 'customerType', 'customerName', 'customerMobile',
         'customerAadhar', 'customerAddress', 'idProofType', 'idProofNumber',
-        'customerPhotoUrl', 'shopName', 'shopkeeperName', 'shopkeeperMobile',
+        'customerPhotoUrl', 'fileUrl', 'slipDriveUrl', 'docDriveUrl', 'sheetUrl', 'driveSyncStatus', 'driveSyncError', 'driveFileName',
+        'shopName', 'shopkeeperName', 'shopkeeperMobile',
         'mobileBrand', 'modelName', 'basebandVersion', 'androidVersion',
         'imei1', 'imei2', 'serialNumber', 'billStatus', 'workType', 'charge',
         'paymentMode', 'status', 'technicianNotes', 'declarationAccepted',
@@ -188,9 +199,36 @@ service cloud.firestore {
         isOptionalString(data, 'idProofNumber', 128) &&
         (!('customerPhotoUrl' in data) || data.customerPhotoUrl == null || data.customerPhotoUrl == '' || (
           data.customerPhotoUrl is string &&
-          data.customerPhotoUrl.size() <= 250000 &&
-          data.customerPhotoUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+          data.customerPhotoUrl.size() <= 600 &&
+          data.customerPhotoUrl.matches('^https://.*')
+        ) || (
+          isUpdate &&
+          'customerPhotoUrl' in resource.data &&
+          data.customerPhotoUrl == resource.data.customerPhotoUrl
         )) &&
+        (!('fileUrl' in data) || data.fileUrl == null || data.fileUrl == '' || (
+          data.fileUrl is string &&
+          data.fileUrl.size() <= 600 &&
+          data.fileUrl.matches('^https://.*')
+        )) &&
+        (!('slipDriveUrl' in data) || data.slipDriveUrl == null || data.slipDriveUrl == '' || (
+          data.slipDriveUrl is string &&
+          data.slipDriveUrl.size() <= 600 &&
+          data.slipDriveUrl.matches('^https://.*')
+        )) &&
+        (!('docDriveUrl' in data) || data.docDriveUrl == null || data.docDriveUrl == '' || (
+          data.docDriveUrl is string &&
+          data.docDriveUrl.size() <= 600 &&
+          data.docDriveUrl.matches('^https://.*')
+        )) &&
+        (!('sheetUrl' in data) || data.sheetUrl == null || data.sheetUrl == '' || (
+          data.sheetUrl is string &&
+          data.sheetUrl.size() <= 600 &&
+          data.sheetUrl.matches('^https://.*')
+        )) &&
+        (!('driveSyncStatus' in data) || data.driveSyncStatus == null || data.driveSyncStatus == '' || data.driveSyncStatus in ['synced', 'pending', 'failed']) &&
+        isOptionalString(data, 'driveSyncError', 300) &&
+        isOptionalString(data, 'driveFileName', 180) &&
         isOptionalString(data, 'shopName', 150) &&
         isOptionalString(data, 'shopkeeperName', 150) &&
         isOptionalString(data, 'shopkeeperMobile', 40) &&
@@ -304,6 +342,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
         'id', 'jobToken', 'customerName', 'customerPhone', 'deviceBrand', 'deviceModel',
         'imeiOrSerial', 'passcodeNote', 'problemDescription', 'accessoriesReceived',
+        'partsUsed', 'linkedFrpRecordId', 'linkedFrpTokenNo',
         'estimatedCost', 'advancePaid', 'advanceMode', 'finalCost', 'status',
         'technicianName', 'technicianNotes', 'expectedDeliveryDate', 'deliveredAt',
         'billedTransactionId', 'createdAt', 'updatedAt', 'userId', 'shopId', 'createdBy'
@@ -320,6 +359,11 @@ service cloud.firestore {
         (!('accessoriesReceived' in data) || data.accessoriesReceived == null || (
           data.accessoriesReceived is list && data.accessoriesReceived.size() <= 10
         )) &&
+        (!('partsUsed' in data) || data.partsUsed == null || (
+          data.partsUsed is list && data.partsUsed.size() <= 25
+        )) &&
+        isOptionalString(data, 'linkedFrpRecordId', 100) &&
+        isOptionalString(data, 'linkedFrpTokenNo', 64) &&
         data.estimatedCost is number && data.estimatedCost >= 0 && data.estimatedCost <= 10000000 &&
         data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 10000000 &&
         (!('advanceMode' in data) || data.advanceMode == null || data.advanceMode in ['Cash', 'UPI', 'Card', 'Bank Transfer']) &&
@@ -358,6 +402,28 @@ service cloud.firestore {
         isOptionalString(data, 'createdBy', 254);
     }
 
+    function isValidShopSettings(data) {
+      return data.keys().hasOnly([
+        'customLogoDataUrl', 'upiQrImageDataUrl', 'authorizedSignatureName',
+        'updatedAt', 'userId', 'shopId', 'createdBy'
+      ]) &&
+        (!('customLogoDataUrl' in data) || data.customLogoDataUrl == null || data.customLogoDataUrl == '' || (
+          data.customLogoDataUrl is string &&
+          data.customLogoDataUrl.size() <= 180000 &&
+          data.customLogoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        )) &&
+        (!('upiQrImageDataUrl' in data) || data.upiQrImageDataUrl == null || data.upiQrImageDataUrl == '' || (
+          data.upiQrImageDataUrl is string &&
+          data.upiQrImageDataUrl.size() <= 260000 &&
+          data.upiQrImageDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        )) &&
+        isNonEmptyString(data.authorizedSignatureName, 100) &&
+        isOptionalString(data, 'updatedAt', 64) &&
+        isSharedShop(data) &&
+        isNonEmptyString(data.userId, 128) &&
+        isOptionalString(data, 'createdBy', 254);
+    }
+
     // ----------------------------------------------------
     // ALLOWED STAFF ALLOWLIST (OWNER WRITES, SELF-CHECK READ)
     // ----------------------------------------------------
@@ -384,8 +450,8 @@ service cloud.firestore {
     match /frp_records/{recordId} {
       allow get: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
-      allow create: if isValidId(recordId) && isAuthorizedShopUser() && isValidFrpRecord(request.resource.data);
-      allow update: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidFrpRecord(request.resource.data);
+      allow create: if isValidId(recordId) && isAuthorizedShopUser() && isValidFrpRecord(request.resource.data, false);
+      allow update: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidFrpRecord(request.resource.data, true);
       allow delete: if isValidId(recordId) && isOwner();
     }
 
@@ -492,6 +558,19 @@ service cloud.firestore {
       allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow create, update: if isValidId(profileId) && isOwner() && isValidShopProfile(request.resource.data);
       allow delete: if isValidId(profileId) && isOwner();
+    }
+
+    // ----------------------------------------------------
+    // SHARED SHOP BILL & BRANDING SETTINGS (OWNER WRITES, STAFF READS)
+    // ----------------------------------------------------
+    match /shop_settings/{settingId} {
+      allow get: if isValidId(settingId) && isAuthorizedShopUser() && (
+        settingId == 'shivaji_mobile_main' ||
+        isWorkspaceDoc(resource.data)
+      );
+      allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
+      allow create, update: if isValidId(settingId) && isOwner() && isValidShopSettings(request.resource.data);
+      allow delete: if isValidId(settingId) && isOwner();
     }
   }
 }

@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { FrpRecord, RepairJob, Transaction, ShopProfile } from '../types';
+import React, { useState, useMemo, useEffect } from 'react';
+import { FrpRecord, RepairJob, Transaction, ShopProfile, ShopBrandingSettings, Product, Category } from '../types';
 import { RepairJobsView } from './RepairJobsView';
 import { FrpRegisterView } from './FrpRegisterView';
 import { Wrench, ShieldCheck } from 'lucide-react';
@@ -9,6 +9,9 @@ interface ServiceHubViewProps {
   activeUserName: string;
   shopUpiId: string;
   shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
+  products?: Product[];
+  categories?: Category[];
   // Repair Job Cards
   repairJobs: RepairJob[];
   onAddRepairJob: (job: Omit<RepairJob, 'id' | 'jobToken' | 'createdAt' | 'updatedAt'>) => RepairJob;
@@ -29,12 +32,33 @@ interface ServiceHubViewProps {
   frpRecords: FrpRecord[];
   addFrpRecord: (
     record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
-    addToLedger?: boolean
+    addToLedger?: boolean,
+    options?: { deferDriveSync?: boolean; docImageBase64?: string }
   ) => FrpRecord;
-  updateFrpRecord: (id: string, updates: Partial<FrpRecord>) => void;
+  updateFrpRecord: (
+    id: string,
+    updates: Partial<FrpRecord>,
+    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+  ) => void;
   deleteFrpRecord: (id: string) => void;
+  pendingFrpDriveCount?: number;
+  pendingFrpPreviews?: Record<string, string>;
+  retryFrpDriveSync?: (recordId?: string) => Promise<{ syncedCount: number; remainingCount: number; lastError?: string }>;
+  uploadFrpSlipToDrive?: (
+    record: FrpRecord,
+    slipImageBase64?: string,
+    docImageBase64?: string
+  ) => Promise<{
+    status: 'synced' | 'pending' | 'failed';
+    fileUrl?: string;
+    slipDriveUrl?: string;
+    docDriveUrl?: string;
+    sheetUrl?: string;
+    error?: string;
+  }>;
   formatCurrency?: (val: number) => string;
   initialSubTab?: 'jobs' | 'frp';
+  autoOpenNewFrpNonce?: number;
 }
 
 export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
@@ -42,6 +66,9 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
   activeUserName,
   shopUpiId,
   shopProfile,
+  brandingSettings,
+  products = [],
+  categories = [],
   repairJobs,
   onAddRepairJob,
   onUpdateRepairJob,
@@ -52,10 +79,25 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
   addFrpRecord,
   updateFrpRecord,
   deleteFrpRecord,
+  pendingFrpDriveCount = 0,
+  pendingFrpPreviews = {},
+  retryFrpDriveSync,
+  uploadFrpSlipToDrive,
   formatCurrency,
-  initialSubTab = 'jobs'
+  initialSubTab = 'jobs',
+  autoOpenNewFrpNonce = 0
 }) => {
   const [subTab, setSubTab] = useState<'jobs' | 'frp'>(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    if (autoOpenNewFrpNonce > 0) {
+      setSubTab('frp');
+    }
+  }, [autoOpenNewFrpNonce]);
 
   const activeJobsCount = useMemo(
     () =>
@@ -133,23 +175,36 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
           isAdmin={isAdmin}
           activeUserName={activeUserName}
           repairJobs={repairJobs}
+          products={products}
+          categories={categories}
+          frpRecords={frpRecords}
           shopUpiId={shopUpiId}
           shopProfile={shopProfile}
+          brandingSettings={brandingSettings}
           onAddRepairJob={onAddRepairJob}
           onUpdateRepairJob={onUpdateRepairJob}
           onDeleteRepairJob={onDeleteRepairJob}
           onAddTransaction={onAddTransaction}
           onRecordCreditSaleToKhata={onRecordCreditSaleToKhata}
+          onAddFrpRecord={addFrpRecord}
+          onUpdateFrpRecord={updateFrpRecord}
         />
       ) : (
         <FrpRegisterView
           isAdmin={isAdmin}
+          activeUserName={activeUserName}
           frpRecords={frpRecords}
           addFrpRecord={addFrpRecord}
           updateFrpRecord={updateFrpRecord}
           deleteFrpRecord={deleteFrpRecord}
+          pendingFrpDriveCount={pendingFrpDriveCount}
+          pendingFrpPreviews={pendingFrpPreviews}
+          retryFrpDriveSync={retryFrpDriveSync}
+          uploadFrpSlipToDrive={uploadFrpSlipToDrive}
           formatCurrency={formatCurrency}
           shopProfile={shopProfile}
+          brandingSettings={brandingSettings}
+          autoOpenNewEntryNonce={autoOpenNewFrpNonce}
         />
       )}
     </div>

@@ -1,4 +1,4 @@
-import { RepairJob, ShopProfile, DEFAULT_SHOP_PROFILE } from '../types';
+import { RepairJob, ShopProfile, DEFAULT_SHOP_PROFILE, formatWarrantyBadge } from '../types';
 import { escapeHtml } from './security';
 
 export type ThermalPaperWidth = '58mm' | '80mm';
@@ -131,12 +131,13 @@ export function printThermalReceipt(
       const qty = Number(item.quantity) || 1;
       const rate = Number(item.unitPrice) || 0;
       const lineTotal = Math.round(qty * rate);
-      const warrantyLine =
-        item.warrantyMonths && item.warrantyMonths > 0
-          ? `<div class="sub">Warranty: ${escapeHtml(item.warrantyMonths)}M${
-              item.warrantyExpiry ? ` (till ${escapeHtml(formatDateIN(item.warrantyExpiry))})` : ''
-            }</div>`
-          : '';
+      const formattedWarranty = formatWarrantyBadge(
+        item.warrantyMonths,
+        item.warrantyExpiry ? formatDateIN(item.warrantyExpiry) : undefined
+      );
+      const warrantyLine = formattedWarranty
+        ? `<div class="sub">${escapeHtml(formattedWarranty)}</div>`
+        : '';
       return `
         <tr>
           <td class="item-name" colspan="3">${escapeHtml(item.name)}${warrantyLine}</td>

@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
+    "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-electron",
     "lint": "tsc --noEmit",
@@ -16,11 +17,13 @@
     "electron:pack": "vite build && electron-builder --dir"
   },
   "dependencies": {
+    "@google/genai": "^3.9.0",
     "@tailwindcss/vite": "^4.1.14",
     "@tesseract.js-data/eng": "^1.0.0",
     "@vitejs/plugin-react": "^5.0.4",
     "crypto-js": "^4.2.0",
     "firebase": "^12.16.0",
+    "html-to-image": "^1.11.13",
     "html2canvas": "^1.4.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
