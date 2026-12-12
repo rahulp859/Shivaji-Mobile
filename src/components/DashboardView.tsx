@@ -3699,30 +3699,35 @@ _Visit again soon!_`;
       {/* SYSTEM LOW-STOCK DEFICIT FLAGS */}
       {stats.lowStockItems.length > 0 && (
         <div className="bg-white dark:bg-[#111827] border border-amber-200 dark:border-amber-500/35 p-4 rounded-2xl">
-          <div className="flex items-center gap-2 mb-3 text-amber-700 dark:text-amber-400">
-            <AlertTriangle size={16} />
-            <h4 className="font-display font-bold text-sm">Inventory Critical Restock Needed</h4>
+          <div className="flex items-center justify-between gap-2 mb-3 text-amber-700 dark:text-amber-400">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle size={16} className="shrink-0" />
+              <h4 className="font-display font-bold text-sm truncate">Inventory Critical Restock Needed</h4>
+            </div>
+            <span className="text-[11px] font-mono font-bold shrink-0">
+              {stats.lowStockItems.length} {stats.lowStockItems.length === 1 ? 'item' : 'items'}
+            </span>
           </div>
-          <div className="space-y-2.5">
+          <div className="space-y-2.5 max-h-[142px] overflow-y-auto overscroll-contain pr-1">
             {stats.lowStockItems.map((p) => {
               const cat = categories.find(c => c.key === p.categoryKey);
               return (
-                <div key={p.id} className="bg-slate-100/80 dark:bg-[#090D16] rounded-xl p-3 border border-amber-500/10 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
+                <div key={p.id} className="bg-slate-100/80 dark:bg-[#090D16] rounded-xl p-3 border border-amber-500/10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div 
-                      className="w-8 h-8 rounded-lg flex items-center justify-center"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
                       style={{ background: `linear-gradient(135deg, ${cat?.gradientFrom || '#333'}, ${cat?.gradientTo || '#555'})` }}
                     >
                       <CategoryIcon name={cat?.icon || 'Layers'} className="text-white" size={14} />
                     </div>
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white">{p.name}</p>
-                      <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{p.name}</p>
+                      <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
                         SKU: {p.sku}
                       </p>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span className="text-xs text-amber-700 dark:text-amber-400 font-mono font-bold block">{p.quantity} left</span>
                     <button
                       onClick={() => {
@@ -3733,7 +3738,7 @@ _Visit again soon!_`;
                           setSelectedProductForEdit(p);
                         }
                       }}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 font-mono underline hover:text-[#2DD4BF] active:scale-95 transition-all"
+                      className="text-[10px] text-blue-600 dark:text-blue-400 font-mono underline hover:text-[#2DD4BF] active:scale-95 transition-all cursor-pointer"
                     >
                       Restock Asset
                     </button>
