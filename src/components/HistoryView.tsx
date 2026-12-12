@@ -5,6 +5,7 @@ import { escapeHtml } from '../utils/security';
 import { printThermalReceipt, printHtmlViaHiddenIframe } from '../utils/thermalPrint';
 import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 import { DigitalReceiptData, DigitalReceiptModal } from './DigitalReceiptModal';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 import { 
   ArrowUpRight, 
   ArrowDownLeft, 
@@ -80,6 +81,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [swapReceiptDetails, setSwapReceiptDetails] = useState<any | null>(null);
   const [swapReceiptText, setSwapReceiptText] = useState<string>('');
   const [shareInvoiceReceipt, setShareInvoiceReceipt] = useState<DigitalReceiptData | null>(null);
+
+  useModalBackHandler(showSwapModal, () => setShowSwapModal(false), 'warranty-swap-modal');
+  useModalBackHandler(showSwapReceiptModal, () => setShowSwapReceiptModal(false), 'warranty-swap-receipt');
 
   // Indian currency formatting helper
   const formatCurrency = (val: number) => {
@@ -1362,7 +1366,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                 <button
                   type="button"
                   onClick={() => {
-                    openSafeUrl(`https://api.whatsapp.com/send?text=${encodeURIComponent(swapReceiptText)}`);
+                    openSafeUrl(`https://wa.me/?text=${encodeURIComponent(swapReceiptText)}`);
                   }}
                   className="bg-slate-100/80 dark:bg-[#090D16] hover:bg-gray-800 border border-slate-200 dark:border-slate-800 text-emerald-400 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
                 >

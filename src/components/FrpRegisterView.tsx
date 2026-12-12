@@ -41,7 +41,8 @@ import {
   CloudOff,
   Share2,
   Loader2,
-  PenTool
+  PenTool,
+  MessageCircle
 } from 'lucide-react';
 import {
   FrpRecord,
@@ -68,6 +69,7 @@ import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { TouchSignaturePad } from './TouchSignaturePad';
 import { LiveCounterCameraModal } from './LiveCounterCameraModal';
 import { LegalUndertakingSlipCard } from './LegalUndertakingSlipCard';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 import {
   FrpLocalAssetBundle,
   deleteFrpLocalAssets,
@@ -78,7 +80,9 @@ import {
 import {
   captureElementAsCompressedJpeg,
   downloadElementAsPng,
-  shareElementAsWhatsAppImage
+  isValidWhatsAppPhone,
+  shareElementAsWhatsAppImage,
+  shareElementViaSystemSheet
 } from '../utils/shareReceiptImage';
 import {
   compressFrpDocumentToJpeg,
@@ -375,13 +379,13 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   brandingSettings,
   autoOpenNewEntryNonce = 0
 }) => {
-  const { notify } = useAppDialog();
+  const { notify, promptPhoneNumber } = useAppDialog();
   const lastHandledAutoOpenNonceRef = useRef<number>(0);
   const [retryingDriveId, setRetryingDriveId] = useState<string | null>(null);
   const [testingDriveSync, setTestingDriveSync] = useState<boolean>(false);
   const [driveTestResult, setDriveTestResult] = useState<FrpDriveTestResult | null>(null);
   const [localAssetsMap, setLocalAssetsMap] = useState<Record<string, FrpLocalAssetBundle>>({});
-  const [slipActionBusy, setSlipActionBusy] = useState<'whatsapp' | 'download' | 'drive' | null>(null);
+  const [slipActionBusy, setSlipActionBusy] = useState<'whatsapp' | 'system-share' | 'download' | 'drive' | null>(null);
   const [pendingSlipAutoUpload, setPendingSlipAutoUpload] = useState<{
     record: FrpRecord;
     livePhotoUrl?: string;
@@ -813,6 +817,23 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     setIsCameraOpen(false);
     setCameraError(null);
   };
+
+  // Android WebView / APK hardware Back navigation guards for all FRP modals
+  useModalBackHandler(
+    isNewEntryOpen,
+    () => {
+      stopCameraStream();
+      setIsNewEntryOpen(false);
+    },
+    'frp-entry-form'
+  );
+  useModalBackHandler(Boolean(selectedRecordForView), () => setSelectedRecordForView(null), 'frp-view-dossier');
+  useModalBackHandler(Boolean(selectedRecordForPrint), () => setSelectedRecordForPrint(null), 'frp-legal-slip');
+  useModalBackHandler(isCameraOpen, handleCloseCamera, 'frp-doc-camera');
+  useModalBackHandler(isExportModalOpen, () => setIsExportModalOpen(false), 'frp-export');
+  useModalBackHandler(isPrintAllOpen, () => setIsPrintAllOpen(false), 'frp-print-all');
+  useModalBackHandler(isLegalHelpOpen, () => setIsLegalHelpOpen(false), 'frp-legal-help');
+  useModalBackHandler(Boolean(recordToDelete), () => setRecordToDelete(null), 'frp-delete-confirm');
 
   const handleDocumentFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1362,20 +1383,34 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     return `Shivaji_Undertaking_${record.tokenNo}_${safeName || 'Slip'}.png`;
   };
 
+  const buildSlipSummaryText = (record: FrpRecord) =>
+    `SHIVAJI MOBILE — Undertaking & Service Slip\nJob ID: ${record.tokenNo}\nDevice: ${record.mobileBrand} ${record.modelName}\nWork: ${record.workType}\nCharge: ₹${record.charge} (${record.paymentMode})\nThank you for visiting Shivaji Mobile, Bagdona!`;
+
   const handleShareSlipWhatsApp = async (record: FrpRecord) => {
     if (slipActionBusy) return;
+    let targetPhone =
+      record.customerType === 'other_shop'
+        ? record.shopkeeperMobile || record.customerMobile
+        : record.customerMobile;
+
+    if (!isValidWhatsAppPhone(targetPhone)) {
+      const entered = await promptPhoneNumber({
+        title: 'Enter Customer WhatsApp Number',
+        message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+        initialValue: targetPhone,
+        confirmLabel: 'Copy Slip & Open WhatsApp'
+      });
+      if (!entered) return;
+      targetPhone = entered;
+    }
+
     setSlipActionBusy('whatsapp');
     try {
-      const targetPhone =
-        record.customerType === 'other_shop'
-          ? record.shopkeeperMobile || record.customerMobile
-          : record.customerMobile;
-      const summaryText = `SHIVAJI MOBILE - Police & Cyber Safety Undertaking Slip\nJob ID: ${record.tokenNo}\nDevice: ${record.mobileBrand} ${record.modelName}\nWork: ${record.workType}\nCharge: ₹${record.charge} (${record.paymentMode})\nThank you for visiting Shivaji Mobile, Bagdona!`;
       const result = await shareElementAsWhatsAppImage({
         elementId: 'shivaji-legal-slip-export',
         fileName: buildSlipFileName(record),
         phone: targetPhone,
-        text: summaryText,
+        text: buildSlipSummaryText(record),
         title: `Shivaji Mobile Undertaking Slip - ${record.tokenNo}`,
         pixelRatio: 3,
         backgroundColor: '#F7F5F0'
@@ -1385,6 +1420,28 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       }
     } catch (err: any) {
       notify(err?.message || 'Could not share undertaking slip image.', 'error');
+    } finally {
+      setSlipActionBusy(null);
+    }
+  };
+
+  const handleSystemShareSlip = async (record: FrpRecord) => {
+    if (slipActionBusy) return;
+    setSlipActionBusy('system-share');
+    try {
+      const result = await shareElementViaSystemSheet({
+        elementId: 'shivaji-legal-slip-export',
+        fileName: buildSlipFileName(record),
+        text: buildSlipSummaryText(record),
+        title: `Shivaji Mobile Undertaking Slip - ${record.tokenNo}`,
+        pixelRatio: 3,
+        backgroundColor: '#F7F5F0'
+      });
+      if (result.method !== 'cancelled') {
+        notify(result.message, 'success');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Could not share undertaking slip file.', 'error');
     } finally {
       setSlipActionBusy(null);
     }
@@ -3564,14 +3621,30 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     type="button"
                     disabled={slipActionBusy !== null}
                     onClick={() => handleShareSlipWhatsApp(slipRecord)}
-                    className="flex-1 sm:flex-none min-h-[42px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    className="flex-1 sm:flex-none min-h-[42px] px-4 py-2 bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-sm"
                   >
                     {slipActionBusy === 'whatsapp' ? (
                       <Loader2 size={15} className="animate-spin" />
                     ) : (
-                      <Share2 size={15} />
+                      <MessageCircle size={15} />
                     )}
-                    <span>{slipActionBusy === 'whatsapp' ? 'Preparing PNG...' : 'Share on WhatsApp'}</span>
+                    <span>{slipActionBusy === 'whatsapp' ? 'Preparing...' : 'Send on WhatsApp'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={slipActionBusy !== null}
+                    onClick={() => handleSystemShareSlip(slipRecord)}
+                    title="Share File via System Share Sheet"
+                    aria-label="Share File"
+                    className="min-h-[42px] px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    {slipActionBusy === 'system-share' ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Share2 size={14} />
+                    )}
+                    <span className="hidden sm:inline">Share File</span>
                   </button>
 
                   <button

@@ -3,7 +3,6 @@ import {
   Product,
   Category,
   MOBILE_BRANDS,
-  FOLDER_QUALITIES,
   GLASS_TYPES,
   WARRANTY_OPTIONS,
   formatWarrantyDuration,
@@ -47,6 +46,7 @@ import {
   findMatchingUniversalModel,
   appendModelsToText
 } from '../utils/boxOcr';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface InventoryViewProps {
   isAdmin?: boolean;
@@ -77,6 +77,16 @@ interface InventoryViewProps {
   selectedProductForEdit?: Product | null;
   clearSelectedProductForEdit?: () => void;
 }
+
+const FOLDER_BRAND_SUGGESTIONS = ['Moxey', 'Bazwad', 'ST', 'Diamond', 'KDM'];
+
+const createEmptyBrandRow = (): FolderVariant => ({
+  quality: '',
+  color: '',
+  costPrice: 0,
+  sellingPrice: 0,
+  stock: 0
+});
 
 const NATIVE_ICONS = [
   { name: 'Shield', label: 'Tempered Glass Shield' },
@@ -237,6 +247,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [prodPrimaryModel, setProdPrimaryModel] = useState<string>('');
   const [prodCompatibility, setProdCompatibility] = useState<string>('');
   const [prodVariants, setProdVariants] = useState<FolderVariant[]>([]);
+  const [editingBrandIdx, setEditingBrandIdx] = useState<number | null>(null);
 
   // Universal Fitting / Tempered Glass & Rack states
   const [prodBoxCode, setProdBoxCode] = useState<string>('');
@@ -410,18 +421,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setProdBoxCode('');
     setProdGlassType('');
     setProdCompatibleModels(compatModels.join(', '));
-    // Pre-fill default folder qualities with zero stock to let them easily edit
-    const defaultVariants: FolderVariant[] = [
-      { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
-      { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
-    ];
-    setProdVariants(defaultVariants);
+    // Start with a single clean brand row ready for quick entry
+    setProdVariants([createEmptyBrandRow()]);
+    setEditingBrandIdx(0);
     setIsFormOpen(true);
     setIsRestockOpen(false);
     setIsCategoryManagerOpen(false);
     scrollFormIntoView();
     if (clearSelectedProductForEdit) clearSelectedProductForEdit();
-    setStatusMessage(`🔧 Loaded specs for "${comboName}"! Enter your active stock count & costs below.`);
+    setStatusMessage(`🔧 Loaded specs for "${comboName}"! Add your folder brands & stock below.`);
     setTimeout(() => setStatusMessage(''), 5000);
   };
 
@@ -453,7 +461,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           ? selectedProductForEdit.warrantyMonths.toString()
           : '0'
       );
-      setIsFolder(selectedProductForEdit.isFolder || false);
+      const folderMode = Boolean(selectedProductForEdit.isFolder || selectedProductForEdit.categoryKey === 'folder');
+      setIsFolder(folderMode);
       setProdBrand(selectedProductForEdit.brand || MOBILE_BRANDS[0]);
       setProdPrimaryModel(selectedProductForEdit.primaryModel || '');
       const mergedModelsText = selectedProductForEdit.compatibleModels || selectedProductForEdit.compatibility?.join(', ') || '';
@@ -461,7 +470,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       setProdCompatibleModels(mergedModelsText);
       setProdBoxCode(selectedProductForEdit.boxCode || '');
       setProdGlassType(selectedProductForEdit.glassType || '');
-      setProdVariants((selectedProductForEdit.variants || []).map((v) => ({ ...v })));
+      const existingVariants = (selectedProductForEdit.variants || []).map((v) => ({ ...v }));
+      if (folderMode && existingVariants.length === 0) {
+        setProdVariants([
+          {
+            quality: 'Standard',
+            color: '',
+            costPrice: selectedProductForEdit.purchaseCost || 0,
+            sellingPrice: selectedProductForEdit.recommendedSellPrice || 0,
+            stock: selectedProductForEdit.quantity || 0
+          }
+        ]);
+        setEditingBrandIdx(0);
+      } else {
+        setProdVariants(existingVariants);
+        setEditingBrandIdx(null);
+      }
       setIsFormOpen(true);
       setIsRestockOpen(false);
       scrollFormIntoView();
@@ -496,14 +520,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setProdBoxCode('');
     setProdGlassType(isTempered ? GLASS_TYPES[0] : '');
     setProdCompatibleModels('');
-    setProdVariants(
-      startAsFolder
-        ? [
-            { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
-            { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
-          ]
-        : []
-    );
+    setProdVariants(startAsFolder ? [createEmptyBrandRow()] : []);
+    setEditingBrandIdx(startAsFolder ? 0 : null);
     setIsFormOpen(true);
     scrollFormIntoView();
     if (clearSelectedProductForEdit) clearSelectedProductForEdit();
@@ -512,6 +530,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const handleCloseForm = () => {
     setIsFormOpen(false);
     setEditingId(null);
+    setEditingBrandIdx(null);
     setProdSubTag('');
     setIsQuickAddTagOpen(false);
     setQuickNewSubTag('');
@@ -519,16 +538,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     if (clearSelectedProductForEdit) clearSelectedProductForEdit();
   };
 
+  useModalBackHandler(isFormOpen, handleCloseForm, 'inventory-item-edit');
+  useModalBackHandler(Boolean(restockProduct), () => setRestockProduct(null), 'inventory-restock');
+
   const handleOpenRestock = (p: Product) => {
     setRestockProduct(p);
     setRestockQty('10');
     setRestockDate(new Date().toISOString().split('T')[0]);
     setRestockNotes('');
     
-    if (p.isFolder && p.variants && p.variants.length > 0) {
+    const isFolderRestock = Boolean(p.isFolder || p.categoryKey === 'folder');
+    if (isFolderRestock && p.variants && p.variants.length > 0) {
       setRestockVariantIndex(0);
       setRestockPrice(p.variants[0].costPrice.toString());
       setRestockNewSellingPrice(p.variants[0].sellingPrice.toString());
+    } else if (isFolderRestock) {
+      setRestockVariantIndex(-1);
+      setRestockPrice(p.purchaseCost.toString());
+      setRestockNewSellingPrice(p.recommendedSellPrice.toString());
     } else {
       setRestockVariantIndex(0);
       setRestockPrice(p.purchaseCost.toString());
@@ -536,7 +563,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
     
     setRestockNewQualityName('');
-    setRestockNewColorName('Black');
+    setRestockNewColorName('');
     setIsRestockOpen(true);
     setIsFormOpen(false); // Close edit drawer if open
   };
@@ -564,20 +591,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     let updatedQty = restockProduct.quantity + qty;
     let variantDetailsText = "";
 
-    if (restockProduct.isFolder) {
-      if (restockVariantIndex === -1) {
-        // Adding a new variant
+    const isRestockFolder = Boolean(restockProduct.isFolder || restockProduct.categoryKey === 'folder');
+
+    if (isRestockFolder) {
+      if (restockVariantIndex === -1 || updatedVariants.length === 0) {
+        // Adding a new brand
         const newVar: FolderVariant = {
-          quality: restockNewQualityName.trim() || 'Custom',
-          color: restockNewColorName.trim() || 'Black',
+          quality: restockNewQualityName.trim() || 'Standard',
+          color: restockNewColorName.trim(),
           costPrice: price,
           sellingPrice: parseFloat(restockNewSellingPrice) || (price * 1.5),
           stock: qty
         };
         updatedVariants.push(newVar);
-        variantDetailsText = ` (${newVar.quality} - ${newVar.color})`;
+        variantDetailsText = ` (${newVar.quality}${newVar.color ? ` - ${newVar.color}` : ''})`;
       } else {
-        // Updating an existing variant
+        // Updating an existing brand
         const targetVar = { ...updatedVariants[restockVariantIndex] };
         targetVar.stock += qty;
         targetVar.costPrice = price; // Update cost price to latest purchase
@@ -585,10 +614,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           targetVar.sellingPrice = parseFloat(restockNewSellingPrice);
         }
         updatedVariants[restockVariantIndex] = targetVar;
-        variantDetailsText = ` (${targetVar.quality} - ${targetVar.color})`;
+        variantDetailsText = ` (${targetVar.quality}${targetVar.color ? ` - ${targetVar.color}` : ''})`;
       }
 
-      // Recompute main stats from variants
+      // Recompute main stats from brands
       updatedQty = updatedVariants.reduce((sum, v) => sum + v.stock, 0);
       updatedCost = Math.min(...updatedVariants.map(v => v.costPrice));
       updatedRecPrice = Math.max(...updatedVariants.map(v => v.sellingPrice));
@@ -603,7 +632,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       quantity: updatedQty,
       purchaseCost: updatedCost,
       recommendedSellPrice: updatedRecPrice,
-      variants: restockProduct.isFolder ? updatedVariants : undefined
+      isFolder: isRestockFolder ? true : restockProduct.isFolder,
+      variants: isRestockFolder ? updatedVariants : undefined
     });
 
     // 2. Log transaction (Skip automatic stock increment because we manually set it to precise value!)
@@ -659,15 +689,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         ? parsedCompatibleModels.join(', ').slice(0, 2000)
         : undefined;
 
-    const cleanVariants = prodVariants.map((v) => ({
-      ...v,
-      costPrice: Number(v.costPrice) || 0,
-      sellingPrice: Number(v.sellingPrice) || 0,
-      stock: Number(v.stock) || 0
+    const nonEmptyVariants = prodVariants.filter(
+      (v) =>
+        v.quality.trim() !== '' ||
+        (Number(v.costPrice) || 0) > 0 ||
+        (Number(v.sellingPrice) || 0) > 0 ||
+        (Number(v.stock) || 0) > 0
+    );
+
+    const cleanVariants: FolderVariant[] = nonEmptyVariants.map((v) => ({
+      quality: v.quality.trim() || 'Standard',
+      color: (v.color || '').trim(),
+      costPrice: Math.max(0, Number(v.costPrice) || 0),
+      sellingPrice: Math.max(0, Number(v.sellingPrice) || 0),
+      stock: Math.max(0, Math.floor(Number(v.stock) || 0))
     }));
 
-    // For folders, quantity is the sum of variant stocks
-    const finalQuantity = isFolder 
+    // For folders, quantity is always the combined Total Stock across all brand rows
+    const finalQuantity = isFolder
       ? cleanVariants.reduce((sum, v) => sum + v.stock, 0)
       : parsedQty;
 
@@ -845,6 +884,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         (p.brand || '').toLowerCase().includes(q) ||
         (p.primaryModel || '').toLowerCase().includes(q) ||
         (p.compatibleModels || '').toLowerCase().includes(q) ||
+        Boolean(p.variants?.some((v) => v.quality.toLowerCase().includes(q))) ||
         !!findMatchingUniversalModel(q, p.compatibleModels, p.compatibility);
 
       return matchQuery;
@@ -864,7 +904,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setProdMinPrice(p.minSellPrice !== null && p.minSellPrice !== undefined ? p.minSellPrice.toString() : '');
     setProdRecPrice(p.recommendedSellPrice.toString());
     setProdWarranty(p.warrantyMonths !== undefined && p.warrantyMonths > 0 ? p.warrantyMonths.toString() : '0');
-    setIsFolder(p.isFolder || false);
+    const folderMode = Boolean(p.isFolder || p.categoryKey === 'folder');
+    setIsFolder(folderMode);
     setProdBrand(p.brand && MOBILE_BRANDS.includes(p.brand) ? p.brand : (p.brand || MOBILE_BRANDS[0]));
     setProdPrimaryModel(p.primaryModel || '');
     const mergedModelsText = p.compatibleModels || p.compatibility?.join(', ') || '';
@@ -872,7 +913,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setProdCompatibleModels(mergedModelsText);
     setProdBoxCode(p.boxCode || '');
     setProdGlassType(p.glassType || '');
-    setProdVariants((p.variants || []).map((v) => ({ ...v })));
+    const existingVariants = (p.variants || []).map((v) => ({ ...v }));
+    if (folderMode && existingVariants.length === 0) {
+      setProdVariants([
+        {
+          quality: 'Standard',
+          color: '',
+          costPrice: p.purchaseCost || 0,
+          sellingPrice: p.recommendedSellPrice || 0,
+          stock: p.quantity || 0
+        }
+      ]);
+      setEditingBrandIdx(0);
+    } else {
+      setProdVariants(existingVariants);
+      setEditingBrandIdx(null);
+    }
     setIsRestockOpen(false);
     setIsCategoryManagerOpen(false);
     setIsFormOpen(true);
@@ -1192,12 +1248,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </div>
 
           <form onSubmit={handleSaveRestock} className="space-y-4">
-            {/* VARIANT SELECTION FOR FOLDERS */}
-            {restockProduct.isFolder && restockProduct.variants && (
+            {/* BRAND SELECTION FOR FOLDERS */}
+            {(restockProduct.isFolder || restockProduct.categoryKey === 'folder') && (
               <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
                 <div>
                   <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
-                    Select Variant / क्वालिटी चुनें
+                    Select Brand / ब्रांड चुनें
                   </label>
                   <select
                     value={restockVariantIndex}
@@ -1207,49 +1263,46 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       if (idx === -1) {
                         setRestockPrice(restockProduct.purchaseCost.toString());
                         setRestockNewQualityName('');
-                        setRestockNewColorName('Black');
+                        setRestockNewColorName('');
                       } else {
-                        const selectedVar = restockProduct.variants![idx];
-                        setRestockPrice(selectedVar.costPrice.toString());
-                        setRestockNewSellingPrice(selectedVar.sellingPrice.toString());
+                        const selectedVar = restockProduct.variants?.[idx];
+                        if (selectedVar) {
+                          setRestockPrice(selectedVar.costPrice.toString());
+                          setRestockNewSellingPrice(selectedVar.sellingPrice.toString());
+                        }
                       }
                     }}
                     className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                   >
-                    {restockProduct.variants.map((v, i) => (
+                    {(restockProduct.variants || []).map((v, i) => (
                       <option key={i} value={i}>
-                        {v.quality} ({v.color}) — Stock: {v.stock} pcs (₹{v.costPrice}/pc)
+                        {v.quality}{v.color ? ` (${v.color})` : ''} — Stock: {v.stock} (₹{v.costPrice})
                       </option>
                     ))}
-                    <option value={-1}>+ Add New Quality Variant (नई क्वालिटी जोड़ें)</option>
+                    <option value={-1}>+ Add New Brand (नया ब्रांड जोड़ें)</option>
                   </select>
                 </div>
 
-                {/* Sub-form for adding a brand new variant on the fly */}
-                {restockVariantIndex === -1 && (
-                  <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-dashed border-slate-200 dark:border-slate-800">
-                    <div>
-                      <label className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">Quality Name (जैसे OG, Incell)</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. OG Pro"
-                        value={restockNewQualityName}
-                        onChange={(e) => setRestockNewQualityName(e.target.value)}
-                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
-                        required={restockVariantIndex === -1}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">Color / रंग</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Black"
-                        value={restockNewColorName}
-                        onChange={(e) => setRestockNewColorName(e.target.value)}
-                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
-                        required={restockVariantIndex === -1}
-                      />
-                    </div>
+                {/* Sub-form for adding a new brand on the fly */}
+                {(restockVariantIndex === -1 || !restockProduct.variants || restockProduct.variants.length === 0) && (
+                  <div className="pt-2 border-t border-dashed border-slate-200 dark:border-slate-800">
+                    <label className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      Brand Name (e.g. Moxey, Bazwad, ST, Diamond, KDM)
+                    </label>
+                    <input
+                      type="text"
+                      list="folder-brand-suggestions-restock"
+                      placeholder="e.g. Moxey"
+                      value={restockNewQualityName}
+                      onChange={(e) => setRestockNewQualityName(e.target.value)}
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                      required={restockVariantIndex === -1 || !restockProduct.variants || restockProduct.variants.length === 0}
+                    />
+                    <datalist id="folder-brand-suggestions-restock">
+                      {FOLDER_BRAND_SUGGESTIONS.map((b) => (
+                        <option key={b} value={b} />
+                      ))}
+                    </datalist>
                   </div>
                 )}
               </div>
@@ -1405,14 +1458,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   if (newIsFolder) {
                     setProdCategory('folder');
                     if (prodVariants.length === 0) {
-                      setProdVariants([
-                        { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
-                        { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
-                      ]);
+                      setProdVariants([createEmptyBrandRow()]);
+                      setEditingBrandIdx(0);
                     }
                   } else {
                     const firstNonFolder = categories.find(c => c.key !== 'folder')?.key || 'charger';
                     setProdCategory(firstNonFolder);
+                    setEditingBrandIdx(null);
                   }
                 }}
                 className={`w-10 h-5 rounded-full transition-all relative ${isFolder ? 'bg-[#5B8DEF]' : 'bg-slate-100 dark:bg-slate-800'}`}
@@ -1491,103 +1543,199 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
                 {/* Compatibility is now handled in the unified Universal Fitting & Rack Details section below */}
 
-                {/* VARIANTS MANAGEMENT */}
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center">
-                    <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400">Quality Variants</label>
+                {/* SIMPLE FOLDER BRAND ROWS (ADD / EDIT / DELETE) */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 font-semibold">
+                        Folder Brands
+                      </label>
+                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200">
+                        Total: {prodVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)}
+                      </span>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setProdVariants([...prodVariants, { quality: 'OG', color: 'Black', costPrice: 0, sellingPrice: 0, stock: 0 }])}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline"
+                      onClick={() => {
+                        const nextIdx = prodVariants.length;
+                        setProdVariants((prev) => [...prev, createEmptyBrandRow()]);
+                        setEditingBrandIdx(nextIdx);
+                      }}
+                      className="text-[10px] px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 font-bold hover:bg-blue-100 dark:hover:bg-blue-500/25 transition-colors cursor-pointer"
                     >
-                      + Add Variant
+                      + Add Brand
                     </button>
                   </div>
-                  
-                  <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                    {prodVariants.map((v, i) => (
-                      <div key={i} className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 p-2 rounded-xl space-y-2 relative">
-                        <button
-                          type="button"
-                          onClick={() => setProdVariants(prodVariants.filter((_, idx) => idx !== i))}
-                          className="absolute top-2 right-2 text-rose-500 hover:text-rose-400 cursor-pointer"
-                          title="Remove Variant"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                        <div className="grid grid-cols-2 gap-2">
-                          <select
-                            value={v.quality}
-                            onChange={(e) => {
-                              const nextQuality = e.target.value as FolderVariant['quality'];
-                              setProdVariants((prev) =>
-                                prev.map((item, idx) => (idx === i ? { ...item, quality: nextQuality } : item))
-                              );
-                            }}
-                            className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[10px] text-slate-900 dark:text-white"
-                          >
-                            {FOLDER_QUALITIES.map(q => <option key={q} value={q}>{q}</option>)}
-                          </select>
-                          <input
-                            type="text"
-                            value={v.color}
-                            onChange={(e) => {
-                              const nextColor = e.target.value;
-                              setProdVariants((prev) =>
-                                prev.map((item, idx) => (idx === i ? { ...item, color: nextColor } : item))
-                              );
-                            }}
-                            placeholder="Color"
-                            className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[10px] text-slate-900 dark:text-white"
-                          />
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                          <div>
-                            <p className="text-[7px] text-slate-500 dark:text-slate-400 uppercase mb-0.5 ml-1">Cost</p>
-                            <input
-                              type="number"
-                              value={v.costPrice === 0 ? '' : v.costPrice}
-                              onChange={(e) => {
-                                const nextCost = parseFloat(e.target.value) || 0;
-                                setProdVariants((prev) =>
-                                  prev.map((item, idx) => (idx === i ? { ...item, costPrice: nextCost } : item))
-                                );
-                              }}
-                              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[10px] text-slate-900 dark:text-white font-mono"
-                            />
-                          </div>
-                          <div>
-                            <p className="text-[7px] text-slate-500 dark:text-slate-400 uppercase mb-0.5 ml-1">Sell</p>
-                            <input
-                              type="number"
-                              value={v.sellingPrice === 0 ? '' : v.sellingPrice}
-                              onChange={(e) => {
-                                const nextSell = parseFloat(e.target.value) || 0;
-                                setProdVariants((prev) =>
-                                  prev.map((item, idx) => (idx === i ? { ...item, sellingPrice: nextSell } : item))
-                                );
-                              }}
-                              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[10px] text-slate-900 dark:text-white font-mono"
-                            />
-                          </div>
-                          <div>
-                            <p className="text-[7px] text-slate-500 dark:text-slate-400 uppercase mb-0.5 ml-1">Stock</p>
-                            <input
-                              type="number"
-                              value={v.stock === 0 ? '' : v.stock}
-                              onChange={(e) => {
-                                const nextStock = parseInt(e.target.value) || 0;
-                                setProdVariants((prev) =>
-                                  prev.map((item, idx) => (idx === i ? { ...item, stock: nextStock } : item))
-                                );
-                              }}
-                              className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-[10px] text-slate-900 dark:text-white font-mono"
-                            />
-                          </div>
-                        </div>
-                      </div>
+
+                  <datalist id="folder-brand-suggestions">
+                    {FOLDER_BRAND_SUGGESTIONS.map((b) => (
+                      <option key={b} value={b} />
                     ))}
-                  </div>
+                  </datalist>
+
+                  {prodVariants.length === 0 ? (
+                    <div className="bg-slate-100/70 dark:bg-[#090D16] border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-3 text-center">
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        No brands yet. Tap <span className="font-bold text-blue-600 dark:text-blue-400">+ Add Brand</span> to add Moxey, Bazwad, ST, Diamond, KDM, or any brand.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                      {prodVariants.map((v, i) => {
+                        const isEditingRow = editingBrandIdx === i;
+                        const handleRemoveBrandRow = () => {
+                          setProdVariants((prev) => prev.filter((_, idx) => idx !== i));
+                          setEditingBrandIdx((curr) => {
+                            if (curr === null) return null;
+                            if (curr === i) return null;
+                            return curr > i ? curr - 1 : curr;
+                          });
+                        };
+
+                        if (!isEditingRow) {
+                          return (
+                            <div
+                              key={i}
+                              className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 px-2.5 py-2 rounded-xl flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                  {v.quality.trim() || 'Unnamed Brand'}
+                                </p>
+                                <div className="flex items-center gap-2.5 text-[10px] font-mono text-slate-600 dark:text-slate-400 mt-0.5 flex-wrap">
+                                  <span>Buy: ₹{v.costPrice || 0}</span>
+                                  <span className="text-teal-700 dark:text-teal-300 font-semibold">Sell: ₹{v.sellingPrice || 0}</span>
+                                  <span className={v.stock === 0 ? 'text-slate-400 dark:text-slate-500' : 'text-slate-700 dark:text-slate-300 font-semibold'}>
+                                    Stock: {v.stock || 0}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingBrandIdx(i)}
+                                  className="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/35 text-blue-600 dark:text-blue-400 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                  title="Edit Brand"
+                                >
+                                  <Edit3 size={11} />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleRemoveBrandRow}
+                                  className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                  title="Delete Brand"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={i}
+                            className="bg-slate-100/90 dark:bg-[#090D16] border border-blue-300 dark:border-blue-500/40 p-2.5 rounded-xl space-y-2"
+                          >
+                            <div className="flex items-end gap-2">
+                              <div className="flex-1 min-w-0">
+                                <label className="block text-[8.5px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                                  Brand Name
+                                </label>
+                                <input
+                                  type="text"
+                                  list="folder-brand-suggestions"
+                                  value={v.quality}
+                                  onChange={(e) => {
+                                    const nextQuality = e.target.value;
+                                    setProdVariants((prev) =>
+                                      prev.map((item, idx) => (idx === i ? { ...item, quality: nextQuality } : item))
+                                    );
+                                  }}
+                                  placeholder="Moxey, Bazwad, ST, Diamond, KDM..."
+                                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setEditingBrandIdx(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold cursor-pointer shrink-0"
+                                title="Done Editing Brand"
+                              >
+                                Done
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleRemoveBrandRow}
+                                className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-600 dark:text-rose-400 cursor-pointer shrink-0"
+                                title="Delete Brand"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label className="block text-[8px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                                  Purchase (₹)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={v.costPrice === 0 ? '' : v.costPrice}
+                                  placeholder="0"
+                                  onChange={(e) => {
+                                    const nextCost = parseFloat(e.target.value) || 0;
+                                    setProdVariants((prev) =>
+                                      prev.map((item, idx) => (idx === i ? { ...item, costPrice: nextCost } : item))
+                                    );
+                                  }}
+                                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[8px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                                  Selling (₹)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={v.sellingPrice === 0 ? '' : v.sellingPrice}
+                                  placeholder="0"
+                                  onChange={(e) => {
+                                    const nextSell = parseFloat(e.target.value) || 0;
+                                    setProdVariants((prev) =>
+                                      prev.map((item, idx) => (idx === i ? { ...item, sellingPrice: nextSell } : item))
+                                    );
+                                  }}
+                                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[8px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                                  Stock
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={v.stock === 0 ? '' : v.stock}
+                                  placeholder="0"
+                                  onChange={(e) => {
+                                    const nextStock = Math.max(0, parseInt(e.target.value) || 0);
+                                    setProdVariants((prev) =>
+                                      prev.map((item, idx) => (idx === i ? { ...item, stock: nextStock } : item))
+                                    );
+                                  }}
+                                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1667,13 +1815,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     if (val === 'folder') {
                       setIsFolder(true);
                       if (prodVariants.length === 0) {
-                        setProdVariants([
-                          { quality: 'OG', color: 'Black', costPrice: 1200, sellingPrice: 2200, stock: 0 },
-                          { quality: 'Incell', color: 'Black', costPrice: 750, sellingPrice: 1400, stock: 0 }
-                        ]);
+                        setProdVariants([createEmptyBrandRow()]);
+                        setEditingBrandIdx(0);
                       }
                     } else {
                       setIsFolder(false);
+                      setEditingBrandIdx(null);
                     }
                   }}
                   className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
@@ -2384,9 +2531,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           <span className="text-[8.5px] font-mono text-blue-600 dark:text-blue-400 font-medium tracking-tight">{cat?.name || 'Unsorted'}</span>
                           <span className="text-gray-700 text-[8px]">•</span>
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className={`text-[8.5px] font-mono font-bold ${p.quantity < 5 ? 'text-amber-500 animate-pulse' : 'text-slate-500 dark:text-slate-400'}`}>
-                              {p.quantity} IN STOCK
-                            </span>
+                            {(() => {
+                              const isFolderCard = Boolean(p.isFolder || p.categoryKey === 'folder');
+                              const folderTotalStock =
+                                isFolderCard && p.variants && p.variants.length > 0
+                                  ? p.variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+                                  : p.quantity;
+                              return (
+                                <span
+                                  className={`text-[8.5px] font-mono font-bold ${
+                                    folderTotalStock < 5 ? 'text-amber-500 animate-pulse' : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {isFolderCard ? `Total: ${folderTotalStock}` : `${p.quantity} IN STOCK`}
+                                </span>
+                              );
+                            })()}
                             {p.defectiveQuantity && p.defectiveQuantity > 0 ? (
                               <span
                                 className="text-[8px] text-rose-700 dark:text-rose-300 font-bold font-mono bg-rose-50 dark:bg-rose-500/15 px-1.5 py-0.5 rounded border border-rose-200 dark:border-rose-500/35"
@@ -2443,6 +2603,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {/* FOLDER BRANDS BREAKDOWN (CALM ZERO STOCK - NO SINGLE-BRAND ALERTS) */}
+                  {(p.isFolder || p.categoryKey === 'folder') && p.variants && p.variants.length > 0 && (
+                    <div className="mt-2 pl-9 sm:pl-10 flex items-center flex-wrap gap-1.5">
+                      {p.variants.map((v, vIdx) => {
+                        const brandStock = Math.max(0, Number(v.stock) || 0);
+                        return (
+                          <span
+                            key={vIdx}
+                            className={`text-[9px] font-mono px-2 py-0.5 rounded-md border ${
+                              brandStock === 0
+                                ? 'bg-slate-50 dark:bg-[#090D16]/70 text-slate-400 dark:text-slate-500 border-slate-200/80 dark:border-slate-800/80'
+                                : 'bg-slate-100/80 dark:bg-[#090D16] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <span className="font-semibold">{v.quality}:</span> {brandStock}
+                            <span className="ml-1 text-teal-700/80 dark:text-teal-300/80">· ₹{Math.round(v.sellingPrice || 0)}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* COMPATIBLE MODELS PREVIEW / EXPANDABLE LIST */}
                   {orderedModels.length > 0 && (

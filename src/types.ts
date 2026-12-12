@@ -13,8 +13,8 @@ export interface Category {
 }
 
 export interface FolderVariant {
-  quality: 'OG' | 'Incell' | 'TFT' | 'AMOLED' | 'Copy';
-  color: string;
+  quality: string; // Folder brand / quality name (e.g. Moxey, Bazwad, ST, Diamond, KDM, or legacy OG/Incell)
+  color?: string;
   costPrice: number;
   sellingPrice: number;
   stock: number;

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { X, ScanBarcode, Camera, Flashlight, Keyboard, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface BarcodeScannerModalProps {
   isOpen: boolean;
@@ -91,6 +92,15 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     setTorchOn(false);
     setTorchSupported(false);
   }, []);
+
+  useModalBackHandler(
+    isOpen,
+    () => {
+      stopCamera();
+      onClose();
+    },
+    'barcode-scanner'
+  );
 
   const handleCodeConfirmed = useCallback(
     (rawCode: string) => {

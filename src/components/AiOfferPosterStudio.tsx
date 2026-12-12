@@ -152,7 +152,8 @@ export const AiOfferPosterStudio: React.FC<AiOfferPosterStudioProps> = ({
         fileName: `Shivaji_Mobile_Offer_${Date.now()}.png`,
         text: offer.whatsappMessage,
         title: `${shop.shopName} — ${offer.headline}`,
-        pixelRatio: 3
+        pixelRatio: 3,
+        preferSystemShare: true
       });
       if (res.method === 'native-share') {
         setShareNote('Promotional poster shared successfully!');

@@ -137,8 +137,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             onClick={() => {
               const formattedPhone = formatWhatsAppPhone(modalPhone);
               const waUrl = formattedPhone 
-                ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(customReceiptText)}`
-                : `https://api.whatsapp.com/send?text=${encodeURIComponent(customReceiptText)}`;
+                ? `https://wa.me/${formattedPhone}?text=${encodeURIComponent(customReceiptText)}`
+                : `https://wa.me/?text=${encodeURIComponent(customReceiptText)}`;
               openSafeUrl(waUrl);
               setShowReceiptModal(false);
               setReceiptDetails(null);
@@ -325,8 +325,8 @@ export const WarrantyClaimModal: React.FC<WarrantyClaimModalProps> = ({
             onClick={() => {
               const formattedPhone = formatWhatsAppPhone(modalPhone);
               const waUrl = formattedPhone 
-                ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(claimReceiptText)}`
-                : `https://api.whatsapp.com/send?text=${encodeURIComponent(claimReceiptText)}`;
+                ? `https://wa.me/${formattedPhone}?text=${encodeURIComponent(claimReceiptText)}`
+                : `https://wa.me/?text=${encodeURIComponent(claimReceiptText)}`;
               openSafeUrl(waUrl);
               setShowClaimReceiptModal(false);
               setClaimReceiptText('');

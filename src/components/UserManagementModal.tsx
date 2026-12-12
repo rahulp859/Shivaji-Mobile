@@ -47,6 +47,7 @@ import {
   resetPinWithVerification
 } from '../services/userService';
 import { useAppDialog } from './AppDialogProvider';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface UserManagementModalProps {
   isOpen: boolean;
@@ -73,6 +74,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 }) => {
   const { confirmAction } = useAppDialog();
   const [activeTab, setActiveTab] = useState<'cloud_staff' | 'users' | 'security' | 'permissions'>('cloud_staff');
+
+  useModalBackHandler(isOpen, onClose, 'user-management');
   const [users, setUsers] = useState<AppUser[]>([]);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [securityConfig, setSecurityConfig] = useState<SecurityConfig>(getStoredSecurityConfig());

@@ -31,9 +31,16 @@ import { CategorySalesBreakdown } from './dashboard/CategorySalesBreakdown';
 import { ActiveRepairJobsStrip } from './dashboard/ActiveRepairJobsStrip';
 import { extractTenDigitPhone } from './DigitalReceiptModal';
 import { BrandedReceiptCard } from './BrandedReceiptCard';
-import { buildWhatsAppTextUrl, shareElementAsWhatsAppImage } from '../utils/shareReceiptImage';
+import {
+  buildWhatsAppTextUrl,
+  isValidWhatsAppPhone,
+  shareElementAsWhatsAppImage,
+  shareElementViaSystemSheet
+} from '../utils/shareReceiptImage';
 import { useAppDialog, openSafeUrl } from './AppDialogProvider';
 import { findMatchingUniversalModel } from '../utils/boxOcr';
+import { logSaleToGoogleSheet } from '../services/sheetBackupSync';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -81,7 +88,14 @@ interface DashboardViewProps {
   products: Product[];
   transactions: Transaction[];
   categories: Category[];
-  addTransaction: (tx: Omit<Transaction, 'id' | 'date'> & { date?: string; skipProductQuantityUpdate?: boolean }) => Transaction | void;
+  addTransaction: (
+    tx: Omit<Transaction, 'id' | 'date'> & {
+      date?: string;
+      skipProductQuantityUpdate?: boolean;
+      folderVariantIndex?: number;
+      folderBrandName?: string;
+    }
+  ) => Transaction | void;
   updateProduct: (id: string, updatedFields: Partial<Product>) => void;
   setActiveTab: (tab: string) => void;
   setSelectedProductForEdit?: (product: Product) => void;
@@ -233,7 +247,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   deleteCategorySubTag,
   onOpenFrpRegister
 }) => {
-  const { notify, confirmAction } = useAppDialog();
+  const { notify, confirmAction, promptPhoneNumber } = useAppDialog();
   const resolvedShop: ShopProfile = useMemo(
     () => ({
       ...DEFAULT_SHOP_PROFILE,
@@ -402,6 +416,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       });
     }
 
+    // Silent background Google Sheets Daily Sales & Net Profit auto-log
+    const homeRepairPartsCost = (homeDeliverJob.partsUsed || []).reduce(
+      (sum, pt) => sum + (Number(pt.costPrice) || 0) * (Number(pt.quantity) || 1),
+      0
+    );
+    logSaleToGoogleSheet({
+      billNo: homeDeliverJob.jobToken,
+      dateTime: nowIso,
+      customerName: homeDeliverJob.customerName,
+      mobileNumber: finalPhone,
+      itemsSummary: `${homeDeliverJob.deviceBrand} ${homeDeliverJob.deviceModel} Repair — ${homeDeliverJob.problemDescription}`,
+      purchaseCost: homeRepairPartsCost,
+      sellingTotal: finalAmount,
+      paymentMode: displayPaymentLabel,
+      paidAmount: totalPaidOverall,
+      dueAmount: udhaarBaaki
+    });
+
     if (updateRepairJob) {
       updateRepairJob(homeDeliverJob.id, {
         status: 'Delivered',
@@ -541,6 +573,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     isRepair: boolean;
     frpRecordId?: string;
     frpTokenNo?: string;
+    folderVariantIndex?: number;
+    folderBrandName?: string;
   }[]>([]);
 
   const [paymentMode, setPaymentMode] = useState<string>('Cash');
@@ -685,6 +719,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const getFolderModelLabel = (p: Product): string => {
+    const primary = (p.primaryModel || '').trim();
+    const brand = (p.brand || '').trim();
+    if (primary) {
+      if (brand && !primary.toLowerCase().includes(brand.toLowerCase())) {
+        return `${brand} ${primary}`;
+      }
+      return primary;
+    }
+    return p.name.replace(/\s+(folder|combo)$/i, '').trim() || p.name;
+  };
+
+  const handleQuickAddFolderBrand = (product: Product, variantIdx: number) => {
+    if (!canSell) {
+      notify('Permission denied for billing.', 'warning');
+      return;
+    }
+    const variant = product.variants?.[variantIdx];
+    if (!variant) return;
+
+    const brandName = (variant.quality || 'Standard').trim();
+    const availableStock = Math.max(0, Number(variant.stock) || 0);
+    const inCartQty = cart
+      .filter((c) => c.productId === product.id && c.folderVariantIndex === variantIdx)
+      .reduce((sum, c) => sum + c.quantity, 0);
+
+    if (inCartQty + 1 > availableStock) {
+      return;
+    }
+
+    const sellPrice = Math.max(0, Number(variant.sellingPrice) || 0);
+    const costPrice = Math.max(0, Number(variant.costPrice) || 0);
+    const displayName = `${getFolderModelLabel(product)} (${brandName} Folder)`;
+
+    setCart((prev) => {
+      const existingIdx = prev.findIndex(
+        (item) =>
+          item.productId === product.id &&
+          item.folderVariantIndex === variantIdx &&
+          item.unitPrice === sellPrice
+      );
+      if (existingIdx !== -1) {
+        return prev.map((item, idx) =>
+          idx === existingIdx ? { ...item, quantity: item.quantity + 1 } : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: `folder_${product.id}_${variantIdx}_${Date.now()}`,
+          productId: product.id,
+          productName: displayName,
+          categoryKey: product.categoryKey || 'folder',
+          quantity: 1,
+          unitPrice: sellPrice,
+          purchaseCost: costPrice,
+          warrantyMonths: product.warrantyMonths,
+          isRepair: false,
+          folderVariantIndex: variantIdx,
+          folderBrandName: brandName
+        }
+      ];
+    });
+
+    window.setTimeout(() => {
+      document.getElementById('pos-final-bill-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+  };
+
   const removeFromCart = (itemId: string) => {
     setCart((prev) => prev.filter(item => item.id !== itemId));
   };
@@ -713,6 +816,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // --- MODAL SPECIFIC EDITABLE PHONE STATE & PRESETS ---
   const [modalPhone, setModalPhone] = useState<string>('');
   const [showAdvancedText, setShowAdvancedText] = useState<boolean>(false);
+
+  useModalBackHandler(
+    showReceiptModal && Boolean(receiptDetails),
+    () => {
+      setShowReceiptModal(false);
+      setReceiptDetails(null);
+    },
+    'pos-receipt-preview'
+  );
+  useModalBackHandler(
+    showClaimReceiptModal && Boolean(claimReceiptDetails),
+    () => {
+      setShowClaimReceiptModal(false);
+      setClaimReceiptText('');
+      setClaimReceiptDetails(null);
+    },
+    'warranty-claim-receipt'
+  );
+  useModalBackHandler(Boolean(homeDeliverJob), () => setHomeDeliverJob(null), 'home-deliver-repair');
 
   useEffect(() => {
     if (receiptDetails) {
@@ -879,26 +1001,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return clean;
   };
 
-  const handleCopyReceiptAndWhatsApp = async (elementId: string, phone: string, text: string = '') => {
+  const handleCopyReceiptAndWhatsApp = async (
+    elementId: string,
+    phone: string,
+    text: string = '',
+    filePrefix: string = 'Shivaji_Mobile_Receipt'
+  ) => {
+    let targetPhone = phone;
+    if (!isValidWhatsAppPhone(targetPhone)) {
+      const entered = await promptPhoneNumber({
+        title: 'Enter Customer WhatsApp Number',
+        message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+        initialValue: phone,
+        confirmLabel: 'Copy Bill & Open WhatsApp'
+      });
+      if (!entered) return;
+      targetPhone = entered;
+      setModalPhone(entered);
+    }
+
     setIsCopyingImage(true);
     setCopySuccessNotification('');
 
     try {
       const result = await shareElementAsWhatsAppImage({
         elementId,
-        fileName: `Shivaji_Mobile_Receipt_${Date.now()}.png`,
-        phone,
+        fileName: `${filePrefix}_${Date.now()}.png`,
+        phone: targetPhone,
         text,
         title: `${resolvedShop.shopName} — Digital Receipt`
       });
-      if (result.method === 'native-share') {
-        setCopySuccessNotification('Branded receipt image shared on WhatsApp!');
-      } else if (result.method === 'download-fallback') {
+      if (result.method !== 'cancelled') {
+        notify(result.message, 'success');
         setCopySuccessNotification(result.message);
       }
     } catch (err: any) {
       console.error('Receipt PNG rendering failed:', err);
       notify(err?.message || 'Image rendering failed. Try Send as Text or Print.', 'error');
+    } finally {
+      setIsCopyingImage(false);
+    }
+  };
+
+  const handleSystemShareReceipt = async (
+    elementId: string,
+    text: string = '',
+    filePrefix: string = 'Shivaji_Mobile_Receipt'
+  ) => {
+    setIsCopyingImage(true);
+    try {
+      const result = await shareElementViaSystemSheet({
+        elementId,
+        fileName: `${filePrefix}_${Date.now()}.png`,
+        text,
+        title: `${resolvedShop.shopName} — Digital Receipt`
+      });
+      if (result.method !== 'cancelled') {
+        notify(result.message, 'success');
+        setCopySuccessNotification(result.message);
+      }
+    } catch (err: any) {
+      console.error('System file share failed:', err);
+      notify(err?.message || 'Could not share PNG file.', 'error');
     } finally {
       setIsCopyingImage(false);
     }
@@ -1340,7 +1504,8 @@ _Visit again soon!_`;
           (p.sku || '').toLowerCase().includes(query) ||
           (p.subTag || '').toLowerCase().includes(query) ||
           (p.boxCode || '').toLowerCase().includes(query) ||
-          (p.glassType || '').toLowerCase().includes(query);
+          (p.glassType || '').toLowerCase().includes(query) ||
+          Boolean(p.variants?.some((v) => v.quality.toLowerCase().includes(query)));
 
         const compatibilityMatch = findMatchingUniversalModel(
           query,
@@ -1384,7 +1549,8 @@ _Visit again soon!_`;
         (p.primaryModel || '').toLowerCase().includes(query) ||
         (p.sku || '').toLowerCase().includes(query) ||
         (p.boxCode || '').toLowerCase().includes(query) ||
-        (p.glassType || '').toLowerCase().includes(query);
+        (p.glassType || '').toLowerCase().includes(query) ||
+        Boolean(p.variants?.some((v) => v.quality.toLowerCase().includes(query)));
       const compatibilityMatch = findMatchingUniversalModel(
         query,
         p.compatibleModels,
@@ -1733,7 +1899,9 @@ _Visit again soon!_`;
         warrantyExpiry: warrantyExpiryDate,
         frpRecordId: item.frpRecordId,
         frpTokenNo: item.frpTokenNo,
-        skipProductQuantityUpdate: item.isRepair
+        skipProductQuantityUpdate: item.isRepair,
+        folderVariantIndex: item.folderVariantIndex,
+        folderBrandName: item.folderBrandName
       });
 
       // Keep linked FRP / Software Register entry's paymentMode in sync with POS checkout (e.g. Pending for Udhaar)
@@ -1764,6 +1932,24 @@ _Visit again soon!_`;
         recordedBy: activeUserName || 'Counter'
       });
     }
+
+    // Silent background Google Sheets Daily Sales & Net Profit auto-log
+    const totalSalePurchaseCost = cart.reduce(
+      (sum, item) => sum + (item.isRepair ? 0 : (Number(item.purchaseCost) || 0) * item.quantity),
+      0
+    );
+    logSaleToGoogleSheet({
+      billNo: generatedId,
+      dateTime: new Date().toISOString(),
+      customerName: customerName.trim() || 'Walk-in Customer',
+      mobileNumber: customerPhone.trim(),
+      itemsSummary: cart.map((item) => `${item.productName} x${item.quantity}`).join(', '),
+      purchaseCost: totalSalePurchaseCost,
+      sellingTotal: grandTotal,
+      paymentMode: displayPaymentLabel,
+      paidAmount: paidNowAmount,
+      dueAmount: balanceDueAmount
+    });
 
     const receipt = {
       id: generatedId,
@@ -2903,6 +3089,11 @@ _Visit again soon!_`;
                 ) : (
                   terminalProducts.map((p) => {
                     const isSelected = selectedProductId === p.id;
+                    const isFolderItem = Boolean(p.isFolder || p.categoryKey === 'folder');
+                    const modelTotalStock =
+                      isFolderItem && p.variants && p.variants.length > 0
+                        ? p.variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+                        : p.quantity;
                     return (
                       <div key={p.id} className="space-y-1">
                         <button
@@ -2911,7 +3102,7 @@ _Visit again soon!_`;
                           className={`w-full p-2.5 rounded-xl flex items-center justify-between text-left transition-all border text-xs active:scale-[0.98] ${
                             isSelected 
                               ? 'bg-[#202636] border-[#5B8DEF] text-slate-900 dark:text-white shadow-md' 
-                              : p.quantity <= 0
+                              : modelTotalStock <= 0
                                 ? 'bg-rose-950/5 border-rose-950/20 text-slate-500 dark:text-slate-400 hover:border-rose-900/30'
                                 : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-gray-800'
                           }`}
@@ -2924,7 +3115,7 @@ _Visit again soon!_`;
                                 </span>
                               )}
                               <p className="font-semibold truncate text-slate-900 dark:text-white">
-                                {p.isFolder ? `${p.primaryModel} Folder` : p.name}
+                                {isFolderItem ? `${getFolderModelLabel(p)} Folder` : p.name}
                               </p>
                               {p.subTag && (
                                 <span className="bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[8px] font-mono font-bold px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-500/35 shrink-0">
@@ -2948,13 +3139,33 @@ _Visit again soon!_`;
                               )}
                             </div>
                             
-                            {p.isFolder && p.compatibility && p.compatibility.length > 0 && (
+                            {isFolderItem && p.variants && p.variants.length > 0 && (
+                              <div className="flex items-center flex-wrap gap-1 mt-1">
+                                {p.variants.map((v, vIdx) => {
+                                  const bStock = Math.max(0, Number(v.stock) || 0);
+                                  return (
+                                    <span
+                                      key={vIdx}
+                                      className={`text-[8.5px] font-mono px-1.5 py-0.5 rounded border ${
+                                        bStock === 0
+                                          ? 'bg-slate-50/70 dark:bg-[#111827]/70 text-slate-400 dark:text-slate-500 border-slate-200/70 dark:border-slate-800/70'
+                                          : 'bg-white/80 dark:bg-[#111827] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                                      }`}
+                                    >
+                                      {v.quality}: {bStock}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {isFolderItem && p.compatibility && p.compatibility.length > 0 && (
                               <p className="text-[9px] text-teal-700 dark:text-teal-300 font-medium truncate mt-0.5">
                                 Fits: {p.primaryModel}, {p.compatibility.join(', ')}
                               </p>
                             )}
 
-                            {!p.isFolder && (p.compatibleModels || (p.compatibility && p.compatibility.length > 0)) && (
+                            {!isFolderItem && (p.compatibleModels || (p.compatibility && p.compatibility.length > 0)) && (
                               <p className="text-[9px] text-cyan-300/90 font-medium truncate mt-0.5">
                                 Fits: {p.compatibleModels || p.compatibility?.join(', ')}
                               </p>
@@ -2963,10 +3174,12 @@ _Visit again soon!_`;
                             <p className="text-[9px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
                               <span>SKU: {p.sku}</span>
                               <span>|</span>
-                              {p.quantity <= 0 ? (
+                              {modelTotalStock <= 0 ? (
                                 <span className="text-rose-500 font-bold uppercase tracking-wider bg-rose-50 dark:bg-rose-500/15 px-1 py-0.2 rounded text-[8px] border border-rose-200 dark:border-rose-500/35">OUT OF STOCK</span>
                               ) : (
-                                <span className={p.quantity < 5 ? 'text-amber-400 font-bold' : ''}>{p.quantity} units left</span>
+                                <span className={modelTotalStock < 5 ? 'text-amber-400 font-bold' : ''}>
+                                  {isFolderItem ? `Total: ${modelTotalStock}` : `${p.quantity} units left`}
+                                </span>
                               )}
                             </p>
                           </div>
@@ -3000,27 +3213,54 @@ _Visit again soon!_`;
             )
           )}
 
-          {selectedProduct && (
+          {selectedProduct && (() => {
+            const isFolderWithBrands = Boolean(
+              (selectedProduct.isFolder || selectedProduct.categoryKey === 'folder') &&
+              selectedProduct.variants &&
+              selectedProduct.variants.length > 0
+            );
+            const selectedTotalStock = isFolderWithBrands
+              ? selectedProduct.variants!.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+              : selectedProduct.quantity;
+
+            return (
             <div className="bg-slate-50/95 dark:bg-[#090D16]/90 rounded-xl p-3 border border-slate-200 dark:border-slate-800 space-y-2.5">
               {/* Product Specifications & Guardrails (Purchase Cost hidden on counter POS — visible in Inventory only) */}
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">Recommended Price:</span>
-                  <span className="font-mono text-teal-700 dark:text-teal-300 font-semibold">{formatCurrency(selectedProduct.recommendedSellPrice)}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">In Stock:</span>
-                  <span className={`font-mono font-bold ${selectedProduct.quantity < 5 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'}`}>
-                    {selectedProduct.quantity} units
+              {isFolderWithBrands ? (
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 block">
+                      {getFolderModelLabel(selectedProduct)} — Tap Brand to Add
+                    </span>
+                  </div>
+                  <span
+                    className={`font-mono font-bold shrink-0 ${
+                      selectedTotalStock < 5 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Total: {selectedTotalStock}
                   </span>
                 </div>
-                {selectedProduct.minSellPrice !== null && selectedProduct.minSellPrice !== undefined && (
-                  <div className="col-span-2">
-                    <span className="text-slate-500 dark:text-slate-400 block">Min Sell Floor:</span>
-                    <span className="font-mono text-[#EF4444] font-semibold">{formatCurrency(selectedProduct.minSellPrice)}</span>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Recommended Price:</span>
+                    <span className="font-mono text-teal-700 dark:text-teal-300 font-semibold">{formatCurrency(selectedProduct.recommendedSellPrice)}</span>
                   </div>
-                )}
-              </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">In Stock:</span>
+                    <span className={`font-mono font-bold ${selectedProduct.quantity < 5 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'}`}>
+                      {selectedProduct.quantity} units
+                    </span>
+                  </div>
+                  {selectedProduct.minSellPrice !== null && selectedProduct.minSellPrice !== undefined && (
+                    <div className="col-span-2">
+                      <span className="text-slate-500 dark:text-slate-400 block">Min Sell Floor:</span>
+                      <span className="font-mono text-[#EF4444] font-semibold">{formatCurrency(selectedProduct.minSellPrice)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* SMART INFO FOR DIRECT MATCH (CASE A) */}
               {selectedProduct.isFolder && selectedProduct.compatibility && selectedProduct.compatibility.length > 0 && (
@@ -3052,80 +3292,128 @@ _Visit again soon!_`;
                 </div>
               ) : null}
 
-              {/* QUANTITY AND SALES PRICE INPUTS */}
-              <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-200 dark:border-slate-800">
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">Quantity</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max={selectedProduct.quantity}
-                    value={saleQty}
-                    onChange={(e) => setSaleQty(parseInt(e.target.value) || 0)}
-                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
-                  />
+              {/* SIMPLE 1-TAP BRAND PICKER FOR FOLDERS */}
+              {isFolderWithBrands ? (
+                <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
+                  {selectedProduct.variants!.map((variant, vIdx) => {
+                    const inCartCount = cart
+                      .filter((c) => c.productId === selectedProduct.id && c.folderVariantIndex === vIdx)
+                      .reduce((sum, c) => sum + c.quantity, 0);
+                    const remainingStock = Math.max(0, (Number(variant.stock) || 0) - inCartCount);
+                    const isDisabled = remainingStock <= 0 || !canSell;
+                    return (
+                      <button
+                        key={vIdx}
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={() => handleQuickAddFolderBrand(selectedProduct, vIdx)}
+                        className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition-all ${
+                          isDisabled
+                            ? 'bg-slate-100/60 dark:bg-[#111827]/50 border-slate-200/70 dark:border-slate-800/70 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                            : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF] active:scale-[0.98] cursor-pointer'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className={`text-xs font-bold truncate ${isDisabled ? 'text-slate-400 dark:text-slate-500' : 'text-slate-900 dark:text-white'}`}>
+                            {variant.quality}
+                          </p>
+                          <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                            Stock: {remainingStock}{inCartCount > 0 ? ` (${inCartCount} in bill)` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className={`text-xs font-mono font-bold ${isDisabled ? 'text-slate-400 dark:text-slate-500' : 'text-teal-700 dark:text-teal-300'}`}>
+                            {formatCurrency(variant.sellingPrice || 0)}
+                          </span>
+                          {!isDisabled && (
+                            <span className="text-[10px] font-mono font-bold px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400">
+                              + Add
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">Sale Price (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={salePriceInput}
-                    onChange={(e) => setSalePriceInput(e.target.value)}
-                    className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* REAL-TIME DRAFT VALUES PANEL (Revenue only — keeps purchase cost & margin private from counter view) */}
-              {!isBelowFloor && !isOutOfStock && !isInvalidQty && (
-                <div className="bg-teal-50 dark:bg-teal-500/15 border border-teal-200 dark:border-teal-500/40 rounded-lg p-2 flex justify-between items-center text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">Item Total ({saleQty} × {formatCurrency(parseFloat(salePriceInput) || 0)}):</span>
-                  <span className="font-mono text-teal-700 dark:text-teal-300 font-bold">{formatCurrency(terminalDraft.revenue)}</span>
-                </div>
-              )}
-
-              {/* FLOOR SAFEGUARD BARRIER WARNING */}
-              {isBelowFloor && (
-                <div className="bg-gradient-to-r from-red-950/40 to-red-900/20 border border-red-200 dark:border-red-500/35 p-2.5 rounded-lg">
-                  <div className="flex gap-2 items-start text-red-700 dark:text-red-400 text-xs">
-                    <AlertTriangle className="flex-shrink-0 mt-0.5" size={14} />
+              ) : (
+                <>
+                  {/* QUANTITY AND SALES PRICE INPUTS */}
+                  <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-200 dark:border-slate-800">
                     <div>
-                      <p className="font-semibold">Secured Floor Breach Alert</p>
-                      <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">
-                        Entered sale price is below the allowed minimum price limit. Please increase the selling price to continue.
-                      </p>
+                      <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">Quantity</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max={selectedProduct.quantity}
+                        value={saleQty}
+                        onChange={(e) => setSaleQty(parseInt(e.target.value) || 0)}
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">Sale Price (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={salePriceInput}
+                        onChange={(e) => setSalePriceInput(e.target.value)}
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
+                      />
                     </div>
                   </div>
-                </div>
-              )}
 
-              {/* OUT OF STOCK WARNING */}
-              {isOutOfStock && (
-                <div className="bg-amber-950/20 border border-amber-200 dark:border-amber-500/35 p-2.5 rounded-lg">
-                  <div className="flex gap-2 items-start text-amber-700 dark:text-amber-400 text-xs">
-                    <AlertTriangle className="flex-shrink-0 mt-0.5" size={14} />
-                    <div>
-                      <p className="font-semibold">Insufficient Deficit Alert</p>
-                      <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">
-                        Only {selectedProduct.quantity} units are remaining in stock. You cannot sell {saleQty} units.
-                      </p>
+                  {/* REAL-TIME DRAFT VALUES PANEL (Revenue only — keeps purchase cost & margin private from counter view) */}
+                  {!isBelowFloor && !isOutOfStock && !isInvalidQty && (
+                    <div className="bg-teal-50 dark:bg-teal-500/15 border border-teal-200 dark:border-teal-500/40 rounded-lg p-2 flex justify-between items-center text-xs">
+                      <span className="text-slate-500 dark:text-slate-400">Item Total ({saleQty} × {formatCurrency(parseFloat(salePriceInput) || 0)}):</span>
+                      <span className="font-mono text-teal-700 dark:text-teal-300 font-bold">{formatCurrency(terminalDraft.revenue)}</span>
                     </div>
-                  </div>
-                </div>
-              )}
+                  )}
 
-              {/* ADD TO BILL / CART BUTTON */}
-              <button
-                type="button"
-                onClick={addToCart}
-                disabled={isBelowFloor || isOutOfStock || isInvalidQty || !canSell}
-                className="w-full bg-slate-100 dark:bg-slate-800 hover:bg-[#252C3D] border border-slate-200 dark:border-slate-800 text-teal-700 dark:text-teal-300 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <PlusCircle size={15} /> {!canSell ? 'Permission Denied' : 'Add Product to Bill'}
-              </button>
+                  {/* FLOOR SAFEGUARD BARRIER WARNING */}
+                  {isBelowFloor && (
+                    <div className="bg-gradient-to-r from-red-950/40 to-red-900/20 border border-red-200 dark:border-red-500/35 p-2.5 rounded-lg">
+                      <div className="flex gap-2 items-start text-red-700 dark:text-red-400 text-xs">
+                        <AlertTriangle className="flex-shrink-0 mt-0.5" size={14} />
+                        <div>
+                          <p className="font-semibold">Secured Floor Breach Alert</p>
+                          <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">
+                            Entered sale price is below the allowed minimum price limit. Please increase the selling price to continue.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* OUT OF STOCK WARNING */}
+                  {isOutOfStock && (
+                    <div className="bg-amber-950/20 border border-amber-200 dark:border-amber-500/35 p-2.5 rounded-lg">
+                      <div className="flex gap-2 items-start text-amber-700 dark:text-amber-400 text-xs">
+                        <AlertTriangle className="flex-shrink-0 mt-0.5" size={14} />
+                        <div>
+                          <p className="font-semibold">Insufficient Deficit Alert</p>
+                          <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">
+                            Only {selectedProduct.quantity} units are remaining in stock. You cannot sell {saleQty} units.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ADD TO BILL / CART BUTTON */}
+                  <button
+                    type="button"
+                    onClick={addToCart}
+                    disabled={isBelowFloor || isOutOfStock || isInvalidQty || !canSell}
+                    className="w-full bg-slate-100 dark:bg-slate-800 hover:bg-[#252C3D] border border-slate-200 dark:border-slate-800 text-teal-700 dark:text-teal-300 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <PlusCircle size={15} /> {!canSell ? 'Permission Denied' : 'Add Product to Bill'}
+                  </button>
+                </>
+              )}
             </div>
-          )}
+            );
+          })()}
 
           {/* 🛒 CURRENT BILL / CART DISPLAY */}
           {cart.length > 0 && (
@@ -3619,44 +3907,86 @@ _Visit again soon!_`;
               <p className="text-[10px] text-slate-500 dark:text-slate-400">You can edit the customer's phone number here before sending!</p>
             </div>
 
-            {/* DUAL WHATSAPP SHARE SELECTOR: SEND AS TEXT | SEND AS IMAGE */}
+            {/* PRIMARY DIRECT WHATSAPP IMAGE SHARE + SECONDARY SHARE FILE + TEXT */}
             <div className="space-y-2.5 pt-1">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-stretch gap-2">
                 <button
                   type="button"
+                  disabled={isCopyingImage}
                   onClick={() => {
-                    const waUrl = buildWhatsAppTextUrl(modalPhone, customReceiptText);
-                    openSafeUrl(waUrl);
-                    setSaleSuccessMessage(`Successfully launched WhatsApp text receipt!`);
-                    setShowReceiptModal(false);
-                    setReceiptDetails(null);
-                    setTimeout(() => setSaleSuccessMessage(''), 4000);
+                    const shortBillSummary = `🧾 *${resolvedShop.shopName}* — Bill ${receiptDetails.id}\n👤 ${receiptDetails.customerName || 'Valued Customer'} | Total: ₹${receiptDetails.totalPrice.toLocaleString('en-IN')}${
+                      receiptDetails.balanceDue && receiptDetails.balanceDue > 0
+                        ? ` (Due: ₹${receiptDetails.balanceDue.toLocaleString('en-IN')})`
+                        : ` (${receiptDetails.paymentMode})`
+                    }\nThank you for visiting ${resolvedShop.shopName}!`;
+                    handleCopyReceiptAndWhatsApp(
+                      'shivaji-receipt-card',
+                      modalPhone,
+                      shortBillSummary,
+                      `Shivaji_Mobile_${receiptDetails.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+                    );
                   }}
-                  className="bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-slate-700 cursor-pointer"
+                  className="flex-1 bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md shadow-emerald-500/15 disabled:opacity-50 cursor-pointer"
                 >
-                  <MessageCircle size={14} className="text-[#25D366] shrink-0" />
-                  <span>Send as Text</span>
+                  {isCopyingImage ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-[#0F1117] border-t-transparent rounded-full animate-spin shrink-0"></div>
+                      <span>Preparing...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImageIcon size={14} className="shrink-0" />
+                      <span>Send Bill on WhatsApp</span>
+                    </>
+                  )}
                 </button>
 
                 <button
                   type="button"
                   disabled={isCopyingImage}
-                  onClick={() => handleCopyReceiptAndWhatsApp('shivaji-receipt-card', modalPhone, customReceiptText)}
-                  className="bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md shadow-emerald-500/15 disabled:opacity-50 cursor-pointer"
+                  onClick={() =>
+                    handleSystemShareReceipt(
+                      'shivaji-receipt-card',
+                      customReceiptText,
+                      `Shivaji_Mobile_${receiptDetails.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+                    )
+                  }
+                  title="Share File via System Share Sheet"
+                  aria-label="Share File"
+                  className="px-3 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 text-[11px] font-bold active:scale-95 transition-all disabled:opacity-50 cursor-pointer shrink-0"
                 >
-                  {isCopyingImage ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-[#0F1117] border-t-transparent rounded-full animate-spin shrink-0"></div>
-                      <span>Rendering...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ImageIcon size={14} className="shrink-0" />
-                      <span>Send as Image</span>
-                    </>
-                  )}
+                  <Share2 size={14} className="shrink-0" />
+                  <span className="hidden sm:inline">Share File</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  let targetPhone = modalPhone;
+                  if (!isValidWhatsAppPhone(targetPhone)) {
+                    const entered = await promptPhoneNumber({
+                      title: 'Enter Customer WhatsApp Number',
+                      message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+                      initialValue: modalPhone,
+                      confirmLabel: 'Open WhatsApp'
+                    });
+                    if (!entered) return;
+                    targetPhone = entered;
+                    setModalPhone(entered);
+                  }
+                  const waUrl = buildWhatsAppTextUrl(targetPhone, customReceiptText);
+                  openSafeUrl(waUrl);
+                  setSaleSuccessMessage(`Successfully launched WhatsApp text receipt!`);
+                  setShowReceiptModal(false);
+                  setReceiptDetails(null);
+                  setTimeout(() => setSaleSuccessMessage(''), 4000);
+                }}
+                className="w-full bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-slate-700 cursor-pointer"
+              >
+                <MessageCircle size={14} className="text-[#25D366] shrink-0" />
+                <span>Send as Text Only</span>
+              </button>
 
               {/* THERMAL RECEIPT PRINT (58mm & 80mm) */}
               <div className="grid grid-cols-2 gap-2">
@@ -3830,43 +4160,81 @@ _Visit again soon!_`;
               <p className="text-[10px] text-slate-500 dark:text-slate-400">You can edit the customer's phone number here before sending!</p>
             </div>
 
-            {/* DUAL WHATSAPP SHARE SELECTOR: SEND AS TEXT | SEND AS IMAGE */}
+            {/* PRIMARY DIRECT WHATSAPP IMAGE SHARE + SECONDARY SHARE FILE + TEXT */}
             <div className="space-y-2.5 pt-1">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-stretch gap-2">
                 <button
                   type="button"
+                  disabled={isCopyingImage}
                   onClick={() => {
-                    const waUrl = buildWhatsAppTextUrl(modalPhone, claimReceiptText);
-                    openSafeUrl(waUrl);
-                    setShowClaimReceiptModal(false);
-                    setClaimReceiptText('');
-                    setClaimReceiptDetails(null);
+                    const shortSwapSummary = `🛡️ *${resolvedShop.shopName}* — Warranty Exchange\n👤 ${claimReceiptDetails.customerName || 'Valued Customer'} | Item: ${claimReceiptDetails.productName} | Fee: ₹0 (Complimentary). Thank you!`;
+                    handleCopyReceiptAndWhatsApp(
+                      'shivaji-claim-receipt-card',
+                      modalPhone,
+                      shortSwapSummary,
+                      'Shivaji_Warranty_Exchange'
+                    );
                   }}
-                  className="bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-slate-700 cursor-pointer"
+                  className="flex-1 bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md shadow-emerald-500/15 disabled:opacity-50 cursor-pointer"
                 >
-                  <MessageCircle size={14} className="text-[#25D366] shrink-0" />
-                  <span>Send as Text</span>
+                  {isCopyingImage ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-[#0F1117] border-t-transparent rounded-full animate-spin shrink-0"></div>
+                      <span>Preparing...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImageIcon size={14} className="shrink-0" />
+                      <span>Send Bill on WhatsApp</span>
+                    </>
+                  )}
                 </button>
 
                 <button
                   type="button"
                   disabled={isCopyingImage}
-                  onClick={() => handleCopyReceiptAndWhatsApp('shivaji-claim-receipt-card', modalPhone, claimReceiptText)}
-                  className="bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md shadow-emerald-500/15 disabled:opacity-50 cursor-pointer"
+                  onClick={() =>
+                    handleSystemShareReceipt(
+                      'shivaji-claim-receipt-card',
+                      claimReceiptText,
+                      'Shivaji_Warranty_Exchange'
+                    )
+                  }
+                  title="Share File via System Share Sheet"
+                  aria-label="Share File"
+                  className="px-3 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 text-[11px] font-bold active:scale-95 transition-all disabled:opacity-50 cursor-pointer shrink-0"
                 >
-                  {isCopyingImage ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-[#0F1117] border-t-transparent rounded-full animate-spin shrink-0"></div>
-                      <span>Rendering...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ImageIcon size={14} className="shrink-0" />
-                      <span>Send as Image</span>
-                    </>
-                  )}
+                  <Share2 size={14} className="shrink-0" />
+                  <span className="hidden sm:inline">Share File</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  let targetPhone = modalPhone;
+                  if (!isValidWhatsAppPhone(targetPhone)) {
+                    const entered = await promptPhoneNumber({
+                      title: 'Enter Customer WhatsApp Number',
+                      message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+                      initialValue: modalPhone,
+                      confirmLabel: 'Open WhatsApp'
+                    });
+                    if (!entered) return;
+                    targetPhone = entered;
+                    setModalPhone(entered);
+                  }
+                  const waUrl = buildWhatsAppTextUrl(targetPhone, claimReceiptText);
+                  openSafeUrl(waUrl);
+                  setShowClaimReceiptModal(false);
+                  setClaimReceiptText('');
+                  setClaimReceiptDetails(null);
+                }}
+                className="w-full bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-slate-700 cursor-pointer"
+              >
+                <MessageCircle size={14} className="text-[#25D366] shrink-0" />
+                <span>Send as Text Only</span>
+              </button>
 
               {/* PRINT PDF */}
               <button

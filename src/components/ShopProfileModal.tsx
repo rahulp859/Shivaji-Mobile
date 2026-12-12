@@ -29,6 +29,7 @@ import { compressBrandingImage } from '../utils/imageCompress';
 import { DEFAULT_MASTER_LOGO_SRC } from './BrandedReceiptCard';
 import { openSafeUrl } from './AppDialogProvider';
 import { getOpenableFrpSheetUrl } from '../services/frpDriveSync';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface ShopProfileModalProps {
   isOpen: boolean;
@@ -65,6 +66,8 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
       setUploadingField(null);
     }
   }, [isOpen, profile, brandingSettings]);
+
+  useModalBackHandler(isOpen, onClose, 'shop-profile');
 
   if (!isOpen) return null;
 

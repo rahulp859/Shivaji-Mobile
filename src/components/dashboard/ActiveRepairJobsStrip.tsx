@@ -11,6 +11,7 @@ import {
   Clock
 } from 'lucide-react';
 import { buildRepairStatusWhatsAppMessage, ReceiptLanguage } from '../../utils/whatsappReceipt';
+import { openSafeUrl } from '../AppDialogProvider';
 
 interface ActiveRepairJobsStripProps {
   repairJobs: RepairJob[];
@@ -411,6 +412,10 @@ export const ActiveRepairJobsStrip: React.FC<ActiveRepairJobsStripProps> = ({
                           href={`https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`}
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            openSafeUrl(`https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`);
+                          }}
                           title={job.status === 'Ready' ? 'Send WhatsApp Ready Alert' : 'Send WhatsApp Status Update'}
                           className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-400 transition-colors shrink-0"
                         >

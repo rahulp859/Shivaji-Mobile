@@ -5,6 +5,7 @@ import {
   stampDateTimeOnFile,
   stampDateTimeOnLivePhoto
 } from '../services/frpLocalAssets';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface LiveCounterCameraModalProps {
   isOpen: boolean;
@@ -138,6 +139,15 @@ export const LiveCounterCameraModal: React.FC<LiveCounterCameraModalProps> = ({
       stopStream();
     };
   }, [isOpen, initialFacingMode, startCamera, stopStream]);
+
+  useModalBackHandler(
+    isOpen,
+    () => {
+      stopStream();
+      onClose();
+    },
+    'live-counter-camera'
+  );
 
   const handleToggleCamera = () => {
     const next = facingMode === 'user' ? 'environment' : 'user';

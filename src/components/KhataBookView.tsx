@@ -9,8 +9,13 @@ import {
 } from '../types';
 import { escapeHtml } from '../utils/security';
 import { BrandedReceiptCard, BrandedReceiptCardData } from './BrandedReceiptCard';
-import { buildWhatsAppTextUrl, shareElementAsWhatsAppImage } from '../utils/shareReceiptImage';
-import { openSafeUrl } from './AppDialogProvider';
+import {
+  buildWhatsAppTextUrl,
+  isValidWhatsAppPhone,
+  shareElementAsWhatsAppImage,
+  shareElementViaSystemSheet
+} from '../utils/shareReceiptImage';
+import { openSafeUrl, useAppDialog } from './AppDialogProvider';
 import {
   Search,
   UserPlus,
@@ -32,8 +37,13 @@ import {
   Settings2,
   CheckCircle2,
   AlertCircle,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Share2,
+  FileSpreadsheet,
+  ExternalLink
 } from 'lucide-react';
+import { getOpenableKhataSheetUrl } from '../services/sheetBackupSync';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface KhataBookViewProps {
   isAdmin: boolean;
@@ -96,6 +106,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   onAddEntry,
   onDeleteEntry
 }) => {
+  const { notify, promptPhoneNumber } = useAppDialog();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled'>('pending');
   const [typeFilter, setTypeFilter] = useState<'all' | KhataPartyType>('all');
@@ -142,6 +153,17 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   // Inline delete confirmation state
   const [confirmDeletePartyId, setConfirmDeletePartyId] = useState<string | null>(null);
   const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
+
+  useModalBackHandler(showPartyModal, () => setShowPartyModal(false), 'khata-party-modal');
+  useModalBackHandler(Boolean(entryModalMode), () => setEntryModalMode(null), 'khata-entry-modal');
+  useModalBackHandler(
+    showReminderModal,
+    () => {
+      setShowReminderModal(false);
+      setReminderImgStatus('');
+    },
+    'khata-reminder-modal'
+  );
 
   // Compute balance per party
   const partySummaries = useMemo(() => {
@@ -601,16 +623,28 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
         >
           {/* Toolbar */}
           <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Khata Accounts ({filteredParties.length})</h3>
-              <button
-                type="button"
-                onClick={openNewPartyModal}
-                className="theme-accent-btn flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-full transition-all cursor-pointer whitespace-nowrap shrink-0 shadow-sm active:scale-[0.98]"
-              >
-                <UserPlus size={14} />
-                <span>Add Party</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openSafeUrl(getOpenableKhataSheetUrl().url)}
+                  title="Open Khata Auto-Backup Google Sheet"
+                  className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-full border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet size={13} />
+                  <span>Open Khata Sheet</span>
+                  <ExternalLink size={11} className="opacity-70" />
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewPartyModal}
+                  className="theme-accent-btn flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-full transition-all cursor-pointer whitespace-nowrap shrink-0 shadow-sm active:scale-[0.98]"
+                >
+                  <UserPlus size={14} />
+                  <span>Add Party</span>
+                </button>
+              </div>
             </div>
 
             <div className="relative">
@@ -1326,23 +1360,53 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
         };
 
         const handleSendKhataImage = async () => {
+          let targetPhone = activePartySummary.party.phone;
+          if (!isValidWhatsAppPhone(targetPhone)) {
+            const entered = await promptPhoneNumber({
+              title: 'Enter Customer WhatsApp Number',
+              message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+              initialValue: targetPhone,
+              confirmLabel: 'Copy & Open WhatsApp'
+            });
+            if (!entered) return;
+            targetPhone = entered;
+          }
           setIsSendingReminderImg(true);
           setReminderImgStatus('');
           try {
             const res = await shareElementAsWhatsAppImage({
               elementId: 'shivaji-receipt-card',
               fileName: `Khata_${activePartySummary.party.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
-              phone: activePartySummary.party.phone,
+              phone: targetPhone,
               text: reminderText,
               title: `${shopName} — Khata Statement`
             });
-            if (res.method === 'native-share') {
-              showFeedback('Khata statement image shared on WhatsApp!');
-            } else if (res.method === 'download-fallback') {
+            if (res.method !== 'cancelled') {
+              notify(res.message, 'success');
               setReminderImgStatus(res.message);
             }
           } catch (err: any) {
             showFeedback(err?.message || 'Could not generate Khata statement image.', 'error');
+          } finally {
+            setIsSendingReminderImg(false);
+          }
+        };
+
+        const handleSystemShareKhataImage = async () => {
+          setIsSendingReminderImg(true);
+          try {
+            const res = await shareElementViaSystemSheet({
+              elementId: 'shivaji-receipt-card',
+              fileName: `Khata_${activePartySummary.party.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
+              text: reminderText,
+              title: `${shopName} — Khata Statement`
+            });
+            if (res.method !== 'cancelled') {
+              notify(res.message, 'success');
+              setReminderImgStatus(res.message);
+            }
+          } catch (err: any) {
+            showFeedback(err?.message || 'Could not share Khata statement file.', 'error');
           } finally {
             setIsSendingReminderImg(false);
           }
@@ -1396,28 +1460,53 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                     className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs text-slate-800 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-[#25D366]"
                   />
 
-                  {/* Dual Share Selector: Send as Text | Send as Image */}
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = buildWhatsAppTextUrl(activePartySummary.party.phone, reminderText);
-                        openSafeUrl(url);
-                      }}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold rounded-xl transition-colors cursor-pointer"
-                    >
-                      <MessageCircle size={14} className="text-[#25D366]" />
-                      <span>Send as Text</span>
-                    </button>
+                  {/* Primary Direct WhatsApp Image Share + Secondary Share File + Text */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-stretch gap-2">
+                      <button
+                        type="button"
+                        disabled={isSendingReminderImg}
+                        onClick={handleSendKhataImage}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] font-extrabold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <ImageIcon size={14} />
+                        <span>{isSendingReminderImg ? 'Preparing...' : 'Send on WhatsApp'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSendingReminderImg}
+                        onClick={handleSystemShareKhataImage}
+                        title="Share File via System Share Sheet"
+                        aria-label="Share File"
+                        className="flex items-center justify-center gap-1 px-3 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        <Share2 size={14} />
+                        <span className="hidden sm:inline">Share File</span>
+                      </button>
+                    </div>
 
                     <button
                       type="button"
-                      disabled={isSendingReminderImg}
-                      onClick={handleSendKhataImage}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] font-extrabold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                      onClick={async () => {
+                        let targetPhone = activePartySummary.party.phone;
+                        if (!isValidWhatsAppPhone(targetPhone)) {
+                          const entered = await promptPhoneNumber({
+                            title: 'Enter Customer WhatsApp Number',
+                            message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+                            initialValue: targetPhone,
+                            confirmLabel: 'Open WhatsApp'
+                          });
+                          if (!entered) return;
+                          targetPhone = entered;
+                        }
+                        const url = buildWhatsAppTextUrl(targetPhone, reminderText);
+                        openSafeUrl(url);
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold rounded-xl transition-colors cursor-pointer"
                     >
-                      <ImageIcon size={14} />
-                      <span>{isSendingReminderImg ? 'Rendering...' : 'Send as Image'}</span>
+                      <MessageCircle size={14} className="text-[#25D366]" />
+                      <span>Send as Text Only</span>
                     </button>
                   </div>
 

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 import { CheckCircle2, AlertTriangle, Info, XCircle, X } from 'lucide-react';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -17,27 +18,60 @@ export interface ConfirmOptions {
   destructive?: boolean;
 }
 
+export interface PhonePromptOptions {
+  title?: string;
+  message?: string;
+  initialValue?: string;
+  confirmLabel?: string;
+}
+
 interface PendingConfirm {
   options: ConfirmOptions;
   resolve: (value: boolean) => void;
 }
 
+interface PendingPhonePrompt {
+  options: PhonePromptOptions;
+  resolve: (value: string | null) => void;
+}
+
 interface AppDialogContextValue {
   notify: (message: string, tone?: ToastTone) => void;
   confirmAction: (options: string | ConfirmOptions) => Promise<boolean>;
+  promptPhoneNumber: (options?: PhonePromptOptions) => Promise<string | null>;
 }
 
 const AppDialogContext = createContext<AppDialogContextValue | null>(null);
 
 /**
- * Opens an external link (such as WhatsApp wa.me) safely via an anchor element
- * without calling window.open(), avoiding iframe/popup blockers.
+ * Opens an external link (such as WhatsApp https://wa.me/... or Google Drive/Sheets)
+ * via window.open(url, '_blank', 'noopener,noreferrer') so Android WebView / APK
+ * launches the native WhatsApp or Google Sheets app externally, with a safe anchor
+ * fallback if a strict desktop popup blocker returns null.
  */
 export function openSafeUrl(url: string): void {
-  if (!url) return;
+  const trimmed = (url || '').trim();
+  if (!trimmed) return;
+
+  const isAllowedProtocol =
+    /^https?:\/\//i.test(trimmed) ||
+    /^whatsapp:\/\//i.test(trimmed) ||
+    /^tel:/i.test(trimmed) ||
+    /^mailto:/i.test(trimmed);
+  if (!isAllowedProtocol) return;
+
+  try {
+    const opened = window.open(trimmed, '_blank', 'noopener,noreferrer');
+    if (opened) {
+      return;
+    }
+  } catch {
+    // Fall through to anchor click fallback
+  }
+
   try {
     const a = document.createElement('a');
-    a.href = url;
+    a.href = trimmed;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.style.display = 'none';
@@ -45,7 +79,7 @@ export function openSafeUrl(url: string): void {
     a.click();
     window.setTimeout(() => {
       if (a.parentNode) a.parentNode.removeChild(a);
-    }, 100);
+    }, 150);
   } catch {
     // Silent fallback
   }
@@ -59,7 +93,7 @@ function inferTone(message: string): ToastTone {
   if (message.includes('⚠️') || message.includes('🚨') || lower.includes('warning') || lower.includes('deficit') || lower.includes('restriction')) {
     return 'warning';
   }
-  if (message.includes('✅') || message.includes('🎉') || lower.includes('success') || lower.includes('restored')) {
+  if (message.includes('✅') || message.includes('🎉') || lower.includes('success') || lower.includes('restored') || lower.includes('copied')) {
     return 'success';
   }
   return 'info';
@@ -68,6 +102,9 @@ function inferTone(message: string): ToastTone {
 export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [pendingPhonePrompt, setPendingPhonePrompt] = useState<PendingPhonePrompt | null>(null);
+  const [phoneInput, setPhoneInput] = useState<string>('');
+  const [phoneInputError, setPhoneInputError] = useState<string>('');
   const nextIdRef = useRef(1);
 
   const dismissToast = useCallback((id: number) => {
@@ -80,7 +117,7 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    }, 4500);
   }, []);
 
   const confirmAction = useCallback((input: string | ConfirmOptions): Promise<boolean> => {
@@ -100,6 +137,15 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   }, []);
 
+  const promptPhoneNumber = useCallback((options: PhonePromptOptions = {}): Promise<string | null> => {
+    const cleanInit = (options.initialValue || '').replace(/\D/g, '').slice(-10);
+    setPhoneInput(cleanInit);
+    setPhoneInputError('');
+    return new Promise<string | null>((resolve) => {
+      setPendingPhonePrompt({ options, resolve });
+    });
+  }, []);
+
   const settleConfirm = useCallback((result: boolean) => {
     setPendingConfirm((current) => {
       if (current) {
@@ -109,20 +155,51 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   }, []);
 
+  const settlePhonePrompt = useCallback((result: string | null) => {
+    setPendingPhonePrompt((current) => {
+      if (current) {
+        current.resolve(result);
+      }
+      return null;
+    });
+    setPhoneInputError('');
+  }, []);
+
+  const handlePhonePromptSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = phoneInput.replace(/\D/g, '');
+    const tenDigits =
+      digits.length === 12 && digits.startsWith('91')
+        ? digits.slice(2)
+        : digits.length === 11 && digits.startsWith('0')
+        ? digits.slice(1)
+        : digits;
+
+    if (tenDigits.length < 10) {
+      setPhoneInputError('Please enter a valid 10-digit customer mobile number.');
+      return;
+    }
+    settlePhonePrompt(tenDigits.slice(-10));
+  };
+
+  useModalBackHandler(Boolean(pendingConfirm), () => settleConfirm(false), 'app-confirm');
+  useModalBackHandler(Boolean(pendingPhonePrompt), () => settlePhonePrompt(null), 'app-phone-prompt');
+
   useEffect(() => {
-    if (!pendingConfirm) return;
+    if (!pendingConfirm && !pendingPhonePrompt) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        settleConfirm(false);
+        if (pendingPhonePrompt) settlePhonePrompt(null);
+        else if (pendingConfirm) settleConfirm(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingConfirm, settleConfirm]);
+  }, [pendingConfirm, pendingPhonePrompt, settleConfirm, settlePhonePrompt]);
 
   return (
-    <AppDialogContext.Provider value={{ notify, confirmAction }}>
+    <AppDialogContext.Provider value={{ notify, confirmAction, promptPhoneNumber }}>
       {children}
 
       {/* Floating Toast Stack */}
@@ -237,6 +314,80 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           </div>
         </div>
       )}
+
+      {/* In-App 10-Digit Customer WhatsApp Mobile Prompt Modal */}
+      {pendingPhonePrompt && (
+        <div
+          className="fixed inset-0 z-[96] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => settlePhonePrompt(null)}
+        >
+          <form
+            onSubmit={handlePhonePromptSubmit}
+            className="w-full max-w-sm bg-white dark:bg-[#111827] border border-emerald-200 dark:border-emerald-500/40 rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {pendingPhonePrompt.options.title || 'Enter Customer WhatsApp Number'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => settlePhonePrompt(null)}
+                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {pendingPhonePrompt.options.message ||
+                  'Please enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.'}
+              </p>
+
+              <div className="flex">
+                <span className="bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 border-r-0 rounded-l-xl px-3 py-2.5 text-xs text-slate-600 dark:text-slate-400 font-mono flex items-center">
+                  +91
+                </span>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  autoFocus
+                  placeholder="10-digit mobile number"
+                  value={phoneInput}
+                  onChange={(e) => {
+                    setPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 12));
+                    if (phoneInputError) setPhoneInputError('');
+                  }}
+                  className="w-full bg-white dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 rounded-r-xl px-3 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 font-mono"
+                />
+              </div>
+
+              {phoneInputError && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                  {phoneInputError}
+                </p>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-100/80 dark:bg-[#090D16] border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => settlePhonePrompt(null)}
+                className="px-3.5 py-2 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg text-xs font-extrabold bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] transition-colors cursor-pointer"
+              >
+                {pendingPhonePrompt.options.confirmLabel || 'Open WhatsApp'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </AppDialogContext.Provider>
   );
 };
@@ -247,7 +398,8 @@ export function useAppDialog(): AppDialogContextValue {
     // Graceful no-op fallback if used outside provider
     return {
       notify: (msg: string) => console.log('[AppDialog]', msg),
-      confirmAction: async () => false
+      confirmAction: async () => false,
+      promptPhoneNumber: async () => null
     };
   }
   return ctx;

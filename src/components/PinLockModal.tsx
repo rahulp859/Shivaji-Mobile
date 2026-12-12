@@ -25,6 +25,7 @@ import {
   resetPinWithVerification, 
   setActiveSessionUser
 } from '../services/userService';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface PinLockModalProps {
   isOpen: boolean;
@@ -73,6 +74,15 @@ export const PinLockModal: React.FC<PinLockModalProps> = ({
       setLockoutRemainingSec(rem > 0 ? Math.ceil(rem / 1000) : 0);
     }
   }, [isOpen]);
+
+  useModalBackHandler(
+    isOpen && !isInitialLock && Boolean(onClose),
+    () => {
+      if (onClose) onClose();
+    },
+    'pin-lock-modal'
+  );
+  useModalBackHandler(showRecoveryModal, () => setShowRecoveryModal(false), 'pin-recovery-modal');
 
   useEffect(() => {
     if (lockoutRemainingSec <= 0) return;

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Share, PlusSquare, X, Smartphone } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -9,6 +10,8 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
   const { canInstall, isInstalled, isIOS, hasNativePrompt, promptInstall } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useModalBackHandler(showIOSGuide, () => setShowIOSGuide(false), 'pwa-ios-guide');
 
   if (isInstalled || !canInstall) return null;
 

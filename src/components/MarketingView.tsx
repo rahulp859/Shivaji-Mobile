@@ -26,6 +26,7 @@ import {
   Paperclip
 } from 'lucide-react';
 import { useAppDialog, openSafeUrl } from './AppDialogProvider';
+import { copyPngBlobToClipboard, triggerBlobDownload } from '../utils/shareReceiptImage';
 
 interface MarketingViewProps {
   transactions: Transaction[];
@@ -275,17 +276,26 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
         }
       }
 
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          'image/png': pngBlob
-        })
-      ]);
-
-      setCopyAssetMessage('📋 इमेज सफलतापूर्वक क्लिपबोर्ड में कॉपी हो गई! व्हाट्सएप चैट पर बस Paste (Ctrl+V) करें।');
+      const copied = await copyPngBlobToClipboard(pngBlob);
+      if (copied) {
+        setCopyAssetMessage('📋 इमेज सफलतापूर्वक क्लिपबोर्ड में कॉपी हो गई! व्हाट्सएप चैट पर बस Paste (Ctrl+V) करें।');
+      } else {
+        await triggerBlobDownload(pngBlob, `Shivaji_Mobile_Offer_${Date.now()}.png`);
+        setCopyAssetMessage('💾 क्लिपबोर्ड ब्लॉक है — इमेज सीधे डाउनलोड कर दी गई है! व्हाट्सएप चैट में अटैच करें।');
+      }
       setTimeout(() => setCopyAssetMessage(''), 5000);
-    } catch (err) {
-      console.error(err);
-      setCopyAssetMessage('❌ Copy failed. कृपया "Download Template" का उपयोग करें और व्हाट्सएप चैट में ड्रैग-ड्रॉप करें।');
+    } catch {
+      try {
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `Shivaji_Mobile_Offer_${Date.now()}.png`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } catch {
+        // ignore
+      }
+      setCopyAssetMessage('💾 इमेज डाउनलोड कर दी गई है! व्हाट्सएप चैट में अटैच करें।');
       setTimeout(() => setCopyAssetMessage(''), 5000);
     } finally {
       setIsCopyingAsset(false);
@@ -498,15 +508,16 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
             }
           }
 
-          await navigator.clipboard.write([
-            new ClipboardItem({
-              'image/png': pngBlob
-            })
-          ]);
-          setCopyAssetMessage('✨ 1-Click Magic: फोटो और संदेश दोनों तैयार हैं! व्हाट्सएप खुलने पर बस Paste (Ctrl+V) करें!');
-        } catch (err) {
-          console.error("Auto copy failed", err);
-          setCopyAssetMessage('⚠️ फोटो ऑटो-कॉपी नहीं हो सकी। आप "Copy Image" बटन से मैन्युअली कॉपी कर सकते हैं।');
+          const copied = await copyPngBlobToClipboard(pngBlob);
+          if (copied) {
+            setCopyAssetMessage('✨ 1-Click Magic: फोटो और संदेश दोनों तैयार हैं! व्हाट्सएप खुलने पर बस Paste (Ctrl+V) करें!');
+          } else {
+            downloadAttachment(activeAttachment);
+            setCopyAssetMessage('💾 फोटो डाउनलोड हो गई है और व्हाट्सएप खुल रहा है! चैट में सीधे अटैच करें।');
+          }
+        } catch {
+          downloadAttachment(activeAttachment);
+          setCopyAssetMessage('💾 फोटो डाउनलोड हो गई है! व्हाट्सएप चैट में अटैच करें।');
         }
       } else {
         // PDF Auto-download helper
@@ -514,8 +525,8 @@ export const MarketingView: React.FC<MarketingViewProps> = ({
       }
     }
 
-    // Launch WhatsApp tab
-    const waUrl = `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(textMessage)}`;
+    // Launch WhatsApp tab externally via https://wa.me/...
+    const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(textMessage)}`;
     openSafeUrl(waUrl);
     
     // Mark as sent in state

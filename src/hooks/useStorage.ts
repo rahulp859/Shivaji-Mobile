@@ -41,6 +41,7 @@ import {
   saveCachedFrpSheetUrl,
   syncFrpRecordToDriveAndSheet
 } from '../services/frpDriveSync';
+import { scheduleKhataSheetBackup } from '../services/sheetBackupSync';
 
 export { cleanFirestoreData };
 
@@ -588,6 +589,8 @@ export function useStorage(
   const cleanedLegacyCategoryKeysRef = useRef<Set<string>>(new Set());
   const everSeenCloudCatKeysRef = useRef<Set<string>>(new Set());
   const [products, setProducts] = useState<Product[]>(() => readMirroredArray<Product>('accessories_products'));
+  const productsRef = useRef<Product[]>(products);
+  productsRef.current = products;
   const [transactions, setTransactions] = useState<Transaction[]>(() => readMirroredArray<Transaction>('accessories_transactions'));
   // FRP records contain sensitive Aadhaar/IMEI and stay encrypted in SQLite + Firestore only (NEVER localStorage)
   const [frpRecords, setFrpRecords] = useState<FrpRecord[]>([]);
@@ -596,7 +599,11 @@ export function useStorage(
   const [pendingFrpDriveCount, setPendingFrpDriveCount] = useState<number>(0);
   const [pendingFrpPreviews, setPendingFrpPreviews] = useState<Record<string, string>>({});
   const [khataParties, setKhataParties] = useState<KhataParty[]>(() => readMirroredArray<KhataParty>('accessories_khata_parties'));
+  const khataPartiesRef = useRef<KhataParty[]>(khataParties);
+  khataPartiesRef.current = khataParties;
   const [khataEntries, setKhataEntries] = useState<KhataEntry[]>(() => readMirroredArray<KhataEntry>('accessories_khata_entries'));
+  const khataEntriesRef = useRef<KhataEntry[]>(khataEntries);
+  khataEntriesRef.current = khataEntries;
   const [shopExpenses, setShopExpenses] = useState<ShopExpense[]>(() => readMirroredArray<ShopExpense>('accessories_shop_expenses'));
   const [gallaClosings, setGallaClosings] = useState<GallaClosing[]>(() => readMirroredArray<GallaClosing>('accessories_galla_closings'));
   const [repairJobs, setRepairJobs] = useState<RepairJob[]>(() => readMirroredArray<RepairJob>('accessories_repair_jobs'));
@@ -1329,13 +1336,13 @@ export function useStorage(
       payload.compatibility = prod.compatibility.map((c) => String(c).trim()).filter(Boolean).slice(0, 100);
     }
 
-    if (prod.isFolder) {
+    if (prod.isFolder || prod.categoryKey === 'folder') {
       if (prod.brand) payload.brand = prod.brand.trim().slice(0, 80);
       if (prod.primaryModel) payload.primaryModel = prod.primaryModel.trim().slice(0, 120);
       if (Array.isArray(prod.variants)) {
         payload.variants = prod.variants.slice(0, 50).map((v) => ({
-          quality: v.quality || 'OG',
-          color: (v.color || 'Black').trim().slice(0, 40),
+          quality: String(v.quality || 'Standard').trim().slice(0, 60) || 'Standard',
+          color: String(v.color || '').trim().slice(0, 40),
           costPrice: Math.max(0, safeNum(v.costPrice, 0)),
           sellingPrice: Math.max(0, safeNum(v.sellingPrice, 0)),
           stock: Math.max(0, Math.round(safeNum(v.stock, 0)))
@@ -2028,8 +2035,15 @@ export function useStorage(
   // ACTIONS: TRANSACTIONS & POS ATOMIC WRITES
   // =========================================================================
 
-  const addTransaction = (tx: Omit<Transaction, 'id'> & { date?: string; skipProductQuantityUpdate?: boolean }) => {
-    const { skipProductQuantityUpdate, ...txData } = tx;
+  const addTransaction = (
+    tx: Omit<Transaction, 'id'> & {
+      date?: string;
+      skipProductQuantityUpdate?: boolean;
+      folderVariantIndex?: number;
+      folderBrandName?: string;
+    }
+  ) => {
+    const { skipProductQuantityUpdate, folderVariantIndex, folderBrandName, ...txData } = tx;
     const newTx: Transaction = {
       ...txData,
       id: `tx_${Math.random().toString(36).substring(2, 9)}`,
@@ -2044,14 +2058,49 @@ export function useStorage(
       return next;
     });
 
-    // Compute updated product synchronously so Firestore always gets the exact new stock
+    // Compute updated product synchronously via productsRef so sequential multi-brand
+    // checkouts for the same Folder model in one bill never overwrite each other
     let updatedProductForCloud: Product | null = null;
+    let updatedFolderVariantsInSqlite = false;
     if (!skipProductQuantityUpdate) {
-      const existingProd = products.find((p) => p.id === tx.productId);
+      const existingProd = productsRef.current.find((p) => p.id === tx.productId);
       if (existingProd) {
         let newQty = existingProd.quantity;
         let newDefectiveQty = existingProd.defectiveQuantity || 0;
-        if (tx.type === 'sale') {
+        let nextVariants = existingProd.variants;
+
+        const hasFolderBrandTarget =
+          tx.type === 'sale' &&
+          (existingProd.isFolder || existingProd.categoryKey === 'folder') &&
+          Array.isArray(existingProd.variants) &&
+          existingProd.variants.length > 0 &&
+          (typeof folderVariantIndex === 'number' || Boolean(folderBrandName));
+
+        if (hasFolderBrandTarget && existingProd.variants) {
+          let targetIdx =
+            typeof folderVariantIndex === 'number' &&
+            folderVariantIndex >= 0 &&
+            folderVariantIndex < existingProd.variants.length
+              ? folderVariantIndex
+              : -1;
+          if (targetIdx === -1 && folderBrandName) {
+            const normTarget = folderBrandName.trim().toLowerCase();
+            targetIdx = existingProd.variants.findIndex(
+              (v) => (v.quality || '').trim().toLowerCase() === normTarget
+            );
+          }
+          if (targetIdx !== -1) {
+            nextVariants = existingProd.variants.map((v, idx) =>
+              idx === targetIdx
+                ? { ...v, stock: Math.max(0, (Number(v.stock) || 0) - tx.quantity) }
+                : v
+            );
+            newQty = nextVariants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0);
+            updatedFolderVariantsInSqlite = true;
+          } else {
+            newQty = Math.max(0, existingProd.quantity - tx.quantity);
+          }
+        } else if (tx.type === 'sale') {
           newQty = Math.max(0, existingProd.quantity - tx.quantity);
         } else if (tx.type === 'warranty_claim') {
           newQty = Math.max(0, existingProd.quantity - tx.quantity);
@@ -2059,39 +2108,41 @@ export function useStorage(
         } else {
           newQty = existingProd.quantity + tx.quantity;
         }
+
         updatedProductForCloud = {
           ...existingProd,
           quantity: newQty,
           defectiveQuantity: newDefectiveQty,
+          variants: nextVariants,
           lastUpdated: new Date().toISOString()
         };
+
+        // Keep ref synchronously up to date for multi-item bills in a single loop
+        productsRef.current = productsRef.current.map((p) =>
+          p.id === tx.productId ? updatedProductForCloud! : p
+        );
       }
 
-      setProducts((prevProducts) => {
-        const next = prevProducts.map((p) => {
-          if (p.id === tx.productId) {
-            let newQty = p.quantity;
-            let newDefectiveQty = p.defectiveQuantity || 0;
-            if (tx.type === 'sale') {
-              newQty = Math.max(0, p.quantity - tx.quantity);
-            } else if (tx.type === 'warranty_claim') {
-              newQty = Math.max(0, p.quantity - tx.quantity);
-              newDefectiveQty = (p.defectiveQuantity || 0) + tx.quantity;
-            } else {
-              newQty = p.quantity + tx.quantity;
-            }
-            return { ...p, quantity: newQty, defectiveQuantity: newDefectiveQty, lastUpdated: new Date().toISOString() };
-          }
-          return p;
+      if (updatedProductForCloud) {
+        const finalProd = updatedProductForCloud;
+        setProducts((prevProducts) => {
+          const next = prevProducts.map((p) => (p.id === tx.productId ? finalProd : p));
+          mirrorLocalState('accessories_products', next);
+          return next;
         });
-        mirrorLocalState('accessories_products', next);
-        return next;
-      });
+      }
     }
 
     // Atomic write to SQLite
     if (newTx.type === 'sale' || newTx.type === 'warranty_claim') {
-      DbRepository.recordSaleTransaction(newTx, undefined, !skipProductQuantityUpdate).catch(console.error);
+      DbRepository.recordSaleTransaction(
+        newTx,
+        undefined,
+        !skipProductQuantityUpdate && !updatedFolderVariantsInSqlite
+      ).catch(console.error);
+      if (updatedFolderVariantsInSqlite && updatedProductForCloud) {
+        DbRepository.saveProduct(updatedProductForCloud).catch(console.error);
+      }
     } else {
       DbRepository.recordProcurementTransaction(newTx, !skipProductQuantityUpdate).catch(console.error);
     }
@@ -2686,13 +2737,13 @@ export function useStorage(
       createdBy: getActorEmail()
     };
 
-    setKhataParties((prev) => {
-      const next = [newParty, ...prev];
-      mirrorLocalState('accessories_khata_parties', next);
-      return next;
-    });
+    const nextParties = [newParty, ...khataPartiesRef.current];
+    khataPartiesRef.current = nextParties;
+    mirrorLocalState('accessories_khata_parties', nextParties);
+    setKhataParties(nextParties);
     DbRepository.saveKhataParty(newParty).catch(console.error);
     syncToFirestore('khata_parties', newParty.id, newParty, OperationType.CREATE);
+    scheduleKhataSheetBackup(khataPartiesRef.current, khataEntriesRef.current);
 
     if (openingUdhaar && openingUdhaar.amount > 0) {
       addKhataEntry({
@@ -2711,7 +2762,7 @@ export function useStorage(
   const updateKhataParty = (id: string, updates: Partial<KhataParty>) => {
     if (!id) return;
     const now = new Date().toISOString();
-    const existing = khataParties.find((p) => p.id === id);
+    const existing = khataPartiesRef.current.find((p) => p.id === id);
     if (!existing) return;
 
     const updatedParty: KhataParty = {
@@ -2727,30 +2778,31 @@ export function useStorage(
       updatedAt: now
     };
 
-    setKhataParties((prev) => {
-      const next = prev.map((p) => (p.id === id ? updatedParty : p));
-      mirrorLocalState('accessories_khata_parties', next);
-      return next;
-    });
+    const nextParties = khataPartiesRef.current.map((p) => (p.id === id ? updatedParty : p));
+    khataPartiesRef.current = nextParties;
+    mirrorLocalState('accessories_khata_parties', nextParties);
+    setKhataParties(nextParties);
     DbRepository.saveKhataParty(updatedParty).catch(console.error);
     syncToFirestore('khata_parties', id, updatedParty, OperationType.UPDATE);
+    scheduleKhataSheetBackup(khataPartiesRef.current, khataEntriesRef.current);
   };
 
   const deleteKhataParty = (id: string) => {
     if (isStaffRestricted || !id) return;
-    const relatedEntryIds = khataEntries.filter((e) => e.partyId === id).map((e) => e.id);
-    setKhataParties((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      mirrorLocalState('accessories_khata_parties', next);
-      return next;
-    });
-    setKhataEntries((prev) => {
-      const next = prev.filter((e) => e.partyId !== id);
-      mirrorLocalState('accessories_khata_entries', next);
-      return next;
-    });
+    const relatedEntryIds = khataEntriesRef.current.filter((e) => e.partyId === id).map((e) => e.id);
+    const nextParties = khataPartiesRef.current.filter((p) => p.id !== id);
+    khataPartiesRef.current = nextParties;
+    mirrorLocalState('accessories_khata_parties', nextParties);
+    setKhataParties(nextParties);
+
+    const nextEntries = khataEntriesRef.current.filter((e) => e.partyId !== id);
+    khataEntriesRef.current = nextEntries;
+    mirrorLocalState('accessories_khata_entries', nextEntries);
+    setKhataEntries(nextEntries);
+
     DbRepository.deleteKhataParty(id).catch(console.error);
     removeFromFirestore('khata_parties', id);
+    scheduleKhataSheetBackup(khataPartiesRef.current, khataEntriesRef.current);
 
     const cloudUser = getActiveCloudUser();
     if (cloudUser && db && relatedEntryIds.length > 0) {
@@ -2793,31 +2845,33 @@ export function useStorage(
       createdBy: getActorEmail()
     };
 
-    setKhataEntries((prev) => {
-      const next = [newEntry, ...prev];
-      mirrorLocalState('accessories_khata_entries', next);
-      return next;
-    });
-    setKhataParties((prev) => {
-      const next = prev
-        .map((p) => (p.id === newEntry.partyId ? { ...p, updatedAt: now } : p))
-        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-      mirrorLocalState('accessories_khata_parties', next);
-      return next;
-    });
+    const prevEntriesForParty = khataEntriesRef.current.filter((e) => e.partyId === newEntry.partyId);
+    const nextEntries = [newEntry, ...khataEntriesRef.current];
+    khataEntriesRef.current = nextEntries;
+    mirrorLocalState('accessories_khata_entries', nextEntries);
+    setKhataEntries(nextEntries);
+
+    const nextParties = khataPartiesRef.current
+      .map((p) => (p.id === newEntry.partyId ? { ...p, updatedAt: now } : p))
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    khataPartiesRef.current = nextParties;
+    mirrorLocalState('accessories_khata_parties', nextParties);
+    setKhataParties(nextParties);
 
     DbRepository.saveKhataEntry(newEntry).catch(console.error);
     syncToFirestore('khata_entries', newEntry.id, newEntry, OperationType.CREATE);
 
-    const matchedParty = khataParties.find((p) => p.id === newEntry.partyId);
+    const matchedParty = khataPartiesRef.current.find((p) => p.id === newEntry.partyId);
     if (matchedParty) {
       syncToFirestore('khata_parties', matchedParty.id, { ...matchedParty, updatedAt: now }, OperationType.UPDATE);
     }
 
+    scheduleKhataSheetBackup(khataPartiesRef.current, khataEntriesRef.current);
+
     // FIFO auto-settlement of linked credit bills (POS Products, FRP/Software, Repair Jobs)
     if (newEntry.entryType === 'payment') {
       const partyEntries = [
-        ...khataEntries.filter((e) => e.partyId === newEntry.partyId),
+        ...prevEntriesForParty,
         newEntry
       ];
       const udhaarList = partyEntries
@@ -2937,13 +2991,13 @@ export function useStorage(
 
   const deleteKhataEntry = (id: string) => {
     if (isStaffRestricted || !id) return;
-    setKhataEntries((prev) => {
-      const next = prev.filter((e) => e.id !== id);
-      mirrorLocalState('accessories_khata_entries', next);
-      return next;
-    });
+    const nextEntries = khataEntriesRef.current.filter((e) => e.id !== id);
+    khataEntriesRef.current = nextEntries;
+    mirrorLocalState('accessories_khata_entries', nextEntries);
+    setKhataEntries(nextEntries);
     DbRepository.deleteKhataEntry(id).catch(console.error);
     removeFromFirestore('khata_entries', id);
+    scheduleKhataSheetBackup(khataPartiesRef.current, khataEntriesRef.current);
   };
 
   /**
@@ -2973,7 +3027,7 @@ export function useStorage(
     const normPhone = (params.customerPhone || '').replace(/\D/g, '').slice(-10);
     const normName = (params.customerName || 'Walk-in Credit Customer').trim();
 
-    let party = khataParties.find((p) => {
+    let party = khataPartiesRef.current.find((p) => {
       const pPhone = (p.phone || '').replace(/\D/g, '').slice(-10);
       if (normPhone && normPhone.length >= 10 && pPhone === normPhone) return true;
       return p.name.trim().toLowerCase() === normName.toLowerCase();

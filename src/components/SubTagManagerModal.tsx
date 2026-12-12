@@ -3,6 +3,7 @@ import { Category, Product } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { useAppDialog } from './AppDialogProvider';
 import { X, Plus, Edit3, Trash2, Check, Tag } from 'lucide-react';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface SubTagManagerModalProps {
   category: Category | null;
@@ -38,6 +39,8 @@ export const SubTagManagerModal: React.FC<SubTagManagerModalProps> = ({
       });
     return map;
   }, [category, products]);
+
+  useModalBackHandler(Boolean(category), onClose, 'subtag-manager');
 
   if (!category) return null;
 

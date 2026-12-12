@@ -17,6 +17,8 @@ import {
   REPAIR_COMMON_FAULTS,
   REPAIR_ACCESSORIES_LIST
 } from '../types';
+import { logSaleToGoogleSheet } from '../services/sheetBackupSync';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 import {
   Wrench,
   Plus,
@@ -66,9 +68,14 @@ import {
 } from '../utils/whatsappReceipt';
 import { DigitalReceiptModal, extractTenDigitPhone } from './DigitalReceiptModal';
 import { BrandedReceiptCard, BrandedReceiptCardData } from './BrandedReceiptCard';
-import { buildWhatsAppTextUrl, shareElementAsWhatsAppImage } from '../utils/shareReceiptImage';
-import { openSafeUrl } from './AppDialogProvider';
-import { Image as ImageIcon } from 'lucide-react';
+import {
+  buildWhatsAppTextUrl,
+  isValidWhatsAppPhone,
+  shareElementAsWhatsAppImage,
+  shareElementViaSystemSheet
+} from '../utils/shareReceiptImage';
+import { openSafeUrl, useAppDialog } from './AppDialogProvider';
+import { Image as ImageIcon, Share2 } from 'lucide-react';
 
 interface RepairJobsViewProps {
   isAdmin: boolean;
@@ -171,6 +178,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
   onAddFrpRecord,
   onUpdateFrpRecord
 }) => {
+  const { notify, promptPhoneNumber } = useAppDialog();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'ready' | 'delivered' | 'cancelled'>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -255,6 +263,11 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
 
   // Print Slip Modal State
   const [printSlipJob, setPrintSlipJob] = useState<RepairJob | null>(null);
+
+  useModalBackHandler(isFormOpen, () => setIsFormOpen(false), 'repair-job-form');
+  useModalBackHandler(Boolean(deliverJob), () => setDeliverJob(null), 'repair-deliver-bill');
+  useModalBackHandler(Boolean(printSlipJob), () => setPrintSlipJob(null), 'repair-print-slip');
+  useModalBackHandler(Boolean(waJob), () => setWaJob(null), 'repair-wa-alert');
 
   const showBanner = (type: 'success' | 'error', text: string) => {
     setBannerMessage({ type, text });
@@ -928,6 +941,24 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         recordedBy: activeUserName
       });
     }
+
+    // Silent background Google Sheets Daily Sales & Net Profit auto-log
+    const repairPartsPurchaseCost = attachedParts.reduce(
+      (sum, pt) => sum + (Number(pt.costPrice) || 0) * (Number(pt.quantity) || 1),
+      0
+    );
+    logSaleToGoogleSheet({
+      billNo: deliverJob.jobToken,
+      dateTime: nowIso,
+      customerName: deliverJob.customerName,
+      mobileNumber: finalPhone,
+      itemsSummary: `${deliverJob.deviceBrand} ${deliverJob.deviceModel} Repair — ${deliverJob.problemDescription}${partsSummaryStr ? ` (${partsSummaryStr})` : ''}`,
+      purchaseCost: repairPartsPurchaseCost,
+      sellingTotal: finalAmount,
+      paymentMode: displayPaymentLabel,
+      paidAmount: totalPaidOverall,
+      dueAmount: udhaarBaaki
+    });
 
     onUpdateRepairJob(deliverJob.id, {
       status: 'Delivered',
@@ -2789,48 +2820,101 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               />
 
               <div className="space-y-2.5 pt-1">
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const url = buildWhatsAppTextUrl(waJob.customerPhone, waMessage);
-                      openSafeUrl(url);
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs transition-colors cursor-pointer"
-                  >
-                    <MessageCircle size={14} className="text-[#25D366]" />
-                    <span>Send as Text</span>
-                  </button>
+                <div className="space-y-2">
+                  <div className="flex items-stretch gap-2">
+                    <button
+                      type="button"
+                      disabled={isSendingWaImg}
+                      onClick={async () => {
+                        let targetPhone = waJob.customerPhone;
+                        if (!isValidWhatsAppPhone(targetPhone)) {
+                          const entered = await promptPhoneNumber({
+                            title: 'Enter Customer WhatsApp Number',
+                            message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+                            initialValue: targetPhone,
+                            confirmLabel: 'Copy Slip & Open WhatsApp'
+                          });
+                          if (!entered) return;
+                          targetPhone = entered;
+                        }
+                        setIsSendingWaImg(true);
+                        setWaImgStatus('');
+                        try {
+                          const res = await shareElementAsWhatsAppImage({
+                            elementId: 'shivaji-receipt-card',
+                            fileName: `Repair_Slip_${waJob.jobToken.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
+                            phone: targetPhone,
+                            text: waMessage,
+                            title: `Repair Slip — ${waJob.jobToken}`
+                          });
+                          if (res.method !== 'cancelled') {
+                            notify(res.message, 'success');
+                            setWaImgStatus(res.message);
+                          }
+                        } catch (err: any) {
+                          showBanner('error', err?.message || 'Could not generate repair slip image.');
+                        } finally {
+                          setIsSendingWaImg(false);
+                        }
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] font-extrabold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <ImageIcon size={14} />
+                      <span>{isSendingWaImg ? 'Preparing...' : 'Send on WhatsApp'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSendingWaImg}
+                      onClick={async () => {
+                        setIsSendingWaImg(true);
+                        try {
+                          const res = await shareElementViaSystemSheet({
+                            elementId: 'shivaji-receipt-card',
+                            fileName: `Repair_Slip_${waJob.jobToken.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
+                            text: waMessage,
+                            title: `Repair Slip — ${waJob.jobToken}`
+                          });
+                          if (res.method !== 'cancelled') {
+                            notify(res.message, 'success');
+                            setWaImgStatus(res.message);
+                          }
+                        } catch (err: any) {
+                          showBanner('error', err?.message || 'Could not share repair slip file.');
+                        } finally {
+                          setIsSendingWaImg(false);
+                        }
+                      }}
+                      title="Share File via System Share Sheet"
+                      aria-label="Share File"
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <Share2 size={14} />
+                      <span className="hidden sm:inline">Share File</span>
+                    </button>
+                  </div>
 
                   <button
                     type="button"
-                    disabled={isSendingWaImg}
                     onClick={async () => {
-                      setIsSendingWaImg(true);
-                      setWaImgStatus('');
-                      try {
-                        const res = await shareElementAsWhatsAppImage({
-                          elementId: 'shivaji-receipt-card',
-                          fileName: `Repair_Slip_${waJob.jobToken.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`,
-                          phone: waJob.customerPhone,
-                          text: waMessage,
-                          title: `Repair Slip — ${waJob.jobToken}`
+                      let targetPhone = waJob.customerPhone;
+                      if (!isValidWhatsAppPhone(targetPhone)) {
+                        const entered = await promptPhoneNumber({
+                          title: 'Enter Customer WhatsApp Number',
+                          message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+                          initialValue: targetPhone,
+                          confirmLabel: 'Open WhatsApp'
                         });
-                        if (res.method === 'native-share') {
-                          showBanner('success', 'Repair slip image shared on WhatsApp!');
-                        } else if (res.method === 'download-fallback') {
-                          setWaImgStatus(res.message);
-                        }
-                      } catch (err: any) {
-                        showBanner('error', err?.message || 'Could not generate repair slip image.');
-                      } finally {
-                        setIsSendingWaImg(false);
+                        if (!entered) return;
+                        targetPhone = entered;
                       }
+                      const url = buildWhatsAppTextUrl(targetPhone, waMessage);
+                      openSafeUrl(url);
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] font-extrabold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs transition-colors cursor-pointer"
                   >
-                    <ImageIcon size={14} />
-                    <span>{isSendingWaImg ? 'Rendering...' : 'Send as Image'}</span>
+                    <MessageCircle size={14} className="text-[#25D366]" />
+                    <span>Send as Text Only</span>
                   </button>
                 </div>
 

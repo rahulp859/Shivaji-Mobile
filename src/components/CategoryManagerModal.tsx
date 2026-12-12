@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Category, Product } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { useAppDialog } from './AppDialogProvider';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 import {
   X,
   Plus,
@@ -87,6 +88,8 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   // Move-items-before-delete prompt state
   const [pendingDeleteCat, setPendingDeleteCat] = useState<Category | null>(null);
   const [moveTargetKey, setMoveTargetKey] = useState<string>('');
+
+  useModalBackHandler(isOpen, onClose, 'category-manager');
 
   const itemCountByCategory = useMemo(() => {
     const map = new Map<string, number>();

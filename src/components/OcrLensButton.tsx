@@ -20,6 +20,7 @@ import {
   scanBoxWithGeminiVision,
   scanBoxWithOfflineOcr
 } from '../utils/boxOcr';
+import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
 interface OcrLensButtonProps {
   onResult: (result: BoxOcrResult) => void;
@@ -88,6 +89,8 @@ export const OcrLensButton: React.FC<OcrLensButtonProps> = ({
     setModalError(null);
     setIsOfflineMode(false);
   };
+
+  useModalBackHandler(Boolean(pendingFile), closePreviewModal, 'ocr-box-preview');
 
   const openPreviewForFile = (
     file: File,
