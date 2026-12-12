@@ -201,6 +201,7 @@ export default function App() {
     addProduct,
     updateProduct,
     deleteProduct,
+    upsertProductsFromSheet,
     addNewCategory,
     updateCategory,
     deleteCategory,
@@ -1708,6 +1709,7 @@ export default function App() {
                   addProduct={addProduct}
                   updateProduct={updateProduct}
                   deleteProduct={deleteProduct}
+                  upsertProductsFromSheet={upsertProductsFromSheet}
                   addNewCategory={addNewCategory}
                   updateCategory={updateCategory}
                   deleteCategory={deleteCategory}

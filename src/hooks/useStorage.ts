@@ -41,7 +41,11 @@ import {
   saveCachedFrpSheetUrl,
   syncFrpRecordToDriveAndSheet
 } from '../services/frpDriveSync';
-import { scheduleKhataSheetBackup } from '../services/sheetBackupSync';
+import {
+  ImportedSheetProduct,
+  scheduleInventorySheetBackup,
+  scheduleKhataSheetBackup
+} from '../services/sheetBackupSync';
 
 export { cleanFirestoreData };
 
@@ -1419,11 +1423,13 @@ export function useStorage(
         lastUpdated: new Date().toISOString()
       };
 
-      setProducts((prev) => {
-        const next = prev.map((p, idx) => (idx === existingIndex ? mergedProduct : p));
-        mirrorLocalState('accessories_products', next);
-        return next;
-      });
+      const nextMergedProducts = productsRef.current.map((p) =>
+        p.id === existing.id ? mergedProduct : p
+      );
+      productsRef.current = nextMergedProducts;
+      mirrorLocalState('accessories_products', nextMergedProducts);
+      setProducts(nextMergedProducts);
+      scheduleInventorySheetBackup(productsRef.current, categoriesRef.current);
 
       // Save to SQLite immediately
       DbRepository.saveProduct(mergedProduct).catch(console.error);
@@ -1467,11 +1473,11 @@ export function useStorage(
       createdBy: actorEmail
     };
 
-    setProducts((prev) => {
-      const next = [newProduct, ...prev];
-      mirrorLocalState('accessories_products', next);
-      return next;
-    });
+    const nextCreatedProducts = [newProduct, ...productsRef.current];
+    productsRef.current = nextCreatedProducts;
+    mirrorLocalState('accessories_products', nextCreatedProducts);
+    setProducts(nextCreatedProducts);
+    scheduleInventorySheetBackup(productsRef.current, categoriesRef.current);
     DbRepository.saveProduct(newProduct).catch(console.error);
 
     if (product.quantity > 0) {
@@ -1526,11 +1532,13 @@ export function useStorage(
       }
     }
 
-    setProducts((prev) => {
-      const next = prev.map((p) => (p.id === id ? finalProduct : p));
-      mirrorLocalState('accessories_products', next);
-      return next;
-    });
+    const nextUpdatedProducts = productsRef.current.map((p) =>
+      p.id === id ? finalProduct : p
+    );
+    productsRef.current = nextUpdatedProducts;
+    mirrorLocalState('accessories_products', nextUpdatedProducts);
+    setProducts(nextUpdatedProducts);
+    scheduleInventorySheetBackup(productsRef.current, categoriesRef.current);
 
     // Use UPSERT (saveProduct) so SQLite updates even if row wasn't previously persisted
     DbRepository.saveProduct(finalProduct).catch(console.error);
@@ -1567,11 +1575,11 @@ export function useStorage(
     if (isStaffRestricted || !id) return;
     const relatedTxIds = transactions.filter((t) => t.productId === id).map((t) => t.id);
 
-    setProducts((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      mirrorLocalState('accessories_products', next);
-      return next;
-    });
+    const nextAfterDelete = productsRef.current.filter((p) => p.id !== id);
+    productsRef.current = nextAfterDelete;
+    mirrorLocalState('accessories_products', nextAfterDelete);
+    setProducts(nextAfterDelete);
+    scheduleInventorySheetBackup(productsRef.current, categoriesRef.current);
     setTransactions((prevTx) => {
       const next = prevTx.filter((t) => t.productId !== id);
       mirrorLocalState('accessories_transactions', next);
@@ -1600,6 +1608,161 @@ export function useStorage(
       })();
     }
     refreshDbStats();
+  };
+
+  const upsertProductsFromSheet = async (
+    importedList: ImportedSheetProduct[]
+  ): Promise<{ createdCount: number; updatedCount: number; totalProcessed: number }> => {
+    if (isStaffRestricted || !Array.isArray(importedList) || importedList.length === 0) {
+      return { createdCount: 0, updatedCount: 0, totalProcessed: 0 };
+    }
+
+    const nowIso = new Date().toISOString();
+    const actorEmail = getActorEmail();
+    const currentList: Product[] = [...productsRef.current];
+    const indexById = new Map<string, number>();
+    const indexByCatName = new Map<string, number>();
+
+    currentList.forEach((p, idx) => {
+      if (p.id) indexById.set(p.id, idx);
+      const catKey = (p.categoryKey || '').trim().toLowerCase();
+      const normName = (p.name || '').trim().toLowerCase();
+      if (catKey && normName) {
+        indexByCatName.set(`${catKey}::${normName}`, idx);
+      }
+    });
+
+    const touchedProducts: Product[] = [];
+    let createdCount = 0;
+    let updatedCount = 0;
+
+    for (const item of importedList) {
+      const cleanName = (item.name || '').trim();
+      const cleanCategoryKey = (item.categoryKey || '').trim() || 'other';
+      if (!cleanName) continue;
+
+      const rawId = (item.id || '').trim();
+      const validId = /^[a-zA-Z0-9_-]{3,100}$/.test(rawId) ? rawId : '';
+      const compositeKey = `${cleanCategoryKey.toLowerCase()}::${cleanName.toLowerCase()}`;
+
+      let matchIdx: number | undefined = validId ? indexById.get(validId) : undefined;
+      if (matchIdx === undefined) {
+        matchIdx = indexByCatName.get(compositeKey);
+      }
+
+      const incomingVariants =
+        item.isFolder && Array.isArray(item.variants) && item.variants.length > 0
+          ? item.variants.map((v) => ({
+              quality: (v.quality || 'Standard').trim() || 'Standard',
+              color: (v.color || '').trim(),
+              costPrice: Math.max(0, Number(v.costPrice) || 0),
+              sellingPrice: Math.max(0, Number(v.sellingPrice) || 0),
+              stock: Math.max(0, Math.round(Number(v.stock) || 0))
+            }))
+          : undefined;
+
+      const computedQty = incomingVariants
+        ? incomingVariants.reduce((sum, v) => sum + v.stock, 0)
+        : Math.max(0, Math.round(Number(item.quantity) || 0));
+
+      const computedCost = incomingVariants
+        ? (incomingVariants.find((v) => v.costPrice > 0)?.costPrice ?? Math.max(0, Number(item.purchaseCost) || 0))
+        : Math.max(0, Number(item.purchaseCost) || 0);
+
+      const computedSell = incomingVariants
+        ? (incomingVariants.find((v) => v.sellingPrice > 0)?.sellingPrice ?? Math.max(0, Number(item.recommendedSellPrice) || 0))
+        : Math.max(0, Number(item.recommendedSellPrice) || 0);
+
+      if (matchIdx !== undefined && currentList[matchIdx]) {
+        const existing = currentList[matchIdx];
+        const merged: Product = {
+          ...existing,
+          name: cleanName,
+          categoryKey: cleanCategoryKey,
+          subTag: item.subTag !== undefined ? (item.subTag || undefined) : existing.subTag,
+          purchaseCost: computedCost,
+          recommendedSellPrice: computedSell,
+          minSellPrice: existing.minSellPrice ?? computedSell,
+          quantity: computedQty,
+          variants: incomingVariants ?? existing.variants,
+          lastUpdated: nowIso,
+          shopId: SHARED_SHOP_ID,
+          createdBy: existing.createdBy || actorEmail
+        };
+        currentList[matchIdx] = merged;
+        touchedProducts.push(merged);
+        updatedCount += 1;
+      } else {
+        const newId = validId || `prod_${Math.random().toString(36).substring(2, 9)}${Date.now().toString(36).slice(-3)}`;
+        const skuPrefix = cleanCategoryKey.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ITEM';
+        const generatedSku = `SKU-${skuPrefix}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+        const created: Product = {
+          id: newId,
+          sku: generatedSku,
+          name: cleanName,
+          categoryKey: cleanCategoryKey,
+          subTag: item.subTag ? item.subTag.trim() : undefined,
+          purchaseCost: computedCost,
+          minSellPrice: computedSell,
+          recommendedSellPrice: computedSell,
+          quantity: computedQty,
+          variants: incomingVariants,
+          lastUpdated: nowIso,
+          shopId: SHARED_SHOP_ID,
+          createdBy: actorEmail
+        };
+        currentList.unshift(created);
+        // Re-index since unshift shifted positions
+        indexById.clear();
+        indexByCatName.clear();
+        currentList.forEach((p, idx) => {
+          if (p.id) indexById.set(p.id, idx);
+          const ck = (p.categoryKey || '').trim().toLowerCase();
+          const nm = (p.name || '').trim().toLowerCase();
+          if (ck && nm) indexByCatName.set(`${ck}::${nm}`, idx);
+        });
+        touchedProducts.push(created);
+        createdCount += 1;
+      }
+    }
+
+    if (touchedProducts.length === 0) {
+      return { createdCount: 0, updatedCount: 0, totalProcessed: 0 };
+    }
+
+    productsRef.current = currentList;
+    mirrorLocalState('accessories_products', currentList);
+    setProducts(currentList);
+
+    for (const prod of touchedProducts) {
+      DbRepository.saveProduct(prod).catch(console.error);
+    }
+
+    const cloudUser = getActiveCloudUser();
+    if (cloudUser && db) {
+      try {
+        const CHUNK_SIZE = 450;
+        for (let i = 0; i < touchedProducts.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          touchedProducts.slice(i, i + CHUNK_SIZE).forEach((prod) => {
+            const docId = prod.id.startsWith(`${SHARED_SHOP_ID}_`) ? prod.id : `${SHARED_SHOP_ID}_${prod.id}`;
+            const payload = sanitizeProductForCloud(prod, cloudUser.uid);
+            batch.set(doc(db, 'products', docId), payload, { merge: true });
+          });
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'products/sheet_import_batch');
+      }
+    }
+
+    refreshDbStats();
+    return {
+      createdCount,
+      updatedCount,
+      totalProcessed: touchedProducts.length
+    };
   };
 
   // =========================================================================
@@ -2150,6 +2313,7 @@ export function useStorage(
     syncToFirestore('transactions', newTx.id, newTx, OperationType.CREATE);
     if (!skipProductQuantityUpdate && updatedProductForCloud) {
       writeProductToFirestore(updatedProductForCloud, OperationType.UPDATE);
+      scheduleInventorySheetBackup(productsRef.current, categoriesRef.current);
     }
 
     refreshDbStats();
@@ -2182,26 +2346,15 @@ export function useStorage(
         };
       }
 
-      setProducts((prevProducts) => {
-        const next = prevProducts.map((p) => {
-          if (p.id === txToDelete.productId) {
-            let newQty = p.quantity;
-            let newDefectiveQty = p.defectiveQuantity || 0;
-            if (txToDelete.type === 'sale' || txToDelete.type === 'warranty_claim') {
-              newQty = p.quantity + txToDelete.quantity;
-              if (txToDelete.type === 'warranty_claim') {
-                newDefectiveQty = Math.max(0, (p.defectiveQuantity || 0) - txToDelete.quantity);
-              }
-            } else if (txToDelete.type === 'procurement') {
-              newQty = Math.max(0, p.quantity - txToDelete.quantity);
-            }
-            return { ...p, quantity: newQty, defectiveQuantity: newDefectiveQty, lastUpdated: new Date().toISOString() };
-          }
-          return p;
-        });
-        mirrorLocalState('accessories_products', next);
-        return next;
-      });
+      if (revertedProductForCloud) {
+        const nextReverted = productsRef.current.map((p) =>
+          p.id === txToDelete.productId ? revertedProductForCloud! : p
+        );
+        productsRef.current = nextReverted;
+        mirrorLocalState('accessories_products', nextReverted);
+        setProducts(nextReverted);
+        scheduleInventorySheetBackup(productsRef.current, categoriesRef.current);
+      }
     }
 
     setTransactions((prev) => {
@@ -3830,6 +3983,7 @@ export function useStorage(
     addProduct,
     updateProduct,
     deleteProduct,
+    upsertProductsFromSheet,
     addNewCategory,
     updateCategory,
     deleteCategory,

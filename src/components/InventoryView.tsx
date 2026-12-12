@@ -36,11 +36,21 @@ import {
   ShieldCheck,
   Tag,
   ExternalLink,
-  Box
+  Box,
+  FileSpreadsheet,
+  CloudUpload,
+  CloudDownload,
+  Loader2
 } from 'lucide-react';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { OcrLensButton } from './OcrLensButton';
-import { useAppDialog } from './AppDialogProvider';
+import { useAppDialog, openSafeUrl } from './AppDialogProvider';
+import {
+  getOpenableInventorySheetUrl,
+  ImportedSheetProduct,
+  pullInventoryFromGoogleSheet,
+  syncInventoryToGoogleSheet
+} from '../services/sheetBackupSync';
 import {
   splitModelTokens,
   findMatchingUniversalModel,
@@ -55,6 +65,9 @@ interface InventoryViewProps {
   addProduct: (product: Omit<Product, 'id' | 'lastUpdated'>) => Product;
   updateProduct: (id: string, updatedFields: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
+  upsertProductsFromSheet?: (
+    items: ImportedSheetProduct[]
+  ) => Promise<{ createdCount: number; updatedCount: number; totalProcessed: number }>;
   addNewCategory: (
     name: string,
     icon: string,
@@ -194,6 +207,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   addProduct,
   updateProduct,
   deleteProduct,
+  upsertProductsFromSheet,
   addNewCategory,
   updateCategory,
   deleteCategory,
@@ -207,6 +221,59 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 }) => {
   const { notify, confirmAction } = useAppDialog();
   const canManage = isAdmin;
+
+  // 2-Way Google Sheets Multi-Tab Inventory Sync state
+  const [isSyncingToSheet, setIsSyncingToSheet] = useState(false);
+  const [isImportingFromSheet, setIsImportingFromSheet] = useState(false);
+  const [stockSheetUrl, setStockSheetUrl] = useState<string>(() => getOpenableInventorySheetUrl().url);
+
+  const handleSyncInventoryToSheet = async () => {
+    if (isSyncingToSheet || isImportingFromSheet) return;
+    setIsSyncingToSheet(true);
+    try {
+      const result = await syncInventoryToGoogleSheet(products, categories);
+      if (result.sheetUrl) {
+        setStockSheetUrl(result.sheetUrl);
+      }
+      notify(result.message, result.ok ? 'success' : 'error');
+    } catch (err: any) {
+      notify(err?.message || 'Failed to sync inventory to Google Sheet.', 'error');
+    } finally {
+      setIsSyncingToSheet(false);
+    }
+  };
+
+  const handleImportInventoryFromSheet = async () => {
+    if (isImportingFromSheet || isSyncingToSheet) return;
+    setIsImportingFromSheet(true);
+    try {
+      const result = await pullInventoryFromGoogleSheet(categories);
+      if (result.sheetUrl) {
+        setStockSheetUrl(result.sheetUrl);
+      }
+      if (!result.ok) {
+        notify(result.message, 'error');
+        return;
+      }
+      if (result.products.length === 0) {
+        notify(result.message || 'No inventory rows found in Google Sheet.', 'warning');
+        return;
+      }
+      if (!upsertProductsFromSheet) {
+        notify('Import handler is unavailable right now.', 'error');
+        return;
+      }
+      const summary = await upsertProductsFromSheet(result.products);
+      notify(
+        `Imported from Google Sheet! ${summary.createdCount} added, ${summary.updatedCount} updated.`,
+        'success'
+      );
+    } catch (err: any) {
+      notify(err?.message || 'Failed to import inventory from Google Sheet.', 'error');
+    } finally {
+      setIsImportingFromSheet(false);
+    }
+  };
 
   const cleanNumberInput = (val: string) => {
     if (val.length > 1 && val.startsWith('0') && !val.startsWith('0.')) {
@@ -977,16 +1044,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* SEARCH BAR & CHIPS HEADER */}
       <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3 sm:p-4 rounded-2xl space-y-3.5 min-w-0 max-w-full overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="flex items-center gap-2 flex-1">
-            <div className="relative flex-1">
+        <div className="flex flex-col gap-2.5">
+          {/* Row 1: Full-width Search + OCR + Barcode Scan */}
+          <div className="flex items-center gap-2 w-full min-w-0">
+            <div className="relative flex-1 min-w-0">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={16} />
               <input
                 type="text"
                 placeholder="Search Name, Model (e.g. Smart 9, Itel P65), Box Code (TG-01), or SKU..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-8 py-2.5 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
               />
               {searchQuery && (
                 <button 
@@ -1021,7 +1089,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <button
               type="button"
               onClick={() => setScannerTarget('search')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] text-xs font-semibold transition-colors cursor-pointer shrink-0"
               title="Scan barcode to search inventory"
             >
               <ScanBarcode size={15} />
@@ -1029,16 +1097,64 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+          {/* Row 2: Google Sheets 2-Way Sync & Asset Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <div className="flex flex-wrap items-center gap-2">
+              {canManage && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleSyncInventoryToSheet}
+                    disabled={isSyncingToSheet || isImportingFromSheet}
+                    title="Sync all inventory categories & Folder brand rows to Google Sheet"
+                    className="font-semibold text-xs py-1.5 px-3 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer whitespace-nowrap border-teal-200 dark:border-teal-800/70 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {isSyncingToSheet ? (
+                      <Loader2 size={14} className="animate-spin shrink-0" />
+                    ) : (
+                      <CloudUpload size={14} className="shrink-0" />
+                    )}
+                    <span>{isSyncingToSheet ? 'Syncing...' : 'Sync to Sheet'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleImportInventoryFromSheet}
+                    disabled={isImportingFromSheet || isSyncingToSheet}
+                    title="Import & merge inventory rows from Google Sheet into the app"
+                    className="font-semibold text-xs py-1.5 px-3 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer whitespace-nowrap border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {isImportingFromSheet ? (
+                      <Loader2 size={14} className="animate-spin shrink-0" />
+                    ) : (
+                      <CloudDownload size={14} className="shrink-0" />
+                    )}
+                    <span>{isImportingFromSheet ? 'Importing...' : 'Import from Sheet'}</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => openSafeUrl(stockSheetUrl || getOpenableInventorySheetUrl().url)}
+                title="Open Shivaji Mobile Inventory Stock Google Sheet"
+                className="font-semibold text-xs py-1.5 px-3 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer whitespace-nowrap border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+              >
+                <FileSpreadsheet size={14} className="shrink-0" />
+                <span>Open Stock Sheet</span>
+                <ExternalLink size={11} className="opacity-70 shrink-0" />
+              </button>
+            </div>
+
             {canManage && (
-              <>
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <button
                   type="button"
                   onClick={() => {
                     setIsCategoryManagerOpen(true);
                     setIsFormOpen(false);
                   }}
-                  className="font-semibold text-xs py-2 px-3 sm:px-3.5 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer whitespace-nowrap bg-[var(--theme-card)] hover:bg-[var(--theme-card-hover)] text-[var(--theme-text-secondary)] border-[var(--theme-border)]"
+                  className="font-semibold text-xs py-1.5 px-3 sm:px-3.5 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all border cursor-pointer whitespace-nowrap bg-[var(--theme-card)] hover:bg-[var(--theme-card-hover)] text-[var(--theme-text-secondary)] border-[var(--theme-border)]"
                 >
                   <Layers size={14} className="shrink-0" /> Manage Categories
                 </button>
@@ -1048,11 +1164,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     openAddForm();
                     setIsCategoryManagerOpen(false);
                   }}
-                  className="theme-accent-btn font-bold text-xs py-2 px-3.5 sm:px-4 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all flex-1 sm:flex-initial justify-center shadow-sm cursor-pointer whitespace-nowrap"
+                  className="theme-accent-btn font-bold text-xs py-1.5 px-3.5 sm:px-4 rounded-full flex items-center gap-1.5 active:scale-[0.98] transition-all justify-center shadow-sm cursor-pointer whitespace-nowrap"
                 >
                   <Plus size={16} strokeWidth={2.5} className="shrink-0" /> Add Asset
                 </button>
-              </>
+              </div>
             )}
           </div>
         </div>
