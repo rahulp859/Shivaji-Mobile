@@ -349,6 +349,60 @@ export async function shareElementViaSystemSheet({
 }
 
 /**
+ * 1-Click Khata WhatsApp Reminder workflow:
+ * 1) If `navigator.share` + `navigator.canShare({ files })` support sharing image files,
+ *    renders the Shivaji Mobile QR receipt card PNG and shares image + structured text directly.
+ * 2) Otherwise, opens `https://wa.me/91<mobile>?text=...` directly via `openSafeUrl`
+ *    (also copying the PNG to clipboard best-effort so desktop users can paste if desired).
+ */
+export async function shareKhataReminderNativeOrWhatsApp({
+  elementId,
+  fileName,
+  phone,
+  text,
+  title = 'Shivaji Mobile Payment Reminder',
+  pixelRatio = 2,
+  backgroundColor = '#F7F5F0'
+}: ShareImageOptions): Promise<ShareImageResult> {
+  const safeFileName = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+
+  let blob: Blob | null = null;
+  try {
+    blob = await renderElementToPngBlob({ elementId, pixelRatio, backgroundColor });
+  } catch {
+    blob = null;
+  }
+
+  if (blob) {
+    const nativeResult = await tryNativeFileShare(blob, safeFileName, title, text || '');
+    if (nativeResult === 'shared') {
+      return {
+        method: 'native-share',
+        message: 'Payment QR receipt & reminder shared!'
+      };
+    }
+    if (nativeResult === 'cancelled') {
+      return {
+        method: 'cancelled',
+        message: 'Share cancelled.'
+      };
+    }
+  }
+
+  const copiedToClipboard = blob ? await copyPngBlobToClipboard(blob) : false;
+  const waUrl = buildWhatsAppTextUrl(phone, text || '');
+  openSafeUrl(waUrl);
+
+  return {
+    method: copiedToClipboard ? 'clipboard-whatsapp' : 'download-fallback',
+    copiedToClipboard,
+    message: copiedToClipboard
+      ? 'WhatsApp reminder opened & QR receipt copied to clipboard (paste if needed).'
+      : 'WhatsApp reminder opened directly in customer chat!'
+  };
+}
+
+/**
  * Renders a target DOM card to a crisp HD PNG file and triggers an immediate download,
  * with WebView-safe fallback to native file share if download is restricted.
  */

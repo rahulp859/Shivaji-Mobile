@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { FrpRecord, RepairJob, Transaction, ShopProfile, ShopBrandingSettings, Product, Category } from '../types';
+import { FrpRecord, RepairJob, Transaction, ShopProfile, ShopBrandingSettings, Product, Category, KhataParty, KhataEntry } from '../types';
 import { RepairJobsView } from './RepairJobsView';
 import { FrpRegisterView } from './FrpRegisterView';
 import { Wrench, ShieldCheck } from 'lucide-react';
@@ -41,6 +41,8 @@ interface ServiceHubViewProps {
     options?: { deferDriveSync?: boolean; docImageBase64?: string }
   ) => void;
   deleteFrpRecord: (id: string) => void;
+  khataParties?: KhataParty[];
+  khataEntries?: KhataEntry[];
   pendingFrpDriveCount?: number;
   pendingFrpPreviews?: Record<string, string>;
   retryFrpDriveSync?: (recordId?: string) => Promise<{ syncedCount: number; remainingCount: number; lastError?: string }>;
@@ -79,6 +81,8 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
   addFrpRecord,
   updateFrpRecord,
   deleteFrpRecord,
+  khataParties = [],
+  khataEntries = [],
   pendingFrpDriveCount = 0,
   pendingFrpPreviews = {},
   retryFrpDriveSync,
@@ -197,6 +201,8 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
           addFrpRecord={addFrpRecord}
           updateFrpRecord={updateFrpRecord}
           deleteFrpRecord={deleteFrpRecord}
+          khataParties={khataParties}
+          khataEntries={khataEntries}
           pendingFrpDriveCount={pendingFrpDriveCount}
           pendingFrpPreviews={pendingFrpPreviews}
           retryFrpDriveSync={retryFrpDriveSync}

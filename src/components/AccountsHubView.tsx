@@ -26,6 +26,8 @@ interface AccountsHubViewProps {
   shopProfile?: ShopProfile;
   brandingSettings?: ShopBrandingSettings;
   onUpdateShopUpiId: (upiId: string) => void;
+  onUpdateShopProfile?: (updates: Partial<ShopProfile>) => void;
+  onUpdateBrandingSettings?: (updates: Partial<ShopBrandingSettings>) => void;
   onAddParty: (
     party: Omit<KhataParty, 'id' | 'createdAt' | 'updatedAt'>,
     openingUdhaar?: { amount: number; description: string; recordedBy?: string }
@@ -33,6 +35,7 @@ interface AccountsHubViewProps {
   onUpdateParty: (id: string, updates: Partial<KhataParty>) => void;
   onDeleteParty: (id: string) => void;
   onAddEntry: (entry: Omit<KhataEntry, 'id' | 'date'> & { date?: string }) => KhataEntry | null;
+  onUpdateEntry?: (id: string, updates: Partial<Omit<KhataEntry, 'id' | 'partyId' | 'partyName'>>) => void;
   onDeleteEntry: (id: string) => void;
   onAddExpense: (exp: Omit<ShopExpense, 'id' | 'date'> & { date?: string }) => ShopExpense | null;
   onDeleteExpense: (id: string) => void;
@@ -54,10 +57,13 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
   shopProfile,
   brandingSettings,
   onUpdateShopUpiId,
+  onUpdateShopProfile,
+  onUpdateBrandingSettings,
   onAddParty,
   onUpdateParty,
   onDeleteParty,
   onAddEntry,
+  onUpdateEntry,
   onDeleteEntry,
   onAddExpense,
   onDeleteExpense,
@@ -168,10 +174,13 @@ export const AccountsHubView: React.FC<AccountsHubViewProps> = ({
           shopProfile={shopProfile}
           brandingSettings={brandingSettings}
           onUpdateShopUpiId={onUpdateShopUpiId}
+          onUpdateShopProfile={onUpdateShopProfile}
+          onUpdateBrandingSettings={onUpdateBrandingSettings}
           onAddParty={onAddParty}
           onUpdateParty={onUpdateParty}
           onDeleteParty={onDeleteParty}
           onAddEntry={onAddEntry}
+          onUpdateEntry={onUpdateEntry}
           onDeleteEntry={onDeleteEntry}
         />
       ) : (

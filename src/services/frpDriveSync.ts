@@ -16,6 +16,7 @@ const FALLBACK_LS_QUEUE_KEY = 'shivaji_frp_drive_queue_fallback_v1';
 
 export interface FrpAppsScriptPayload {
   token: string;
+  action: 'save_frp_entry';
   jobId: string;
   dateTime: string;
   bringerType: string;
@@ -458,6 +459,7 @@ export function buildFrpAppsScriptPayload(
 
   return {
     token: FRP_APPS_SCRIPT_TOKEN,
+    action: 'save_frp_entry',
     jobId: sanitizeSpreadsheetCell(record.tokenNo || record.id, 64),
     dateTime: sanitizeSpreadsheetCell(formattedDateTime, 64),
     bringerType: sanitizeSpreadsheetCell(bringerTypeLabel, 48),
@@ -639,7 +641,7 @@ async function postToFrpAppsScript(
           method: 'POST',
           mode: 'no-cors',
           headers: {
-            'Content-Type': 'text/plain'
+            'Content-Type': 'text/plain;charset=utf-8'
           },
           redirect: 'follow',
           body: serializedBody,
@@ -710,6 +712,7 @@ export async function testFrpDriveConnection(
   const tinyJpeg = createTinyDiagnosticJpegDataUrl();
   const payload: FrpAppsScriptPayload = {
     token: FRP_APPS_SCRIPT_TOKEN,
+    action: 'save_frp_entry',
     jobId: `TEST-${String(Date.now()).slice(-6)}`,
     dateTime: now.toLocaleString('en-IN', {
       day: '2-digit',

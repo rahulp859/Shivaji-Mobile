@@ -6,6 +6,7 @@ import {
   DEFAULT_CATEGORIES,
   FrpRecord,
   KhataParty,
+  KhataPartyType,
   KhataEntry,
   KhataPaymentMode,
   ShopExpense,
@@ -2742,10 +2743,36 @@ export function useStorage(
       });
       syncToFirestore('transactions', repairTx.id, repairTx, OperationType.CREATE);
 
-      if (isPendingUdhaar) {
+      if (newFrp.customerType === 'other_shop') {
+        const dealerPartyName =
+          newFrp.shopName?.trim() ||
+          newFrp.shopkeeperName?.trim() ||
+          displayCustomerName ||
+          'Shop Dealer';
+        const dealerPartyPhone = newFrp.shopkeeperMobile || newFrp.customerMobile || '';
+        const paidNowMode: KhataPaymentMode =
+          newFrp.paymentMode === 'UPI'
+            ? 'UPI'
+            : newFrp.paymentMode === 'Card'
+            ? 'Card'
+            : 'Cash';
+
+        recordCreditSaleToKhata({
+          customerName: dealerPartyName,
+          customerPhone: dealerPartyPhone,
+          partyType: 'dealer',
+          amount: newFrp.charge,
+          description: `Software / FRP (${newFrp.tokenNo}): ${newFrp.mobileBrand} ${newFrp.modelName} - ${newFrp.workType}`,
+          referenceTxId: repairTx.id,
+          recordedBy: newFrp.verifiedBy || 'Counter',
+          paidNow: isPendingUdhaar ? 0 : newFrp.charge,
+          paidNowMode: isPendingUdhaar ? undefined : paidNowMode
+        });
+      } else if (isPendingUdhaar) {
         recordCreditSaleToKhata({
           customerName: displayCustomerName || 'Walk-in Credit Customer',
           customerPhone: displayCustomerPhone,
+          partyType: 'customer',
           amount: newFrp.charge,
           description: `Software / FRP (${newFrp.tokenNo}): ${newFrp.mobileBrand} ${newFrp.modelName} - ${newFrp.workType}`,
           referenceTxId: repairTx.id,
@@ -3142,6 +3169,63 @@ export function useStorage(
     return newEntry;
   };
 
+  const updateKhataEntry = (
+    id: string,
+    updates: Partial<Omit<KhataEntry, 'id' | 'partyId' | 'partyName'>>
+  ) => {
+    if (!id) return;
+    const existing = khataEntriesRef.current.find((e) => e.id === id);
+    if (!existing) return;
+
+    const cleanAmount = Math.round((Number(updates.amount ?? existing.amount) || 0) * 100) / 100;
+    if (cleanAmount <= 0) return;
+
+    const nextEntryType = updates.entryType || existing.entryType;
+    const now = new Date().toISOString();
+    const updatedEntry: KhataEntry = {
+      ...existing,
+      entryType: nextEntryType,
+      amount: cleanAmount,
+      paymentMode:
+        nextEntryType === 'payment'
+          ? (updates.paymentMode || existing.paymentMode || 'Cash')
+          : undefined,
+      description:
+        (updates.description !== undefined ? updates.description : existing.description)
+          .trim()
+          .slice(0, 400) || (nextEntryType === 'payment' ? 'Payment Received' : 'Udhaar Entry'),
+      referenceTxId:
+        updates.referenceTxId !== undefined
+          ? updates.referenceTxId.trim().slice(0, 100) || undefined
+          : existing.referenceTxId,
+      date: updates.date || existing.date,
+      recordedBy:
+        updates.recordedBy !== undefined ? updates.recordedBy.slice(0, 120) : existing.recordedBy
+    };
+
+    const nextEntries = khataEntriesRef.current.map((e) => (e.id === id ? updatedEntry : e));
+    khataEntriesRef.current = nextEntries;
+    mirrorLocalState('accessories_khata_entries', nextEntries);
+    setKhataEntries(nextEntries);
+
+    const nextParties = khataPartiesRef.current
+      .map((p) => (p.id === existing.partyId ? { ...p, updatedAt: now } : p))
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    khataPartiesRef.current = nextParties;
+    mirrorLocalState('accessories_khata_parties', nextParties);
+    setKhataParties(nextParties);
+
+    DbRepository.saveKhataEntry(updatedEntry).catch(console.error);
+    syncToFirestore('khata_entries', id, updatedEntry, OperationType.UPDATE);
+
+    const matchedParty = khataPartiesRef.current.find((p) => p.id === existing.partyId);
+    if (matchedParty) {
+      syncToFirestore('khata_parties', matchedParty.id, { ...matchedParty, updatedAt: now }, OperationType.UPDATE);
+    }
+
+    scheduleKhataSheetBackup(khataPartiesRef.current, khataEntriesRef.current);
+  };
+
   const deleteKhataEntry = (id: string) => {
     if (isStaffRestricted || !id) return;
     const nextEntries = khataEntriesRef.current.filter((e) => e.id !== id);
@@ -3162,6 +3246,7 @@ export function useStorage(
   const recordCreditSaleToKhata = (params: {
     customerName: string;
     customerPhone?: string;
+    partyType?: KhataPartyType;
     amount: number;
     description: string;
     referenceTxId?: string;
@@ -3187,11 +3272,15 @@ export function useStorage(
     });
 
     if (!party) {
+      const resolvedPartyType: KhataPartyType = params.partyType || 'customer';
       party = addKhataParty({
         name: normName,
         phone: params.customerPhone?.trim() || '',
-        partyType: 'customer',
-        notes: 'Auto-created from POS Credit / Partial Bill'
+        partyType: resolvedPartyType,
+        notes:
+          resolvedPartyType === 'dealer'
+            ? 'Auto-created from Dealer Software / FRP Entry'
+            : 'Auto-created from POS Credit / Partial Bill'
       });
     }
 
@@ -4004,6 +4093,7 @@ export function useStorage(
     updateKhataParty,
     deleteKhataParty,
     addKhataEntry,
+    updateKhataEntry,
     deleteKhataEntry,
     recordCreditSaleToKhata,
     addShopExpense,

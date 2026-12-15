@@ -829,13 +829,13 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
             minHeight: qrSrc ? '110px' : '72px'
           }}
         >
-          {/* Left Side: Owner Uploaded UPI QR Box (hidden cleanly if no QR is uploaded) */}
+          {/* Left Side: Owner Uploaded UPI QR Box + Pending Due + Plain UPI ID (No raw upi:// links) */}
           {qrSrc ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
               <div
                 style={{
-                  width: '108px',
-                  height: '108px',
+                  width: '112px',
+                  height: '112px',
                   backgroundColor: '#FFFFFF',
                   border: '2px solid #CBD5E1',
                   borderRadius: '12px',
@@ -862,31 +862,95 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
               <div>
                 <div
                   style={{
-                    fontSize: '15.5px',
+                    fontSize: '14.5px',
                     fontWeight: 800,
                     color: '#0F172A',
-                    lineHeight: 1.28,
+                    lineHeight: 1.24,
                     letterSpacing: '0.01em',
                     textTransform: 'uppercase'
                   }}
                 >
-                  SCAN TO
-                  <br />
-                  PAY / VERIFY
+                  SCAN TO PAY / VERIFY
                 </div>
-                {shop.upiId && (
+                {data.balanceDue > 0 && (
                   <div
                     style={{
-                      fontSize: '11.5px',
-                      color: '#475569',
-                      fontWeight: 600,
+                      fontSize: '13.5px',
+                      fontWeight: 800,
+                      color: '#BE123C',
                       marginTop: '4px',
                       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
                     }}
                   >
-                    {shop.upiId}
+                    Pending Due: {formatInrDecimals(data.balanceDue)}
                   </div>
                 )}
+                {shop.upiId && (
+                  <div
+                    style={{
+                      fontSize: '11.5px',
+                      color: '#334155',
+                      fontWeight: 700,
+                      marginTop: '3px',
+                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+                    }}
+                  >
+                    UPI: {shop.upiId}
+                  </div>
+                )}
+                <div
+                  style={{
+                    fontSize: '10.5px',
+                    color: '#64748B',
+                    fontWeight: 600,
+                    marginTop: '2px'
+                  }}
+                >
+                  {branding.authorizedSignatureName || shop.shopName || 'Shivaji Mobile'}
+                </div>
+              </div>
+            </div>
+          ) : shop.upiId && data.balanceDue > 0 ? (
+            <div
+              style={{
+                backgroundColor: '#FFFFFF',
+                border: '1.5px solid #CBD5E1',
+                borderRadius: '10px',
+                padding: '10px 14px'
+              }}
+            >
+              <div
+                style={{
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                  color: '#0F172A',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.02em'
+                }}
+              >
+                UPI PAYMENT DETAILS
+              </div>
+              <div
+                style={{
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  color: '#BE123C',
+                  marginTop: '3px',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+                }}
+              >
+                Pending Due: {formatInrDecimals(data.balanceDue)}
+              </div>
+              <div
+                style={{
+                  fontSize: '11.5px',
+                  color: '#334155',
+                  fontWeight: 700,
+                  marginTop: '2px',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+                }}
+              >
+                UPI: {shop.upiId}
               </div>
             </div>
           ) : (

@@ -222,6 +222,7 @@ export default function App() {
     updateKhataParty,
     deleteKhataParty,
     addKhataEntry,
+    updateKhataEntry,
     deleteKhataEntry,
     recordCreditSaleToKhata,
     addShopExpense,
@@ -1661,10 +1662,13 @@ export default function App() {
                   shopProfile={shopProfile}
                   brandingSettings={brandingSettings}
                   onUpdateShopUpiId={updateShopUpiId}
+                  onUpdateShopProfile={updateShopProfile}
+                  onUpdateBrandingSettings={updateBrandingSettings}
                   onAddParty={addKhataParty}
                   onUpdateParty={updateKhataParty}
                   onDeleteParty={deleteKhataParty}
                   onAddEntry={addKhataEntry}
+                  onUpdateEntry={updateKhataEntry}
                   onDeleteEntry={deleteKhataEntry}
                   onAddExpense={addShopExpense}
                   onDeleteExpense={deleteShopExpense}
@@ -1692,6 +1696,8 @@ export default function App() {
                   addFrpRecord={addFrpRecord}
                   updateFrpRecord={updateFrpRecord}
                   deleteFrpRecord={deleteFrpRecord}
+                  khataParties={khataParties}
+                  khataEntries={khataEntries}
                   pendingFrpDriveCount={pendingFrpDriveCount}
                   pendingFrpPreviews={pendingFrpPreviews}
                   retryFrpDriveSync={retryFrpDriveSync}

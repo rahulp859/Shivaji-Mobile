@@ -85,6 +85,7 @@ export type KhataSheetRow = [
   number, // Total Billed
   number, // Total Paid
   number, // Pending Due
+  string, // Due Date
   string  // Last Updated
 ];
 
@@ -1151,6 +1152,7 @@ export function buildKhataSheetRows(
         agg.totalBilled,
         agg.totalPaid,
         pendingDue,
+        sanitizeSpreadsheetCell(party.dueDate || '', 32),
         sanitizeSpreadsheetCell(formatIndianDateTime(latestTs), 64)
       ] as KhataSheetRow
     };

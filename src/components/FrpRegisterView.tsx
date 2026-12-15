@@ -52,7 +52,9 @@ import {
   IdProofType,
   ShopProfile,
   ShopBrandingSettings,
-  DEFAULT_SHOP_PROFILE
+  DEFAULT_SHOP_PROFILE,
+  KhataParty,
+  KhataEntry
 } from '../types';
 import { 
   maskAadhaar, 
@@ -110,6 +112,8 @@ interface FrpRegisterViewProps {
     options?: { deferDriveSync?: boolean; docImageBase64?: string }
   ) => void;
   deleteFrpRecord: (id: string) => void;
+  khataParties?: KhataParty[];
+  khataEntries?: KhataEntry[];
   pendingFrpDriveCount?: number;
   pendingFrpPreviews?: Record<string, string>;
   retryFrpDriveSync?: (recordId?: string) => Promise<{ syncedCount: number; remainingCount: number; lastError?: string }>;
@@ -370,6 +374,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   addFrpRecord,
   updateFrpRecord,
   deleteFrpRecord,
+  khataParties = [],
+  khataEntries = [],
   pendingFrpDriveCount = 0,
   pendingFrpPreviews = {},
   retryFrpDriveSync,
@@ -478,20 +484,19 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
           }
         }
       } catch (err: any) {
-        // Fallback: still sync any attached ID doc / live photo if DOM slip capture fails
+        // Fallback: always sync the FRP entry row (+ any attached ID doc / live photo) to Google Sheet even if DOM slip capture fails
         const fallbackDoc =
           attachedDocBase64 ||
           (isBase64ImageUrl(pendingSlipAutoUpload.livePhotoUrl)
             ? pendingSlipAutoUpload.livePhotoUrl
             : undefined);
-        if (!cancelled && fallbackDoc) {
+        if (!cancelled) {
+          console.error('Legal slip auto-upload fallback triggered:', err);
           await uploadFrpSlipToDrive(
             pendingSlipAutoUpload.record,
             '',
-            fallbackDoc
+            fallbackDoc || ''
           ).catch(() => {});
-        } else if (!cancelled) {
-          console.error('Legal slip auto-upload error:', err);
         }
       } finally {
         if (!cancelled) {
@@ -613,6 +618,10 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [recordToDelete, setRecordToDelete] = useState<FrpRecord | null>(null);
   const [justSavedRecord, setJustSavedRecord] = useState<FrpRecord | null>(null);
+  const [savedConfirmation, setSavedConfirmation] = useState<{
+    record: FrpRecord;
+    hasLegalSlip: boolean;
+  } | null>(null);
 
   // Form State
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
@@ -834,6 +843,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   useModalBackHandler(isPrintAllOpen, () => setIsPrintAllOpen(false), 'frp-print-all');
   useModalBackHandler(isLegalHelpOpen, () => setIsLegalHelpOpen(false), 'frp-legal-help');
   useModalBackHandler(Boolean(recordToDelete), () => setRecordToDelete(null), 'frp-delete-confirm');
+  useModalBackHandler(Boolean(savedConfirmation), () => setSavedConfirmation(null), 'frp-save-confirmation');
 
   const handleDocumentFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1297,31 +1307,34 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       }
 
       const updatedRec = existingRec ? { ...existingRec, ...editPayload } : null;
-      if (includeLegalSlip && updatedRec) {
-        if (uploadFrpSlipToDrive) {
-          setPendingSlipAutoUpload({
-            record: updatedRec,
-            livePhotoUrl: capturedPhoto,
-            docPhotoDataUrl: attachedDocJpeg,
-            signatureDataUrl: capturedSignature
-          });
-        }
+      if (includeLegalSlip && updatedRec && uploadFrpSlipToDrive) {
+        setPendingSlipAutoUpload({
+          record: updatedRec,
+          livePhotoUrl: capturedPhoto,
+          docPhotoDataUrl: attachedDocJpeg,
+          signatureDataUrl: capturedSignature
+        });
+      }
+      if (updatedRec) {
         setJustSavedRecord(updatedRec);
         setPrintSlipMode('full_audit');
-        setSelectedRecordForPrint(updatedRec);
+        setSavedConfirmation({
+          record: updatedRec,
+          hasLegalSlip: includeLegalSlip || updatedRec.customerType === 'direct_customer'
+        });
       }
 
       setIsNewEntryOpen(false);
       resetForm();
       setStatusMessage(
-        includeLegalSlip
-          ? `✅ Software entry for "${payload.customerName}" (${payload.modelName}) updated & Legal Slip ready!`
-          : `✅ Software entry for "${payload.customerName}" (${payload.modelName}) successfully updated!`
+        `✅ Entry updated & synced to Google Sheet! Job ID: ${updatedRec?.tokenNo || ''} (${payload.customerName} - ${payload.modelName})`
       );
       setTimeout(() => setStatusMessage(null), 5000);
     } else {
-      // When toggle is ON: defer default Drive sync so BOTH the Legal Undertaking Slip JPEG & attached ID/Box Doc JPEG are sent in 1 POST.
-      // When toggle is OFF: immediately sync entry + any attached ID/Box Doc JPEG directly to Firestore + Google Drive & Sheets.
+      // Unified Save & Complete flow for BOTH Customer and Other Shop / Dealer modes:
+      // 1) Saves to Firebase Firestore (+ updates Dealer Ledger/Khata in Dealer mode)
+      // 2) Auto-syncs in background to Google Apps Script (action: "save_frp_entry")
+      // 3) Opens instant Post-Save WhatsApp & Legal Slip confirmation popup on the same screen
       const shouldGenerateSlip = includeLegalSlip;
       const newRec = addFrpRecord(payload, formData.addToLedger, {
         deferDriveSync: Boolean(shouldGenerateSlip && uploadFrpSlipToDrive),
@@ -1349,30 +1362,132 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
             }
           }));
         }
-        if (shouldGenerateSlip) {
-          if (uploadFrpSlipToDrive) {
-            setPendingSlipAutoUpload({
-              record: newRec,
-              livePhotoUrl: capturedPhoto,
-              docPhotoDataUrl: attachedDocJpeg,
-              signatureDataUrl: capturedSignature
-            });
-          }
-          setJustSavedRecord(newRec);
-          setPrintSlipMode('full_audit');
-          setSelectedRecordForPrint(newRec);
-          setStatusMessage(
-            `✅ Legal Undertaking & Software Entry saved! Job ID: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`
-          );
-        } else {
-          setJustSavedRecord(null);
-          setStatusMessage(
-            `✅ FRP Entry saved in 1 click & syncing to Google Sheets! Job ID: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`
-          );
+        if (shouldGenerateSlip && uploadFrpSlipToDrive) {
+          setPendingSlipAutoUpload({
+            record: newRec,
+            livePhotoUrl: capturedPhoto,
+            docPhotoDataUrl: attachedDocJpeg,
+            signatureDataUrl: capturedSignature
+          });
         }
+        setJustSavedRecord(newRec);
+        setPrintSlipMode('full_audit');
+        setSavedConfirmation({
+          record: newRec,
+          hasLegalSlip: shouldGenerateSlip || newRec.customerType === 'direct_customer'
+        });
+        setStatusMessage(
+          `✅ Entry Saved & Synced to Google Sheet! Job ID: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`
+        );
       }
       setTimeout(() => setStatusMessage(null), 6000);
     }
+  };
+
+  const getDealerPendingLedgerBalance = (record: FrpRecord): number | null => {
+    if (record.customerType !== 'other_shop') return null;
+    const targetPhone = (record.shopkeeperMobile || record.customerMobile || '').replace(/\D/g, '').slice(-10);
+    const candidateNames = [record.shopName, record.shopkeeperName, record.customerName]
+      .map((n) => (n || '').trim().toLowerCase())
+      .filter(Boolean);
+
+    const matchedParty = khataParties.find((p) => {
+      const pPhone = (p.phone || '').replace(/\D/g, '').slice(-10);
+      if (targetPhone.length === 10 && pPhone === targetPhone) return true;
+      const pName = (p.name || '').trim().toLowerCase();
+      return candidateNames.includes(pName);
+    });
+
+    if (!matchedParty) {
+      return record.paymentMode === 'Pending' ? Math.max(0, Number(record.charge) || 0) : 0;
+    }
+
+    const partyEntries = khataEntries.filter((e) => e.partyId === matchedParty.id);
+    const balance = partyEntries.reduce(
+      (sum, entry) => sum + (entry.entryType === 'udhaar' ? Number(entry.amount) || 0 : -(Number(entry.amount) || 0)),
+      0
+    );
+    return Math.max(0, Math.round(balance));
+  };
+
+  const buildFrpWhatsAppBillMessage = (record: FrpRecord, pendingLedgerBalance: number | null): string => {
+    const resolvedShopName = (shopProfile?.shopName || DEFAULT_SHOP_PROFILE.shopName || 'Shivaji Mobile').trim();
+    const resolvedCity = (shopProfile?.city || 'Bagdona').trim();
+    const isDealer = record.customerType === 'other_shop';
+    const partyDisplay = isDealer
+      ? record.shopName && record.shopkeeperName && record.shopName.toLowerCase() !== record.shopkeeperName.toLowerCase()
+        ? `${record.shopName} (${record.shopkeeperName})`
+        : record.shopName || record.shopkeeperName || record.customerName
+      : record.customerName;
+
+    const paymentLabel =
+      record.paymentMode === 'Pending'
+        ? 'Udhaar (Pending)'
+        : `Paid (${record.paymentMode || 'Cash'})`;
+
+    const formattedDate = new Date(record.date || Date.now()).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+
+    const lines: string[] = [
+      `*${resolvedShopName.toUpperCase()}, ${resolvedCity.toUpperCase()}*`,
+      `_FRP / Software Service Receipt_`,
+      `--------------------------------`,
+      `Job ID: *${record.tokenNo}*`,
+      `Date: ${formattedDate}`,
+      `${isDealer ? 'Dealer / Shop' : 'Customer'}: *${partyDisplay}*`,
+      `Mobile Model: *${record.mobileBrand} ${record.modelName}*`,
+      `IMEI: ${record.imei1}${record.imei2 ? ` / ${record.imei2}` : ''}`,
+      `Service: ${record.workType || 'FRP / Software Unlock'}`,
+      `Amount: *₹${Number(record.charge || 0).toLocaleString('en-IN')}*`,
+      `Payment Status: *${paymentLabel}*`
+    ];
+
+    if (isDealer && pendingLedgerBalance !== null) {
+      lines.push(
+        pendingLedgerBalance > 0
+          ? `Pending Ledger Balance: *₹${pendingLedgerBalance.toLocaleString('en-IN')}*`
+          : `Pending Ledger Balance: *₹0 (Account Clear)*`
+      );
+    }
+
+    if (!isDealer) {
+      lines.push(`Legal Undertaking Slip: Confirmed & Recorded`);
+    }
+
+    lines.push(`--------------------------------`);
+    lines.push(`Thank you for visiting ${resolvedShopName}, ${resolvedCity}!`);
+    return lines.join('\n');
+  };
+
+  const handleSendConfirmedBillWhatsApp = async (record: FrpRecord) => {
+    let targetPhone =
+      record.customerType === 'other_shop'
+        ? record.shopkeeperMobile || record.customerMobile
+        : record.customerMobile;
+
+    if (!isValidWhatsAppPhone(targetPhone)) {
+      const entered = await promptPhoneNumber({
+        title: record.customerType === 'other_shop' ? 'Enter Dealer WhatsApp Number' : 'Enter Customer WhatsApp Number',
+        message: 'Enter a valid 10-digit mobile number to send the Shivaji Mobile bill directly on WhatsApp.',
+        initialValue: targetPhone,
+        confirmLabel: 'Send Bill on WhatsApp'
+      });
+      if (!entered) return;
+      targetPhone = entered;
+    }
+
+    const digits = targetPhone.replace(/\D/g, '');
+    const waPhone = digits.length === 10 ? `91${digits}` : digits.startsWith('91') && digits.length === 12 ? digits : `91${digits.slice(-10)}`;
+    const dealerBalance = getDealerPendingLedgerBalance(record);
+    const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
+    const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
+    openSafeUrl(waUrl);
   };
 
   const buildSlipFileName = (record: FrpRecord) => {
@@ -3240,11 +3355,29 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
             {/* Bottom Modal Actions */}
             <div className="flex-shrink-0 bg-slate-50 dark:bg-[#111827] border-t border-slate-200 dark:border-slate-800 px-5 sm:px-7 py-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xl">
-              <div className="flex items-center gap-3 text-xs font-mono">
-                <span className="text-slate-500 dark:text-slate-400">Total Charge:</span>
+              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs font-mono">
+                <span className="text-slate-500 dark:text-slate-400">Charge:</span>
                 <span className="text-emerald-700 dark:text-emerald-400 font-bold text-base">₹{formData.charge || 0}</span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    formData.paymentMode === 'Pending'
+                      ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/60'
+                      : 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/60'
+                  }`}
+                >
+                  {formData.paymentMode === 'Pending' ? 'Udhaar (Pending)' : `Paid • ${formData.paymentMode}`}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    formData.status === 'Completed'
+                      ? 'bg-teal-100 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 border-teal-300 dark:border-teal-700/60'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {formData.status === 'Completed' ? 'Done' : formData.status}
+                </span>
                 {formData.mobileBrand && (
-                  <span className="text-amber-700 dark:text-amber-300 font-bold border-l border-slate-300 dark:border-slate-700 pl-3 truncate">
+                  <span className="text-amber-700 dark:text-amber-300 font-bold border-l border-slate-300 dark:border-slate-700 pl-2.5 truncate max-w-[180px]">
                     {formData.mobileBrand} {formData.modelName}
                   </span>
                 )}
@@ -3261,24 +3394,169 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 <button
                   type="submit"
                   form="frp-entry-form"
-                  className="px-6 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer flex items-center gap-2"
+                  className="px-6 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer flex items-center gap-2 whitespace-nowrap"
                 >
-                  <ShieldCheck size={16} />
-                  <span>
-                    {editingRecordId
-                      ? includeLegalSlip
-                        ? 'UPDATE & GENERATE LEGAL SLIP'
-                        : 'UPDATE RECORD'
-                      : includeLegalSlip
-                        ? 'SAVE & GENERATE LEGAL SLIP'
-                        : 'SAVE FRP ENTRY (1-CLICK)'}
-                  </span>
+                  <CheckCircle2 size={16} />
+                  <span>{editingRecordId ? 'Update & Complete Entry' : 'Save & Complete Entry'}</span>
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: INSTANT POST-SAVE WHATSAPP & LEGAL SLIP CONFIRMATION POPUP */}
+      {/* ========================================================================= */}
+      {savedConfirmation && (() => {
+        const liveRec =
+          frpRecords.find((r) => r.id === savedConfirmation.record.id) || savedConfirmation.record;
+        const isDealerRec = liveRec.customerType === 'other_shop';
+        const isPendingUdhaar = liveRec.paymentMode === 'Pending';
+        const dealerBalance = getDealerPendingLedgerBalance(liveRec);
+        const partyDisplayName = isDealerRec
+          ? liveRec.shopName && liveRec.shopkeeperName && liveRec.shopName.toLowerCase() !== liveRec.shopkeeperName.toLowerCase()
+            ? `${liveRec.shopName} (${liveRec.shopkeeperName})`
+            : liveRec.shopName || liveRec.shopkeeperName || liveRec.customerName
+          : liveRec.customerName;
+        const showLegalSlipAction = !isDealerRec || savedConfirmation.hasLegalSlip;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm">
+            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl max-w-md w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+              {/* Green Confirmation Header */}
+              <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-4 text-white flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0 mt-0.5">
+                    <CheckCircle2 size={22} className="text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold leading-snug">
+                      Entry Saved &amp; Synced to Google Sheet
+                    </h3>
+                    <p className="text-[11px] text-emerald-50/90 font-mono mt-0.5">
+                      Job ID: {liveRec.tokenNo} • {isDealerRec ? 'Other Shop / Dealer' : 'Direct Customer'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSavedConfirmation(null)}
+                  className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer shrink-0"
+                  title="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Summary Body */}
+              <div className="p-5 space-y-4">
+                <div className="bg-slate-50 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">
+                      {isDealerRec ? 'Dealer / Shop' : 'Customer'}
+                    </span>
+                    <span className="font-bold text-slate-900 dark:text-white text-right truncate max-w-[220px]">
+                      {partyDisplayName}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">Mobile Model</span>
+                    <span className="font-bold text-slate-900 dark:text-white text-right">
+                      {liveRec.mobileBrand} {liveRec.modelName}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">IMEI</span>
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 text-right">
+                      {liveRec.imei1}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">Service</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">
+                      {liveRec.workType || 'FRP / Software Unlock'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">Amount</span>
+                    <span className="text-base font-extrabold font-mono text-emerald-700 dark:text-emerald-400">
+                      ₹{Number(liveRec.charge || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">Payment Status</span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                        isPendingUdhaar
+                          ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/60'
+                          : 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/60'
+                      }`}
+                    >
+                      {isPendingUdhaar ? 'Udhaar (Pending)' : `Paid (${liveRec.paymentMode || 'Cash'})`}
+                    </span>
+                  </div>
+
+                  {isDealerRec && dealerBalance !== null && (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <span className="text-slate-500 dark:text-slate-400 font-mono">Dealer Ledger Balance</span>
+                      <span
+                        className={`font-bold font-mono ${
+                          dealerBalance > 0
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {dealerBalance > 0 ? `₹${dealerBalance.toLocaleString('en-IN')} Due` : '₹0 (Clear)'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Primary & Secondary Action Buttons */}
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSendConfirmedBillWhatsApp(liveRec)}
+                    className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#1ebe5d] active:scale-[0.99] text-white font-extrabold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+                  >
+                    <MessageCircle size={18} />
+                    <span>Send Bill on WhatsApp</span>
+                  </button>
+
+                  {showLegalSlipAction && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavedConfirmation(null);
+                        setPrintSlipMode('full_audit');
+                        setSelectedRecordForPrint(liveRec);
+                      }}
+                      className="w-full py-2.5 px-4 bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-100 dark:hover:bg-teal-900/50 border border-teal-200 dark:border-teal-800/70 text-teal-800 dark:text-teal-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    >
+                      <Printer size={15} />
+                      <span>View / Print Legal Slip</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setSavedConfirmation(null)}
+                    className="w-full py-2.5 px-4 bg-slate-100 dark:bg-[#090D16] hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs transition-all cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MODAL: VIEW DOSSIER (Full Details with Role-Aware Reveal) */}

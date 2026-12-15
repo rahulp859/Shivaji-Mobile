@@ -491,6 +491,32 @@ ${paymentDetailsLine}${upiLine}${warrantyLine}
                 </span>
               </div>
             )}
+            {(brandingSettings?.upiQrImageDataUrl || resolvedShop.upiId) && (
+              <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2.5">
+                {brandingSettings?.upiQrImageDataUrl && (
+                  <img
+                    src={brandingSettings.upiQrImageDataUrl}
+                    alt="Shop Payment QR"
+                    className="w-12 h-12 rounded-lg bg-white border border-slate-200 object-contain p-0.5 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1 text-[11px]">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    Scan Shop QR to Pay
+                  </div>
+                  {resolvedShop.upiId && (
+                    <div className="font-mono text-slate-600 dark:text-slate-300 truncate">
+                      UPI: {resolvedShop.upiId}
+                    </div>
+                  )}
+                  {cardData.balanceDue > 0 && (
+                    <div className="font-mono font-bold text-rose-600 dark:text-rose-400">
+                      Pending Due: ₹{cardData.balanceDue.toLocaleString('en-IN')}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Editable Phone Input */}
