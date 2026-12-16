@@ -132,8 +132,13 @@ export const LegalUndertakingSlipCard: React.FC<LegalUndertakingSlipCardProps> =
       mono: true
     },
     {
-      label: 'Ownership Proof:',
-      value: ownershipProofLabel
+      label: 'Ownership / Doc Proof:',
+      value:
+        record.documentProofType && record.documentProofType !== 'No'
+          ? `${record.documentProofType} — ${ownershipProofLabel}`
+          : record.documentProofType === 'No'
+          ? 'No Document Provided (Self Undertaking)'
+          : ownershipProofLabel
     },
     {
       label: 'Brand & Model:',

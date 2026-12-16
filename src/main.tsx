@@ -100,10 +100,22 @@ if (typeof window !== 'undefined') {
   );
 }
 
-// Check APP_VERSION first, then register Service Worker with immediate activation & stale cache eviction
+// Check APP_VERSION first, then register Service Worker in production builds
 void ensureFreshAppVersion().then((reloading) => {
   if (reloading) return;
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    if (import.meta.env.DEV) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((reg) => {
+          const scriptUrl = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+          if (scriptUrl.includes('dev-sw.js')) {
+            void reg.unregister();
+          }
+        });
+      }).catch(() => {});
+      return;
+    }
+
     const hadController = Boolean(navigator.serviceWorker.controller);
     let reloadedForNewSW = false;
 

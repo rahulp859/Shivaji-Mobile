@@ -28,6 +28,8 @@ export interface AutoBackupConfig {
 }
 
 export class DbRepository {
+  private static frpSaveQueue: Promise<void> = Promise.resolve();
+
   // =========================================================================
   // 1. CATEGORIES REPOSITORY
   // =========================================================================
@@ -701,180 +703,365 @@ export class DbRepository {
     });
   }
 
-  static async saveFrpRecord(record: FrpRecord, addToLedger: boolean = true): Promise<void> {
-    const now = record.date || new Date().toISOString();
-    // Encrypt sensitive fields before saving into SQLite
-    const encAadhaar = encryptSensitiveField(record.customerAadhar);
-    const encImei1 = encryptSensitiveField(record.imei1);
-    const encImei2 = encryptSensitiveField(record.imei2);
-    const safeSlipDriveUrl =
-      record.slipDriveUrl && /^https?:\/\//i.test(record.slipDriveUrl) ? record.slipDriveUrl : '';
-    const safeDocDriveUrl =
-      record.docDriveUrl && /^https?:\/\//i.test(record.docDriveUrl) ? record.docDriveUrl : '';
-    const safeFileUrl =
-      record.fileUrl && /^https?:\/\//i.test(record.fileUrl)
-        ? record.fileUrl
-        : safeSlipDriveUrl || safeDocDriveUrl;
-    // Once Drive URL exists, store only lightweight HTTPS URL (never keep heavy base64 in SQLite)
-    const photoToStore =
-      safeDocDriveUrl ||
-      safeFileUrl ||
-      (record.customerPhotoUrl && /^https?:\/\//i.test(record.customerPhotoUrl)
-        ? record.customerPhotoUrl
-        : '');
-    const encDocPhoto = photoToStore ? encryptSensitiveField(photoToStore) : '';
+  private static buildTimestampFrpTokenNo(): string {
+    return `FRP-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 90)}`;
+  }
 
-    const ops = [
-      {
-        sql: `INSERT INTO frp_records (
-                id, token_no, date, customer_type, customer_name, customer_mobile,
-                customer_aadhaar_encrypted, customer_address, id_proof_type, id_proof_number,
-                document_photo_encrypted, file_url, slip_drive_url, doc_drive_url, sheet_url, drive_sync_status, drive_sync_error, drive_file_name,
-                shop_name, shopkeeper_name, shopkeeper_mobile, mobile_brand, model_name,
-                baseband_version, android_version, imei1_encrypted, imei2_encrypted,
-                serial_number, bill_status, work_type, service_charge, payment_mode,
-                service_status, technician_notes, declaration_accepted, verified_by,
-                created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET
-                customer_type = excluded.customer_type,
-                customer_name = excluded.customer_name,
-                customer_mobile = excluded.customer_mobile,
-                customer_aadhaar_encrypted = excluded.customer_aadhaar_encrypted,
-                customer_address = excluded.customer_address,
-                id_proof_type = excluded.id_proof_type,
-                id_proof_number = excluded.id_proof_number,
-                document_photo_encrypted = excluded.document_photo_encrypted,
-                file_url = excluded.file_url,
-                slip_drive_url = excluded.slip_drive_url,
-                doc_drive_url = excluded.doc_drive_url,
-                sheet_url = excluded.sheet_url,
-                drive_sync_status = excluded.drive_sync_status,
-                drive_sync_error = excluded.drive_sync_error,
-                drive_file_name = excluded.drive_file_name,
-                shop_name = excluded.shop_name,
-                shopkeeper_name = excluded.shopkeeper_name,
-                shopkeeper_mobile = excluded.shopkeeper_mobile,
-                mobile_brand = excluded.mobile_brand,
-                model_name = excluded.model_name,
-                baseband_version = excluded.baseband_version,
-                android_version = excluded.android_version,
-                imei1_encrypted = excluded.imei1_encrypted,
-                imei2_encrypted = excluded.imei2_encrypted,
-                serial_number = excluded.serial_number,
-                bill_status = excluded.bill_status,
-                work_type = excluded.work_type,
-                service_charge = excluded.service_charge,
-                payment_mode = excluded.payment_mode,
-                service_status = excluded.service_status,
-                technician_notes = excluded.technician_notes,
-                declaration_accepted = excluded.declaration_accepted,
-                verified_by = excluded.verified_by,
-                updated_at = excluded.updated_at;`,
-        params: [
-          record.id,
-          record.tokenNo,
-          now,
-          record.customerType,
-          record.customerName,
-          record.customerMobile,
-          encAadhaar,
-          record.customerAddress || '',
-          record.idProofType || 'Aadhaar Card',
-          record.idProofNumber || '',
-          encDocPhoto,
-          safeFileUrl,
-          safeSlipDriveUrl,
-          safeDocDriveUrl,
-          record.sheetUrl || '',
-          record.driveSyncStatus || '',
-          record.driveSyncError || '',
-          record.driveFileName || '',
-          record.shopName || '',
-          record.shopkeeperName || '',
-          record.shopkeeperMobile || '',
-          record.mobileBrand,
-          record.modelName,
-          record.basebandVersion || '',
-          record.androidVersion || '',
-          encImei1,
-          encImei2,
-          record.serialNumber || '',
-          record.billStatus,
-          record.workType,
-          record.charge,
-          record.paymentMode,
-          record.status,
-          record.technicianNotes || '',
-          record.declarationAccepted ? 1 : 0,
-          record.verifiedBy || 'Rahul (Owner)',
-          now,
-          now
-        ]
+  static async generateUniqueFrpTokenNo(
+    preferredTokenNo?: string,
+    recordId?: string
+  ): Promise<{ tokenNo: string; isExistingRecord: boolean }> {
+    await sqliteDb.init();
+    const existingRows = await sqliteDb.query<{ id: string; token_no: string }>(
+      'SELECT id, token_no FROM frp_records'
+    );
+    const [maxIdRow] = await sqliteDb.query<{ max_row_id: number }>(
+      'SELECT COALESCE(MAX(rowid), 0) AS max_row_id FROM frp_records'
+    );
+
+    const usedByOther = new Set<string>();
+    let existingRecordToken = '';
+    let isExistingRecord = false;
+    let maxSeqNum = 1000 + Math.max(0, Number(maxIdRow?.max_row_id || 0));
+
+    for (const row of existingRows) {
+      const cleanToken = (row.token_no || '').trim();
+      if (recordId && row.id === recordId) {
+        isExistingRecord = true;
+        existingRecordToken = cleanToken;
+        continue;
       }
-    ];
-
-    if (addToLedger && record.charge > 0) {
-      const txId = `tx_frp_${record.id}`;
-      ops.push({
-        sql: `INSERT INTO sales (
-                id, invoice_number, customer_id, customer_name, customer_mobile,
-                subtotal, discount, total, payment_method, sale_date, notes,
-                warranty_expiry, frp_record_id, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET
-                total = excluded.total,
-                payment_method = excluded.payment_method,
-                notes = excluded.notes;`,
-        params: [
-          txId,
-          `FRP-${record.tokenNo}`,
-          record.customerMobile || record.shopkeeperMobile || '',
-          record.customerType === 'other_shop'
-            ? record.shopName &&
-              record.customerName &&
-              record.shopName.trim().toLowerCase() !== record.customerName.trim().toLowerCase()
-              ? `${record.shopName} (${record.customerName})`
-              : record.shopName || record.customerName
-            : record.customerName,
-          record.customerMobile || record.shopkeeperMobile || '',
-          record.charge,
-          0,
-          record.charge,
-          record.paymentMode,
-          now,
-          `Token: ${record.tokenNo} • Model: ${record.mobileBrand} ${record.modelName}`,
-          null,
-          record.id,
-          now
-        ]
-      });
-
-      ops.push({
-        sql: `INSERT INTO sale_items (
-                id, sale_id, product_id, product_name, category_id,
-                quantity, selling_price, purchase_price, subtotal, warranty_months, is_repair
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET
-                selling_price = excluded.selling_price,
-                subtotal = excluded.subtotal;`,
-        params: [
-          `si_${txId}`,
-          txId,
-          'repairing_frp_service',
-          `FRP/Unlock: ${record.mobileBrand} ${record.modelName} (${record.workType})`,
-          'repairing',
-          1,
-          record.charge,
-          0,
-          record.charge,
-          0,
-          1
-        ]
-      });
+      if (cleanToken) {
+        usedByOther.add(cleanToken.toUpperCase());
+        const seqMatch = cleanToken.match(/^FRP-(\d+)$/i);
+        if (seqMatch) {
+          const parsed = parseInt(seqMatch[1], 10);
+          if (!isNaN(parsed) && parsed > maxSeqNum) {
+            maxSeqNum = parsed;
+          }
+        }
+      }
     }
 
-    await sqliteDb.transaction(ops);
+    const cleanPreferred = (preferredTokenNo || '').trim();
+    if (cleanPreferred && !usedByOther.has(cleanPreferred.toUpperCase())) {
+      return { tokenNo: cleanPreferred, isExistingRecord };
+    }
+
+    if (isExistingRecord && existingRecordToken && !usedByOther.has(existingRecordToken.toUpperCase())) {
+      return { tokenNo: existingRecordToken, isExistingRecord };
+    }
+
+    // Generate a strictly unique timestamp + random suffix token_no (never using records.length + 1)
+    let candidate = this.buildTimestampFrpTokenNo();
+    let guard = 0;
+    while (usedByOther.has(candidate.toUpperCase()) && guard < 25) {
+      guard += 1;
+      candidate = `FRP-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 90)}${guard > 5 ? `-${guard}` : ''}`;
+    }
+
+    if (usedByOther.has(candidate.toUpperCase())) {
+      let step = 1;
+      candidate = `FRP-${maxSeqNum + step}`;
+      while (usedByOther.has(candidate.toUpperCase())) {
+        step += 1;
+        candidate = `FRP-${maxSeqNum + step}`;
+      }
+    }
+
+    return { tokenNo: candidate, isExistingRecord };
+  }
+
+  static async saveFrpRecord(record: FrpRecord, addToLedger: boolean = true): Promise<string> {
+    const runTask = async (): Promise<string> => {
+      await sqliteDb.init();
+
+      const { tokenNo: initialResolvedToken, isExistingRecord } =
+        await this.generateUniqueFrpTokenNo(record.tokenNo, record.id);
+      let resolvedTokenNo = initialResolvedToken;
+
+      const now = record.date || new Date().toISOString();
+      // Encrypt sensitive fields before saving into SQLite
+      const encAadhaar = encryptSensitiveField(record.customerAadhar);
+      const encImei1 = encryptSensitiveField(record.imei1);
+      const encImei2 = encryptSensitiveField(record.imei2);
+      const safeSlipDriveUrl =
+        record.slipDriveUrl && /^https?:\/\//i.test(record.slipDriveUrl) ? record.slipDriveUrl : '';
+      const safeDocDriveUrl =
+        record.docDriveUrl && /^https?:\/\//i.test(record.docDriveUrl) ? record.docDriveUrl : '';
+      const safeFileUrl =
+        record.fileUrl && /^https?:\/\//i.test(record.fileUrl)
+          ? record.fileUrl
+          : safeSlipDriveUrl || safeDocDriveUrl;
+      // Once Drive URL exists, store only lightweight HTTPS URL (never keep heavy base64 in SQLite)
+      const photoToStore =
+        safeDocDriveUrl ||
+        safeFileUrl ||
+        (record.customerPhotoUrl && /^https?:\/\//i.test(record.customerPhotoUrl)
+          ? record.customerPhotoUrl
+          : '');
+      const encDocPhoto = photoToStore ? encryptSensitiveField(photoToStore) : '';
+
+      const buildOps = (tokenNoToUse: string, updateExisting: boolean) => {
+        const recordOp = updateExisting
+          ? {
+              sql: `UPDATE frp_records SET
+                      token_no = ?,
+                      customer_type = ?,
+                      customer_name = ?,
+                      customer_mobile = ?,
+                      customer_aadhaar_encrypted = ?,
+                      customer_address = ?,
+                      id_proof_type = ?,
+                      id_proof_number = ?,
+                      document_photo_encrypted = ?,
+                      file_url = ?,
+                      slip_drive_url = ?,
+                      doc_drive_url = ?,
+                      sheet_url = ?,
+                      drive_sync_status = ?,
+                      drive_sync_error = ?,
+                      drive_file_name = ?,
+                      shop_name = ?,
+                      shopkeeper_name = ?,
+                      shopkeeper_mobile = ?,
+                      mobile_brand = ?,
+                      model_name = ?,
+                      baseband_version = ?,
+                      android_version = ?,
+                      imei1_encrypted = ?,
+                      imei2_encrypted = ?,
+                      serial_number = ?,
+                      bill_status = ?,
+                      work_type = ?,
+                      service_charge = ?,
+                      payment_mode = ?,
+                      service_status = ?,
+                      technician_notes = ?,
+                      declaration_accepted = ?,
+                      verified_by = ?,
+                      updated_at = ?
+                    WHERE id = ?;`,
+              params: [
+                tokenNoToUse,
+                record.customerType,
+                record.customerName,
+                record.customerMobile,
+                encAadhaar,
+                record.customerAddress || '',
+                record.idProofType || 'Aadhaar Card',
+                record.idProofNumber || '',
+                encDocPhoto,
+                safeFileUrl,
+                safeSlipDriveUrl,
+                safeDocDriveUrl,
+                record.sheetUrl || '',
+                record.driveSyncStatus || '',
+                record.driveSyncError || '',
+                record.driveFileName || '',
+                record.shopName || '',
+                record.shopkeeperName || '',
+                record.shopkeeperMobile || '',
+                record.mobileBrand,
+                record.modelName,
+                record.basebandVersion || '',
+                record.androidVersion || '',
+                encImei1,
+                encImei2,
+                record.serialNumber || '',
+                record.billStatus,
+                record.workType,
+                record.charge,
+                record.paymentMode,
+                record.status,
+                record.technicianNotes || '',
+                record.declarationAccepted ? 1 : 0,
+                record.verifiedBy || 'Rahul (Owner)',
+                now,
+                record.id
+              ]
+            }
+          : {
+              sql: `INSERT INTO frp_records (
+                      id, token_no, date, customer_type, customer_name, customer_mobile,
+                      customer_aadhaar_encrypted, customer_address, id_proof_type, id_proof_number,
+                      document_photo_encrypted, file_url, slip_drive_url, doc_drive_url, sheet_url, drive_sync_status, drive_sync_error, drive_file_name,
+                      shop_name, shopkeeper_name, shopkeeper_mobile, mobile_brand, model_name,
+                      baseband_version, android_version, imei1_encrypted, imei2_encrypted,
+                      serial_number, bill_status, work_type, service_charge, payment_mode,
+                      service_status, technician_notes, declaration_accepted, verified_by,
+                      created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                      token_no = excluded.token_no,
+                      customer_type = excluded.customer_type,
+                      customer_name = excluded.customer_name,
+                      customer_mobile = excluded.customer_mobile,
+                      customer_aadhaar_encrypted = excluded.customer_aadhaar_encrypted,
+                      customer_address = excluded.customer_address,
+                      id_proof_type = excluded.id_proof_type,
+                      id_proof_number = excluded.id_proof_number,
+                      document_photo_encrypted = excluded.document_photo_encrypted,
+                      file_url = excluded.file_url,
+                      slip_drive_url = excluded.slip_drive_url,
+                      doc_drive_url = excluded.doc_drive_url,
+                      sheet_url = excluded.sheet_url,
+                      drive_sync_status = excluded.drive_sync_status,
+                      drive_sync_error = excluded.drive_sync_error,
+                      drive_file_name = excluded.drive_file_name,
+                      shop_name = excluded.shop_name,
+                      shopkeeper_name = excluded.shopkeeper_name,
+                      shopkeeper_mobile = excluded.shopkeeper_mobile,
+                      mobile_brand = excluded.mobile_brand,
+                      model_name = excluded.model_name,
+                      baseband_version = excluded.baseband_version,
+                      android_version = excluded.android_version,
+                      imei1_encrypted = excluded.imei1_encrypted,
+                      imei2_encrypted = excluded.imei2_encrypted,
+                      serial_number = excluded.serial_number,
+                      bill_status = excluded.bill_status,
+                      work_type = excluded.work_type,
+                      service_charge = excluded.service_charge,
+                      payment_mode = excluded.payment_mode,
+                      service_status = excluded.service_status,
+                      technician_notes = excluded.technician_notes,
+                      declaration_accepted = excluded.declaration_accepted,
+                      verified_by = excluded.verified_by,
+                      updated_at = excluded.updated_at;`,
+              params: [
+                record.id,
+                tokenNoToUse,
+                now,
+                record.customerType,
+                record.customerName,
+                record.customerMobile,
+                encAadhaar,
+                record.customerAddress || '',
+                record.idProofType || 'Aadhaar Card',
+                record.idProofNumber || '',
+                encDocPhoto,
+                safeFileUrl,
+                safeSlipDriveUrl,
+                safeDocDriveUrl,
+                record.sheetUrl || '',
+                record.driveSyncStatus || '',
+                record.driveSyncError || '',
+                record.driveFileName || '',
+                record.shopName || '',
+                record.shopkeeperName || '',
+                record.shopkeeperMobile || '',
+                record.mobileBrand,
+                record.modelName,
+                record.basebandVersion || '',
+                record.androidVersion || '',
+                encImei1,
+                encImei2,
+                record.serialNumber || '',
+                record.billStatus,
+                record.workType,
+                record.charge,
+                record.paymentMode,
+                record.status,
+                record.technicianNotes || '',
+                record.declarationAccepted ? 1 : 0,
+                record.verifiedBy || 'Rahul (Owner)',
+                now,
+                now
+              ]
+            };
+
+        const ops: { sql: string; params?: any[] }[] = [recordOp];
+
+        if (addToLedger && record.charge > 0) {
+          const txId = `tx_frp_${record.id}`;
+          ops.push({
+            sql: `INSERT INTO sales (
+                    id, invoice_number, customer_id, customer_name, customer_mobile,
+                    subtotal, discount, total, payment_method, sale_date, notes,
+                    warranty_expiry, frp_record_id, created_at
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET
+                    total = excluded.total,
+                    payment_method = excluded.payment_method,
+                    notes = excluded.notes;`,
+            params: [
+              txId,
+              `FRP-${tokenNoToUse}`,
+              record.customerMobile || record.shopkeeperMobile || '',
+              record.customerType === 'other_shop'
+                ? record.shopName &&
+                  record.customerName &&
+                  record.shopName.trim().toLowerCase() !== record.customerName.trim().toLowerCase()
+                  ? `${record.shopName} (${record.customerName})`
+                  : record.shopName || record.customerName
+                : record.customerName,
+              record.customerMobile || record.shopkeeperMobile || '',
+              record.charge,
+              0,
+              record.charge,
+              record.paymentMode,
+              now,
+              `Token: ${tokenNoToUse} • Model: ${record.mobileBrand} ${record.modelName}`,
+              null,
+              record.id,
+              now
+            ]
+          });
+
+          ops.push({
+            sql: `INSERT INTO sale_items (
+                    id, sale_id, product_id, product_name, category_id,
+                    quantity, selling_price, purchase_price, subtotal, warranty_months, is_repair
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET
+                    selling_price = excluded.selling_price,
+                    subtotal = excluded.subtotal;`,
+            params: [
+              `si_${txId}`,
+              txId,
+              'repairing_frp_service',
+              `FRP/Unlock: ${record.mobileBrand} ${record.modelName} (${record.workType})`,
+              'repairing',
+              1,
+              record.charge,
+              0,
+              record.charge,
+              0,
+              1
+            ]
+          });
+        }
+
+        return ops;
+      };
+
+      const maxAttempts = 3;
+      let lastError: any = null;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          await sqliteDb.transaction(buildOps(resolvedTokenNo, isExistingRecord));
+          return resolvedTokenNo;
+        } catch (err: any) {
+          lastError = err;
+          const lowerMsg = String(err?.message || err || '').toLowerCase();
+          if (lowerMsg.includes('unique constraint failed') && lowerMsg.includes('token_no')) {
+            const regenerated = await this.generateUniqueFrpTokenNo('', record.id);
+            resolvedTokenNo =
+              regenerated.tokenNo !== resolvedTokenNo
+                ? regenerated.tokenNo
+                : `FRP-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 90)}-${attempt + 1}`;
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      throw lastError || new Error('Failed to save FRP record after token collision retries');
+    };
+
+    const next = this.frpSaveQueue.then(runTask, runTask);
+    this.frpSaveQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   static async deleteFrpRecord(id: string): Promise<void> {

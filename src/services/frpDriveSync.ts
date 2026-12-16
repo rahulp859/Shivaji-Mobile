@@ -1,4 +1,4 @@
-import { FrpRecord } from '../types';
+import { DocumentProofType, FrpAttachmentItem, FrpRecord } from '../types';
 import { sanitizeSpreadsheetCell } from '../utils/security';
 
 export const FRP_APPS_SCRIPT_URL =
@@ -14,6 +14,13 @@ const QUEUE_DB_VERSION = 1;
 const QUEUE_STORE_NAME = 'pending_uploads';
 const FALLBACK_LS_QUEUE_KEY = 'shivaji_frp_drive_queue_fallback_v1';
 
+export interface FrpAttachmentPayload {
+  fileName: string;
+  mimeType: string;
+  base64Data: string;
+  docType: DocumentProofType | string;
+}
+
 export interface FrpAppsScriptPayload {
   token: string;
   action: 'save_frp_entry';
@@ -27,17 +34,20 @@ export interface FrpAppsScriptPayload {
   imei2: string;
   workType: string;
   idProofType: string;
+  documentProofType: string;
   amount: number;
   paymentStatus: string;
   enteredBy: string;
   fileName: string;
   slipBase64: string;
   docBase64: string;
+  attachments: FrpAttachmentPayload[];
 }
 
 export interface FrpDualImagePayloadInput {
   slipBase64?: string;
   docBase64?: string;
+  attachments?: FrpAttachmentPayload[];
 }
 
 export interface PendingFrpDriveJob {
@@ -54,6 +64,7 @@ export interface FrpDriveSyncOutcome {
   fileUrl?: string;
   slipDriveUrl?: string;
   docDriveUrl?: string;
+  docDriveUrls?: string[];
   sheetUrl?: string;
   fileName: string;
   error?: string;
@@ -79,9 +90,28 @@ export function isBase64ImageUrl(url?: string | null): boolean {
   return typeof url === 'string' && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(url.trim());
 }
 
+export function isBase64PdfUrl(url?: string | null): boolean {
+  return typeof url === 'string' && /^data:application\/pdf;base64,/i.test(url.trim());
+}
+
+export function isBase64DocumentOrImageUrl(url?: string | null): boolean {
+  return isBase64ImageUrl(url) || isBase64PdfUrl(url);
+}
+
 export function isRemoteHttpUrl(url?: string | null): boolean {
   return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
 }
+
+export function getDataUrlByteSize(dataUrl?: string | null): number {
+  if (!dataUrl) return 0;
+  const parts = dataUrl.split(',');
+  const base64Part = parts[1] || '';
+  return Math.max(0, Math.ceil((base64Part.length * 3) / 4));
+}
+
+export const FRP_MAX_ATTACHMENT_FILES = 2;
+export const FRP_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5MB per file
+export const FRP_TARGET_IMAGE_BYTES = 300 * 1024; // ~300KB compressed JPEG
 
 /**
  * Compresses an HTMLImageElement or HTMLVideoElement to crisp JPEG (maxWidth: 1024px, quality: 0.75)
@@ -94,41 +124,152 @@ export function compressFrpDocumentToJpeg(
   maxWidth: number = 1024,
   quality: number = 0.75
 ): string {
+  const safeW = Math.max(1, naturalW || 800);
+  const safeH = Math.max(1, naturalH || 600);
+  let targetW = safeW;
+  let targetH = safeH;
+
+  if (targetW > maxWidth) {
+    const scale = maxWidth / targetW;
+    targetW = Math.max(1, Math.round(targetW * scale));
+    targetH = Math.max(1, Math.round(targetH * scale));
+  }
+  const maxHeight = Math.round(maxWidth * 1.4);
+  if (targetH > maxHeight) {
+    const scale = maxHeight / targetH;
+    targetW = Math.max(1, Math.round(targetW * scale));
+    targetH = Math.max(1, Math.round(targetH * scale));
+  }
+
   const canvas = document.createElement('canvas');
   try {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas context unavailable');
-
-    const safeW = Math.max(1, naturalW || 1);
-    const safeH = Math.max(1, naturalH || 1);
-
-    let targetW = safeW;
-    let targetH = safeH;
-
-    if (targetW > maxWidth) {
-      const scale = maxWidth / targetW;
-      targetW = Math.max(1, Math.round(targetW * scale));
-      targetH = Math.max(1, Math.round(targetH * scale));
-    }
-    // Safety cap for ultra-tall scanned strips while preserving aspect ratio
-    const maxHeight = 1600;
-    if (targetH > maxHeight) {
-      const scale = maxHeight / targetH;
-      targetW = Math.max(1, Math.round(targetW * scale));
-      targetH = Math.max(1, Math.round(targetH * scale));
-    }
-
     canvas.width = targetW;
     canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(source, 0, 0, targetW, targetH);
-
     return canvas.toDataURL('image/jpeg', quality);
   } finally {
     canvas.width = 0;
     canvas.height = 0;
   }
+}
+
+/**
+ * Compresses an uploaded JPG/PNG document photo down to ~300KB max while preserving legible text/details.
+ */
+export function compressFrpImageFileToBudgetJpeg(
+  file: File,
+  maxTargetBytes: number = FRP_TARGET_IMAGE_BYTES
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const widthCandidates = [1200, 1024, 840, 680];
+          const qualityCandidates = [0.82, 0.7, 0.58, 0.46, 0.35];
+          let bestDataUrl = compressFrpDocumentToJpeg(
+            img,
+            img.naturalWidth || img.width,
+            img.naturalHeight || img.height,
+            1200,
+            0.82
+          );
+          if (getDataUrlByteSize(bestDataUrl) <= maxTargetBytes) {
+            resolve(bestDataUrl);
+            return;
+          }
+
+          for (const width of widthCandidates) {
+            for (const q of qualityCandidates) {
+              const candidate = compressFrpDocumentToJpeg(
+                img,
+                img.naturalWidth || img.width,
+                img.naturalHeight || img.height,
+                width,
+                q
+              );
+              bestDataUrl = candidate;
+              if (getDataUrlByteSize(candidate) <= maxTargetBytes) {
+                resolve(candidate);
+                return;
+              }
+            }
+          }
+          resolve(bestDataUrl);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = () => reject(new Error('Invalid or corrupted image file'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Validates and prepares an uploaded JPG, PNG, or PDF ownership proof file (max 5MB per file).
+ * Images are compressed to ~300KB JPEG; PDFs are encoded as base64 data URLs.
+ */
+export async function readFrpAttachmentFile(
+  file: File,
+  docType: DocumentProofType
+): Promise<FrpAttachmentItem> {
+  const lowerName = (file.name || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase();
+  const isPdf = mime === 'application/pdf' || lowerName.endsWith('.pdf');
+  const isJpgOrPng =
+    mime === 'image/jpeg' ||
+    mime === 'image/jpg' ||
+    mime === 'image/png' ||
+    /\.(jpe?g|png)$/i.test(lowerName);
+
+  if (!isPdf && !isJpgOrPng) {
+    throw new Error(`"${file.name}" is not supported. Only JPG, PNG, or PDF files are allowed.`);
+  }
+
+  if (file.size > FRP_MAX_ATTACHMENT_BYTES) {
+    throw new Error(`"${file.name}" exceeds the 5MB limit. Please choose a smaller file.`);
+  }
+
+  const attachmentId = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  if (isPdf) {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error(`Failed to read "${file.name}".`));
+      reader.readAsDataURL(file);
+    });
+    if (!isBase64PdfUrl(dataUrl)) {
+      throw new Error(`"${file.name}" could not be read as a valid PDF.`);
+    }
+    return {
+      id: attachmentId,
+      fileName: file.name || `document_${Date.now()}.pdf`,
+      mimeType: 'application/pdf',
+      sizeBytes: getDataUrlByteSize(dataUrl) || file.size,
+      dataUrl,
+      docType
+    };
+  }
+
+  const compressedDataUrl = await compressFrpImageFileToBudgetJpeg(file, FRP_TARGET_IMAGE_BYTES);
+  const baseName = (file.name || 'document').replace(/\.[^.]+$/, '');
+  return {
+    id: attachmentId,
+    fileName: `${baseName}.jpg`,
+    mimeType: 'image/jpeg',
+    sizeBytes: getDataUrlByteSize(compressedDataUrl),
+    dataUrl: compressedDataUrl,
+    docType
+  };
 }
 
 export function compressFrpFileToJpeg(
@@ -313,7 +454,7 @@ function writeFallbackLsQueue(jobs: PendingFrpDriveJob[]): void {
     try {
       const slim = jobs.map((j) => ({
         ...j,
-        payload: { ...j.payload, slipBase64: '', docBase64: '' }
+        payload: { ...j.payload, slipBase64: '', docBase64: '', attachments: [] }
       }));
       window.localStorage.setItem(FALLBACK_LS_QUEUE_KEY, JSON.stringify(slim));
     } catch {
@@ -437,9 +578,10 @@ export function buildFrpAppsScriptPayload(
 
   const mobileNumber = record.customerMobile || record.shopkeeperMobile || '';
   const phoneModel = [record.mobileBrand, record.modelName].filter(Boolean).join(' ').trim();
+  const docProofLabel = record.documentProofType || 'No';
   const idProofLabel =
     record.idProofType ||
-    (record.customerAadhar ? 'Aadhaar Card' : record.billStatus || 'Self Undertaking');
+    (record.customerAadhar ? 'Aadhaar Card' : docProofLabel !== 'No' ? docProofLabel : record.billStatus || 'Self Undertaking');
 
   const bringerTypeLabel =
     record.customerType === 'other_shop' ? 'Other Shop / Dealer' : 'Direct Customer';
@@ -456,6 +598,27 @@ export function buildFrpAppsScriptPayload(
       : typeof images === 'object' && images !== null
         ? images.docBase64
         : undefined;
+  const rawAttachments =
+    typeof images === 'object' && images !== null && Array.isArray(images.attachments)
+      ? images.attachments
+      : [];
+
+  const sanitizedAttachments: FrpAttachmentPayload[] = rawAttachments
+    .filter((att) => att && isBase64DocumentOrImageUrl(att.base64Data))
+    .slice(0, FRP_MAX_ATTACHMENT_FILES)
+    .map((att, idx) => ({
+      fileName: sanitizeSpreadsheetCell(att.fileName || `Doc_${idx + 1}.jpg`, 140),
+      mimeType: sanitizeSpreadsheetCell(att.mimeType || 'image/jpeg', 64),
+      base64Data: att.base64Data,
+      docType: sanitizeSpreadsheetCell(att.docType || docProofLabel, 64)
+    }));
+
+  const firstImageAttachmentBase64 =
+    sanitizedAttachments.find((att) => isBase64ImageUrl(att.base64Data))?.base64Data || '';
+  const effectiveDocBase64 =
+    rawDocBase64 && isBase64ImageUrl(rawDocBase64)
+      ? rawDocBase64
+      : firstImageAttachmentBase64;
 
   return {
     token: FRP_APPS_SCRIPT_TOKEN,
@@ -470,12 +633,14 @@ export function buildFrpAppsScriptPayload(
     imei2: sanitizeSpreadsheetCell((record.imei2 || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 32), 32),
     workType: sanitizeSpreadsheetCell(record.workType || 'FRP Unlock', 120),
     idProofType: sanitizeSpreadsheetCell(idProofLabel, 100),
+    documentProofType: sanitizeSpreadsheetCell(docProofLabel, 64),
     amount: Math.max(0, Number(record.charge) || 0),
     paymentStatus: sanitizeSpreadsheetCell(`${record.paymentMode || 'Cash'} (${record.status || 'Completed'})`, 80),
     enteredBy: sanitizeSpreadsheetCell(enteredBy || record.verifiedBy || 'Shivaji Mobile', 120),
     fileName,
     slipBase64: rawSlipBase64 && isBase64ImageUrl(rawSlipBase64) ? rawSlipBase64 : '',
-    docBase64: rawDocBase64 && isBase64ImageUrl(rawDocBase64) ? rawDocBase64 : ''
+    docBase64: effectiveDocBase64,
+    attachments: sanitizedAttachments
   };
 }
 
@@ -498,6 +663,7 @@ interface AppsScriptPostResult {
   fileUrl?: string;
   slipDriveUrl?: string;
   docDriveUrl?: string;
+  docDriveUrls?: string[];
   sheetUrl?: string;
   mode: 'cors' | 'no-cors';
 }
@@ -584,6 +750,16 @@ async function postToFrpAppsScript(
       parsed.data?.docUrl ||
       '';
 
+    const rawAttachmentUrls = [
+      ...(Array.isArray(parsed.docDriveUrls) ? parsed.docDriveUrls : []),
+      ...(Array.isArray(parsed.attachmentUrls) ? parsed.attachmentUrls : []),
+      ...(Array.isArray(parsed.documentUrls) ? parsed.documentUrls : []),
+      ...(Array.isArray(parsed.data?.docDriveUrls) ? parsed.data.docDriveUrls : []),
+      ...(Array.isArray(parsed.data?.attachmentUrls) ? parsed.data.attachmentUrls : [])
+    ]
+      .filter((u) => isRemoteHttpUrl(u))
+      .map((u) => String(u).trim());
+
     const fileUrlCandidate =
       parsed.fileUrl ||
       parsed.driveUrl ||
@@ -609,12 +785,20 @@ async function postToFrpAppsScript(
       ? String(docDriveUrlCandidate).trim()
       : undefined;
 
+    const docDriveUrls = Array.from(
+      new Set([
+        ...(parsedDocUrl ? [parsedDocUrl] : []),
+        ...rawAttachmentUrls
+      ])
+    ).slice(0, 2);
+
     // Back-compat mapping when older Apps Script only returns a single fileUrl
     const slipDriveUrl =
       parsedSlipUrl ||
       (!parsedDocUrl && payload.slipBase64 && !payload.docBase64 ? rawFileUrl : undefined);
     const docDriveUrl =
       parsedDocUrl ||
+      docDriveUrls[0] ||
       (!parsedSlipUrl && payload.docBase64 && !payload.slipBase64 ? rawFileUrl : undefined);
     const fileUrl = rawFileUrl || slipDriveUrl || docDriveUrl;
     const sheetUrl = isRemoteHttpUrl(sheetUrlCandidate) ? String(sheetUrlCandidate).trim() : undefined;
@@ -623,7 +807,7 @@ async function postToFrpAppsScript(
       saveCachedFrpSheetUrl(sheetUrl);
     }
 
-    return { fileUrl, slipDriveUrl, docDriveUrl, sheetUrl, mode: 'cors' };
+    return { fileUrl, slipDriveUrl, docDriveUrl, docDriveUrls, sheetUrl, mode: 'cors' };
   } catch (primaryErr: any) {
     // If the request timed out, surface a clean timeout error without double-posting
     if (primaryErr?.name === 'AbortError') {
@@ -730,12 +914,23 @@ export async function testFrpDriveConnection(
     imei2: '',
     workType: 'FRP Unlock',
     idProofType: 'System Test',
+    documentProofType: 'Aadhaar Card',
     amount: 0,
     paymentStatus: 'Test Check',
     enteredBy,
     fileName: 'FRP_Test_Drive_Sync_9999999999.jpg',
     slipBase64: tinyJpeg,
-    docBase64: tinyJpeg
+    docBase64: tinyJpeg,
+    attachments: tinyJpeg
+      ? [
+          {
+            fileName: 'Test_Aadhaar.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: tinyJpeg,
+            docType: 'Aadhaar Card'
+          }
+        ]
+      : []
   };
 
   try {
@@ -773,7 +968,7 @@ export async function testFrpDriveConnection(
 }
 
 /**
- * Uploads an FRP record (+ optional compressed JPEG) to Google Drive & Google Sheets.
+ * Uploads an FRP record (+ optional compressed JPEG/PDF attachments) to Google Drive & Google Sheets.
  * - Offline -> queues in IndexedDB with status 'pending' ('Pending Drive Sync').
  * - Online error -> queues in IndexedDB with status 'failed' and exact error ('Sync Failed: ...').
  * - Success (CORS or no-cors fallback) -> removes queue entry and returns status 'synced'.
@@ -810,6 +1005,7 @@ export async function syncFrpRecordToDriveAndSheet(
       fileUrl: result.fileUrl,
       slipDriveUrl: result.slipDriveUrl,
       docDriveUrl: result.docDriveUrl,
+      docDriveUrls: result.docDriveUrls,
       sheetUrl: result.sheetUrl,
       fileName: payload.fileName
     };
@@ -843,6 +1039,7 @@ export async function flushFrpDriveQueue(
       fileUrl?: string;
       slipDriveUrl?: string;
       docDriveUrl?: string;
+      docDriveUrls?: string[];
       sheetUrl?: string;
       fileName: string;
       mode?: 'cors' | 'no-cors';
@@ -880,6 +1077,7 @@ export async function flushFrpDriveQueue(
           fileUrl: res.fileUrl,
           slipDriveUrl: res.slipDriveUrl,
           docDriveUrl: res.docDriveUrl,
+          docDriveUrls: res.docDriveUrls,
           sheetUrl: res.sheetUrl,
           fileName: job.payload.fileName,
           mode: res.mode

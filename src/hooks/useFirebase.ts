@@ -229,6 +229,12 @@ function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string, actorEmail: st
     ? 'Pending'
     : 'Cash';
   const status = VALID_FRP_STATUSES.has(frp.status) ? frp.status : 'Completed';
+  const VALID_DOC_PROOF_TYPES = new Set([
+    'Aadhaar Card',
+    'Mobile Purchase Bill',
+    'Both (Aadhaar + Bill)',
+    'No'
+  ]);
   const payload: Record<string, any> = {
     id,
     tokenNo: cleanStr(frp.tokenNo, 64, `FRP-${id.slice(-4)}`),
@@ -262,17 +268,44 @@ function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string, actorEmail: st
     userId,
     createdBy: cleanStr(frp.createdBy, 254, actorEmail)
   };
+  if (frp.documentProofType && VALID_DOC_PROOF_TYPES.has(frp.documentProofType)) {
+    payload.documentProofType = frp.documentProofType;
+  }
   // Never bloat Firestore with base64 images — only persist lightweight Google Drive HTTPS URLs
+  const cleanSlipDriveUrl =
+    typeof frp.slipDriveUrl === 'string' && /^https:\/\//i.test(frp.slipDriveUrl.trim())
+      ? frp.slipDriveUrl.trim().slice(0, 600)
+      : '';
+  const cleanDocDriveUrl =
+    typeof frp.docDriveUrl === 'string' && /^https:\/\//i.test(frp.docDriveUrl.trim())
+      ? frp.docDriveUrl.trim().slice(0, 600)
+      : '';
+  const cleanDocDriveUrls = Array.isArray(frp.docDriveUrls)
+    ? frp.docDriveUrls
+        .filter((u): u is string => typeof u === 'string' && /^https:\/\//i.test(u.trim()))
+        .map((u) => u.trim().slice(0, 600))
+        .slice(0, 2)
+    : [];
   const cleanDriveFileUrl =
     typeof frp.fileUrl === 'string' && /^https:\/\//i.test(frp.fileUrl.trim())
       ? frp.fileUrl.trim().slice(0, 600)
-      : typeof frp.customerPhotoUrl === 'string' && /^https:\/\//i.test(frp.customerPhotoUrl.trim())
-        ? frp.customerPhotoUrl.trim().slice(0, 600)
-        : '';
+      : cleanSlipDriveUrl || cleanDocDriveUrl || (cleanDocDriveUrls[0] || '') ||
+        (typeof frp.customerPhotoUrl === 'string' && /^https:\/\//i.test(frp.customerPhotoUrl.trim())
+          ? frp.customerPhotoUrl.trim().slice(0, 600)
+          : '');
 
+  if (cleanSlipDriveUrl) {
+    payload.slipDriveUrl = cleanSlipDriveUrl;
+  }
+  if (cleanDocDriveUrl || cleanDocDriveUrls[0]) {
+    payload.docDriveUrl = cleanDocDriveUrl || cleanDocDriveUrls[0];
+  }
+  if (cleanDocDriveUrls.length > 0) {
+    payload.docDriveUrls = cleanDocDriveUrls;
+  }
   if (cleanDriveFileUrl) {
     payload.fileUrl = cleanDriveFileUrl;
-    payload.customerPhotoUrl = cleanDriveFileUrl;
+    payload.customerPhotoUrl = cleanDocDriveUrl || cleanDocDriveUrls[0] || cleanDriveFileUrl;
   }
 
   if (typeof frp.sheetUrl === 'string' && /^https:\/\//i.test(frp.sheetUrl.trim())) {

@@ -183,6 +183,17 @@ export type BillStatus =
 
 export type IdProofType = 'No ID (Shop Dealer)' | 'Aadhaar Card' | 'Driving License' | 'Voter ID' | 'PAN Card' | 'Passport';
 
+export type DocumentProofType = 'Aadhaar Card' | 'Mobile Purchase Bill' | 'Both (Aadhaar + Bill)' | 'No';
+
+export interface FrpAttachmentItem {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  docType: DocumentProofType;
+}
+
 export interface FrpRecord {
   id: string;
   tokenNo: string; // e.g. "FRP-1001"
@@ -212,6 +223,7 @@ export interface FrpRecord {
   imei2?: string; // 15-digit IMEI 2
   serialNumber?: string;
   billStatus: BillStatus;
+  documentProofType?: DocumentProofType;
   
   // Job & Security Details
   workType: FrpWorkType | string;
@@ -228,6 +240,7 @@ export interface FrpRecord {
   fileUrl?: string;
   slipDriveUrl?: string;
   docDriveUrl?: string;
+  docDriveUrls?: string[];
   sheetUrl?: string;
   driveSyncStatus?: 'synced' | 'pending' | 'failed';
   driveSyncError?: string;

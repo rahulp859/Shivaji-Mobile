@@ -180,10 +180,10 @@ service cloud.firestore {
       return data.keys().hasOnly([
         'id', 'tokenNo', 'date', 'customerType', 'customerName', 'customerMobile',
         'customerAadhar', 'customerAddress', 'idProofType', 'idProofNumber',
-        'customerPhotoUrl', 'fileUrl', 'slipDriveUrl', 'docDriveUrl', 'sheetUrl', 'driveSyncStatus', 'driveSyncError', 'driveFileName',
+        'customerPhotoUrl', 'fileUrl', 'slipDriveUrl', 'docDriveUrl', 'docDriveUrls', 'sheetUrl', 'driveSyncStatus', 'driveSyncError', 'driveFileName',
         'shopName', 'shopkeeperName', 'shopkeeperMobile',
         'mobileBrand', 'modelName', 'basebandVersion', 'androidVersion',
-        'imei1', 'imei2', 'serialNumber', 'billStatus', 'workType', 'charge',
+        'imei1', 'imei2', 'serialNumber', 'billStatus', 'documentProofType', 'workType', 'charge',
         'paymentMode', 'status', 'technicianNotes', 'declarationAccepted',
         'verifiedBy', 'userId', 'shopId', 'createdBy'
       ]) &&
@@ -221,6 +221,20 @@ service cloud.firestore {
           data.docDriveUrl.size() <= 600 &&
           data.docDriveUrl.matches('^https://.*')
         )) &&
+        (!('docDriveUrls' in data) || data.docDriveUrls == null || (
+          data.docDriveUrls is list &&
+          data.docDriveUrls.size() <= 2 &&
+          (data.docDriveUrls.size() == 0 || (
+            data.docDriveUrls[0] is string &&
+            data.docDriveUrls[0].size() <= 600 &&
+            data.docDriveUrls[0].matches('^https://.*')
+          )) &&
+          (data.docDriveUrls.size() < 2 || (
+            data.docDriveUrls[1] is string &&
+            data.docDriveUrls[1].size() <= 600 &&
+            data.docDriveUrls[1].matches('^https://.*')
+          ))
+        )) &&
         (!('sheetUrl' in data) || data.sheetUrl == null || data.sheetUrl == '' || (
           data.sheetUrl is string &&
           data.sheetUrl.size() <= 600 &&
@@ -240,6 +254,11 @@ service cloud.firestore {
         isOptionalString(data, 'imei2', 128) &&
         isOptionalString(data, 'serialNumber', 120) &&
         isNonEmptyString(data.billStatus, 64) &&
+        (!('documentProofType' in data) || data.documentProofType == null || data.documentProofType == '' || (
+          data.documentProofType is string &&
+          data.documentProofType.size() <= 40 &&
+          data.documentProofType in ['Aadhaar Card', 'Mobile Purchase Bill', 'Both (Aadhaar + Bill)', 'No']
+        )) &&
         isNonEmptyString(data.workType, 120) &&
         data.charge is number && data.charge >= 0 && data.charge <= 10000000 &&
         data.paymentMode in ['Cash', 'UPI', 'Card', 'Pending', 'Store Credit'] &&

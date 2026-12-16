@@ -1,9 +1,10 @@
-import { CustomerType } from '../types';
+import { CustomerType, FrpAttachmentItem } from '../types';
 
 export interface FrpLocalAssetBundle {
   recordId: string;
   livePhotoDataUrl?: string;
   docPhotoDataUrl?: string;
+  attachments?: FrpAttachmentItem[];
   signatureDataUrl?: string;
   capturedAt?: string;
   updatedAt: string;
@@ -39,6 +40,7 @@ export async function saveFrpLocalAssets(
   assets: {
     livePhotoDataUrl?: string;
     docPhotoDataUrl?: string;
+    attachments?: FrpAttachmentItem[];
     signatureDataUrl?: string;
     capturedAt?: string;
   }
@@ -55,6 +57,10 @@ export async function saveFrpLocalAssets(
       assets.docPhotoDataUrl !== undefined
         ? assets.docPhotoDataUrl
         : existing?.docPhotoDataUrl,
+    attachments:
+      assets.attachments !== undefined
+        ? assets.attachments
+        : existing?.attachments,
     signatureDataUrl:
       assets.signatureDataUrl !== undefined
         ? assets.signatureDataUrl

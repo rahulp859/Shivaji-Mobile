@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { FrpRecord, RepairJob, Transaction, ShopProfile, ShopBrandingSettings, Product, Category, KhataParty, KhataEntry } from '../types';
+import { FrpAttachmentPayload } from '../services/frpDriveSync';
 import { RepairJobsView } from './RepairJobsView';
 import { FrpRegisterView } from './FrpRegisterView';
 import { Wrench, ShieldCheck } from 'lucide-react';
@@ -33,12 +34,12 @@ interface ServiceHubViewProps {
   addFrpRecord: (
     record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
     addToLedger?: boolean,
-    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+    options?: { deferDriveSync?: boolean; docImageBase64?: string; attachments?: FrpAttachmentPayload[] }
   ) => FrpRecord;
   updateFrpRecord: (
     id: string,
     updates: Partial<FrpRecord>,
-    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+    options?: { deferDriveSync?: boolean; docImageBase64?: string; attachments?: FrpAttachmentPayload[] }
   ) => void;
   deleteFrpRecord: (id: string) => void;
   khataParties?: KhataParty[];
@@ -49,12 +50,14 @@ interface ServiceHubViewProps {
   uploadFrpSlipToDrive?: (
     record: FrpRecord,
     slipImageBase64?: string,
-    docImageBase64?: string
+    docImageBase64?: string,
+    attachments?: FrpAttachmentPayload[]
   ) => Promise<{
     status: 'synced' | 'pending' | 'failed';
     fileUrl?: string;
     slipDriveUrl?: string;
     docDriveUrl?: string;
+    docDriveUrls?: string[];
     sheetUrl?: string;
     error?: string;
   }>;

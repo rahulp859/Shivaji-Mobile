@@ -34,6 +34,7 @@ import { maskImei } from '../utils/security';
 import {
   buildFrpDriveFileName,
   flushFrpDriveQueue,
+  FrpAttachmentPayload,
   getPendingFrpDriveJobs,
   getPendingFrpPreviewMap,
   isBase64ImageUrl,
@@ -53,6 +54,12 @@ export { cleanFirestoreData };
 const VALID_FRP_PAYMENT_MODES = new Set(['Cash', 'UPI', 'Card', 'Pending', 'Store Credit']);
 const VALID_FRP_STATUSES = new Set(['Completed', 'In-Progress', 'Suspicious / Rejected']);
 const VALID_FRP_DRIVE_STATUSES = new Set(['synced', 'pending', 'failed']);
+const VALID_FRP_DOC_PROOF_TYPES = new Set([
+  'Aadhaar Card',
+  'Mobile Purchase Bill',
+  'Both (Aadhaar + Bill)',
+  'No'
+]);
 
 /**
  * Strictly sanitizes frp_records payloads to match firestore.rules 1-to-1:
@@ -122,12 +129,22 @@ function stripBase64FromFrpPayload(data: Record<string, any>, fallbackDocId?: st
     verifiedBy: cleanStr(data.verifiedBy, 120, 'Counter')
   };
 
+  if (typeof data.documentProofType === 'string' && VALID_FRP_DOC_PROOF_TYPES.has(data.documentProofType)) {
+    sanitized.documentProofType = data.documentProofType;
+  }
+
   if (data.createdBy) {
     sanitized.createdBy = cleanStr(data.createdBy, 254);
   }
 
   const validSlipDriveUrl = normalizeHttpsUrl(data.slipDriveUrl);
-  const validDocDriveUrl = normalizeHttpsUrl(data.docDriveUrl);
+  const validDocDriveUrls = Array.isArray(data.docDriveUrls)
+    ? data.docDriveUrls
+        .map((u: unknown) => normalizeHttpsUrl(u))
+        .filter((u: string) => Boolean(u))
+        .slice(0, 2)
+    : [];
+  const validDocDriveUrl = normalizeHttpsUrl(data.docDriveUrl) || validDocDriveUrls[0] || '';
   const validFileUrl =
     normalizeHttpsUrl(data.fileUrl) ||
     validSlipDriveUrl ||
@@ -139,6 +156,9 @@ function stripBase64FromFrpPayload(data: Record<string, any>, fallbackDocId?: st
   }
   if (validDocDriveUrl) {
     sanitized.docDriveUrl = validDocDriveUrl;
+  }
+  if (validDocDriveUrls.length > 0) {
+    sanitized.docDriveUrls = validDocDriveUrls;
   }
   if (validFileUrl) {
     sanitized.fileUrl = validFileUrl;
@@ -2428,6 +2448,7 @@ export function useStorage(
         fileUrl?: string;
         slipDriveUrl?: string;
         docDriveUrl?: string;
+        docDriveUrls?: string[];
         sheetUrl?: string;
         fileName: string;
         mode?: 'cors' | 'no-cors';
@@ -2444,7 +2465,16 @@ export function useStorage(
       }
 
       const nextSlipDriveUrl = result.slipDriveUrl || currentItem.slipDriveUrl;
-      const nextDocDriveUrl = result.docDriveUrl || currentItem.docDriveUrl;
+      const mergedDocUrls = Array.from(
+        new Set([
+          ...(Array.isArray(result.docDriveUrls) ? result.docDriveUrls : []),
+          ...(result.docDriveUrl ? [result.docDriveUrl] : []),
+          ...(Array.isArray(currentItem.docDriveUrls) ? currentItem.docDriveUrls : [])
+        ])
+      )
+        .filter((u) => isRemoteHttpUrl(u))
+        .slice(0, 2);
+      const nextDocDriveUrl = result.docDriveUrl || mergedDocUrls[0] || currentItem.docDriveUrl;
       const nextFileUrl =
         result.fileUrl || nextSlipDriveUrl || nextDocDriveUrl || currentItem.fileUrl;
       const nextSheetUrl = result.sheetUrl || currentItem.sheetUrl;
@@ -2460,6 +2490,7 @@ export function useStorage(
         fileUrl: nextFileUrl,
         slipDriveUrl: nextSlipDriveUrl,
         docDriveUrl: nextDocDriveUrl,
+        ...(mergedDocUrls.length > 0 ? { docDriveUrls: mergedDocUrls } : {}),
         sheetUrl: nextSheetUrl,
         customerPhotoUrl: nextPhotoUrl,
         driveSyncStatus: 'synced',
@@ -2529,6 +2560,7 @@ export function useStorage(
               fileUrl: outcome.fileUrl,
               slipDriveUrl: outcome.slipDriveUrl,
               docDriveUrl: outcome.docDriveUrl,
+              docDriveUrls: outcome.docDriveUrls,
               sheetUrl: outcome.sheetUrl,
               fileName: outcome.fileName,
               mode: outcome.mode
@@ -2558,12 +2590,14 @@ export function useStorage(
     async (
       record: FrpRecord,
       slipImageBase64?: string,
-      docImageBase64?: string
+      docImageBase64?: string,
+      attachments?: FrpAttachmentPayload[]
     ): Promise<{
       status: 'synced' | 'pending' | 'failed';
       fileUrl?: string;
       slipDriveUrl?: string;
       docDriveUrl?: string;
+      docDriveUrls?: string[];
       sheetUrl?: string;
       error?: string;
     }> => {
@@ -2571,7 +2605,8 @@ export function useStorage(
         record,
         {
           slipBase64: slipImageBase64 || '',
-          docBase64: docImageBase64 || ''
+          docBase64: docImageBase64 || '',
+          attachments
         },
         record.verifiedBy || getActorEmail()
       );
@@ -2580,6 +2615,7 @@ export function useStorage(
           fileUrl: outcome.fileUrl,
           slipDriveUrl: outcome.slipDriveUrl,
           docDriveUrl: outcome.docDriveUrl,
+          docDriveUrls: outcome.docDriveUrls,
           sheetUrl: outcome.sheetUrl,
           fileName: outcome.fileName,
           mode: outcome.mode
@@ -2594,6 +2630,7 @@ export function useStorage(
         fileUrl: outcome.fileUrl,
         slipDriveUrl: outcome.slipDriveUrl,
         docDriveUrl: outcome.docDriveUrl,
+        docDriveUrls: outcome.docDriveUrls,
         sheetUrl: outcome.sheetUrl,
         error: outcome.error
       };
@@ -2635,17 +2672,31 @@ export function useStorage(
     };
   }, [isDbInitialized, applyFrpDriveSyncResult, applyFrpDriveSyncError, refreshFrpDriveQueueState]);
 
+  const generateUniqueFrpToken = (existingRecords: FrpRecord[], preferredToken?: string): string => {
+    const usedTokens = new Set(
+      existingRecords.map((r) => (r.tokenNo || '').trim().toUpperCase()).filter(Boolean)
+    );
+    const cleanPreferred = (preferredToken || '').trim();
+    if (cleanPreferred && !usedTokens.has(cleanPreferred.toUpperCase())) {
+      return cleanPreferred;
+    }
+
+    let candidate = `FRP-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 90)}`;
+    let guard = 0;
+    while (usedTokens.has(candidate.toUpperCase()) && guard < 25) {
+      guard += 1;
+      candidate = `FRP-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 90)}${guard > 5 ? `-${guard}` : ''}`;
+    }
+    return candidate;
+  };
+
   const addFrpRecord = (
-    record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
+    record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string; tokenNo?: string },
     addToLedger: boolean = true,
-    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+    options?: { deferDriveSync?: boolean; docImageBase64?: string; attachments?: FrpAttachmentPayload[] }
   ) => {
-    const maxTokenNum = frpRecords.reduce((max, r) => {
-      const m = (r.tokenNo || '').match(/(\d+)$/);
-      const num = m ? parseInt(m[1], 10) : 1000;
-      return Math.max(max, isNaN(num) ? 1000 : num);
-    }, 1000);
-    const tokenNumber = maxTokenNum + 1;
+    const currentRecords = frpRecordsRef.current;
+    const uniqueTokenNo = generateUniqueFrpToken(currentRecords, record.tokenNo);
     const actorEmail = getActorEmail();
     const recordDate = record.date || new Date().toISOString();
     const rawDocBase64 = isBase64ImageUrl(options?.docImageBase64)
@@ -2661,8 +2712,8 @@ export function useStorage(
 
     const newFrp: FrpRecord = {
       ...record,
-      id: `frp_${Math.random().toString(36).substring(2, 9)}`,
-      tokenNo: `FRP-${tokenNumber}`,
+      id: `frp_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`,
+      tokenNo: uniqueTokenNo,
       date: recordDate,
       driveSyncStatus: 'pending',
       driveSyncError: undefined,
@@ -2671,18 +2722,36 @@ export function useStorage(
       createdBy: actorEmail
     };
 
+    frpRecordsRef.current = [newFrp, ...currentRecords];
     setFrpRecords((prev) => [newFrp, ...prev]);
 
     // Save lightweight record to SQLite (base64 is never persisted into Firestore or bloated in SQLite)
-    DbRepository.saveFrpRecord(newFrp, addToLedger).catch(console.error);
+    DbRepository.saveFrpRecord(newFrp, addToLedger)
+      .then((savedTokenNo) => {
+        if (savedTokenNo && savedTokenNo !== newFrp.tokenNo) {
+          const reconciled: FrpRecord = { ...newFrp, tokenNo: savedTokenNo };
+          frpRecordsRef.current = frpRecordsRef.current.map((item) =>
+            item.id === newFrp.id ? { ...item, tokenNo: savedTokenNo } : item
+          );
+          setFrpRecords((prev) =>
+            prev.map((item) => (item.id === newFrp.id ? { ...item, tokenNo: savedTokenNo } : item))
+          );
+          syncToFirestoreRef.current('frp_records', newFrp.id, reconciled, OperationType.UPDATE);
+        }
+      })
+      .catch(console.error);
     syncToFirestore('frp_records', newFrp.id, newFrp, OperationType.CREATE);
 
-    // Offload JPEG to Google Drive + append row to Shivaji_Mobile_FRP_Register Google Sheet in background
-    // (When deferDriveSync is true, FrpRegisterView captures Legal Undertaking Slip + attached ID doc and sends both in 1 POST)
+    // Offload attachments/JPEG to Google Drive + append row to Shivaji_Mobile_FRP_Register Google Sheet in background
+    // (When deferDriveSync is true, FrpRegisterView captures Legal Undertaking Slip + attachments and sends all in 1 POST)
     if (!options?.deferDriveSync) {
       syncFrpRecordToDriveAndSheet(
         newFrp,
-        { slipBase64: '', docBase64: rawDocBase64 || '' },
+        {
+          slipBase64: '',
+          docBase64: rawDocBase64 || '',
+          attachments: options?.attachments
+        },
         newFrp.verifiedBy || actorEmail
       )
         .then((outcome) => {
@@ -2691,6 +2760,7 @@ export function useStorage(
               fileUrl: outcome.fileUrl,
               slipDriveUrl: outcome.slipDriveUrl,
               docDriveUrl: outcome.docDriveUrl,
+              docDriveUrls: outcome.docDriveUrls,
               sheetUrl: outcome.sheetUrl,
               fileName: outcome.fileName,
               mode: outcome.mode
@@ -2788,7 +2858,7 @@ export function useStorage(
   const updateFrpRecord = (
     id: string,
     updates: Partial<FrpRecord>,
-    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+    options?: { deferDriveSync?: boolean; docImageBase64?: string; attachments?: FrpAttachmentPayload[] }
   ) => {
     if (!id) return;
     const existing = frpRecordsRef.current.find((item) => item.id === id) || frpRecords.find((item) => item.id === id);
@@ -2797,7 +2867,8 @@ export function useStorage(
       : isBase64ImageUrl(updates.customerPhotoUrl)
         ? updates.customerPhotoUrl
         : undefined;
-    const hasNewBase64Photo = Boolean(newDocBase64);
+    const hasAttachments = Array.isArray(options?.attachments) && options.attachments.length > 0;
+    const hasNewBase64Photo = Boolean(newDocBase64 || hasAttachments);
     const nextUpdates: Partial<FrpRecord> = hasNewBase64Photo || options?.deferDriveSync
       ? {
           ...updates,
@@ -2842,10 +2913,14 @@ export function useStorage(
         return next;
       });
 
-      if (!options?.deferDriveSync && newDocBase64) {
+      if (!options?.deferDriveSync && (newDocBase64 || hasAttachments)) {
         syncFrpRecordToDriveAndSheet(
           updatedFrp,
-          { slipBase64: '', docBase64: newDocBase64 },
+          {
+            slipBase64: '',
+            docBase64: newDocBase64 || '',
+            attachments: options?.attachments
+          },
           updatedFrp.verifiedBy || getActorEmail()
         )
           .then((outcome) => {
@@ -2854,6 +2929,7 @@ export function useStorage(
                 fileUrl: outcome.fileUrl,
                 slipDriveUrl: outcome.slipDriveUrl,
                 docDriveUrl: outcome.docDriveUrl,
+                docDriveUrls: outcome.docDriveUrls,
                 sheetUrl: outcome.sheetUrl,
                 fileName: outcome.fileName,
                 mode: outcome.mode

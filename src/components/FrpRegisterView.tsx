@@ -50,6 +50,8 @@ import {
   FrpWorkType,
   BillStatus,
   IdProofType,
+  DocumentProofType,
+  FrpAttachmentItem,
   ShopProfile,
   ShopBrandingSettings,
   DEFAULT_SHOP_PROFILE,
@@ -88,11 +90,15 @@ import {
 } from '../utils/shareReceiptImage';
 import {
   compressFrpDocumentToJpeg,
+  FrpAttachmentPayload,
+  FRP_MAX_ATTACHMENT_FILES,
   getDriveDisplayImageUrl,
   getDriveFallbackImageUrl,
   getOpenableFrpSheetUrl,
   isBase64ImageUrl,
+  isBase64PdfUrl,
   isRemoteHttpUrl,
+  readFrpAttachmentFile,
   testFrpDriveConnection,
   FrpDriveTestResult
 } from '../services/frpDriveSync';
@@ -104,12 +110,12 @@ interface FrpRegisterViewProps {
   addFrpRecord: (
     record: Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string },
     addToLedger?: boolean,
-    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+    options?: { deferDriveSync?: boolean; docImageBase64?: string; attachments?: FrpAttachmentPayload[] }
   ) => FrpRecord;
   updateFrpRecord: (
     id: string,
     updates: Partial<FrpRecord>,
-    options?: { deferDriveSync?: boolean; docImageBase64?: string }
+    options?: { deferDriveSync?: boolean; docImageBase64?: string; attachments?: FrpAttachmentPayload[] }
   ) => void;
   deleteFrpRecord: (id: string) => void;
   khataParties?: KhataParty[];
@@ -120,12 +126,14 @@ interface FrpRegisterViewProps {
   uploadFrpSlipToDrive?: (
     record: FrpRecord,
     slipImageBase64?: string,
-    docImageBase64?: string
+    docImageBase64?: string,
+    attachments?: FrpAttachmentPayload[]
   ) => Promise<{
     status: 'synced' | 'pending' | 'failed';
     fileUrl?: string;
     slipDriveUrl?: string;
     docDriveUrl?: string;
+    docDriveUrls?: string[];
     sheetUrl?: string;
     error?: string;
   }>;
@@ -237,6 +245,77 @@ export function getBillStatusInfo(status: BillStatus | string) {
   };
 }
 
+export const DOCUMENT_PROOF_OPTIONS: {
+  value: DocumentProofType;
+  label: string;
+  helper: string;
+}[] = [
+  {
+    value: 'Aadhaar Card',
+    label: 'Aadhaar Card (आधार कार्ड)',
+    helper: 'Upload Aadhaar Card photo or PDF (up to 2 files)'
+  },
+  {
+    value: 'Mobile Purchase Bill',
+    label: 'Mobile Purchase Bill (मोबाइल खरीद बिल)',
+    helper: 'Upload Mobile Purchase Bill photo or PDF (up to 2 files)'
+  },
+  {
+    value: 'Both (Aadhaar + Bill)',
+    label: 'Both (Aadhaar + Bill) (आधार + बिल दोनों)',
+    helper: 'Upload both Aadhaar & Purchase Bill (up to 2 files)'
+  },
+  {
+    value: 'No',
+    label: 'No (No Document Provided / कोई दस्तावेज़ नहीं)',
+    helper: 'No document upload required — save cleanly without files'
+  }
+];
+
+export function deriveBillStatusFromDocProof(
+  docProof: DocumentProofType,
+  customerType: CustomerType
+): BillStatus {
+  switch (docProof) {
+    case 'Mobile Purchase Bill':
+    case 'Both (Aadhaar + Bill)':
+      return 'bill_available';
+    case 'Aadhaar Card':
+      return 'aadhar_card_proof';
+    case 'No':
+    default:
+      return customerType === 'other_shop' ? 'shop_dealer_no_id' : 'no_bill_forgot_pattern';
+  }
+}
+
+export function inferDocProofFromRecord(record: {
+  documentProofType?: DocumentProofType | string;
+  billStatus?: BillStatus | string;
+  customerType?: CustomerType | string;
+}): DocumentProofType {
+  if (
+    record.documentProofType === 'Aadhaar Card' ||
+    record.documentProofType === 'Mobile Purchase Bill' ||
+    record.documentProofType === 'Both (Aadhaar + Bill)' ||
+    record.documentProofType === 'No'
+  ) {
+    return record.documentProofType;
+  }
+  if (record.billStatus === 'bill_available' || record.billStatus === 'original_box_available') {
+    return 'Mobile Purchase Bill';
+  }
+  if (record.billStatus === 'aadhar_card_proof') {
+    return 'Aadhaar Card';
+  }
+  if (record.customerType === 'other_shop') {
+    return 'No';
+  }
+  if (record.billStatus === 'no_bill_forgot_pattern' || record.billStatus === 'shop_dealer_no_id') {
+    return 'No';
+  }
+  return 'Aadhaar Card';
+}
+
 /**
  * Clean & accurate separation between:
  * 1. Ownership Proof (e.g. Original Mobile Box — Available, Original GST Bill — Available)
@@ -244,6 +323,7 @@ export function getBillStatusInfo(status: BillStatus | string) {
  */
 export function getProofSummary(record: {
   billStatus: BillStatus | string;
+  documentProofType?: DocumentProofType | string;
   customerType?: CustomerType | string;
   customerAadhar?: string;
   idProofType?: string;
@@ -254,7 +334,27 @@ export function getProofSummary(record: {
   let ownershipStatus = 'Self Declaration';
   let ownershipBadgeColor = 'bg-amber-500/15 border-amber-500/30 text-amber-300';
 
-  switch (record.billStatus) {
+  if (record.documentProofType === 'Both (Aadhaar + Bill)') {
+    ownershipProofName = 'Both (Aadhaar + Bill)';
+    ownershipStatus = 'Provided';
+    ownershipBadgeColor = 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300';
+  } else if (record.documentProofType === 'Mobile Purchase Bill') {
+    ownershipProofName = 'Mobile Purchase Bill';
+    ownershipStatus = 'Provided';
+    ownershipBadgeColor = 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300';
+  } else if (record.documentProofType === 'Aadhaar Card') {
+    ownershipProofName = 'Aadhaar Card';
+    ownershipStatus = 'Provided';
+    ownershipBadgeColor = 'bg-blue-500/15 border-blue-500/30 text-blue-300';
+  } else if (record.documentProofType === 'No') {
+    ownershipProofName = record.customerType === 'other_shop' ? 'Dealer Reference (No Doc)' : 'No Document Provided';
+    ownershipStatus = record.customerType === 'other_shop' ? 'Dealer Verified' : 'Self Declaration';
+    ownershipBadgeColor =
+      record.customerType === 'other_shop'
+        ? 'bg-purple-500/15 border-purple-500/30 text-purple-300'
+        : 'bg-amber-500/15 border-amber-500/30 text-amber-300';
+  } else {
+    switch (record.billStatus) {
     case 'bill_available':
       ownershipProofName = 'Original GST Purchase Bill';
       ownershipStatus = 'Available';
@@ -300,6 +400,7 @@ export function getProofSummary(record: {
       ownershipStatus = 'Recorded';
       ownershipBadgeColor = 'bg-gray-500/15 border-gray-500/30 text-gray-300';
       break;
+    }
   }
 
   // --- 2. ID PROOF (STRICT CHECK: NEVER FALSELY SHOW "VERIFIED") ---
@@ -397,6 +498,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     livePhotoUrl?: string;
     docPhotoDataUrl?: string;
     signatureDataUrl?: string;
+    attachments?: FrpAttachmentPayload[];
   } | null>(null);
 
   useEffect(() => {
@@ -418,10 +520,15 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   );
 
   const resolveRecordPhoto = (record: FrpRecord): string => {
+    const firstAttachmentImage = localAssetsMap[record.id]?.attachments?.find((att) =>
+      isBase64ImageUrl(att.dataUrl)
+    )?.dataUrl;
     return (
       localAssetsMap[record.id]?.livePhotoDataUrl ||
       localAssetsMap[record.id]?.docPhotoDataUrl ||
+      firstAttachmentImage ||
       record.docDriveUrl ||
+      record.docDriveUrls?.[0] ||
       record.fileUrl ||
       record.slipDriveUrl ||
       record.customerPhotoUrl ||
@@ -431,9 +538,14 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   };
 
   const resolveRecordDocPhoto = (record: FrpRecord): string => {
+    const firstAttachmentImage = localAssetsMap[record.id]?.attachments?.find((att) =>
+      isBase64ImageUrl(att.dataUrl)
+    )?.dataUrl;
     return (
       localAssetsMap[record.id]?.docPhotoDataUrl ||
+      firstAttachmentImage ||
       record.docDriveUrl ||
+      record.docDriveUrls?.[0] ||
       ''
     );
   };
@@ -442,7 +554,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     return localAssetsMap[record.id]?.signatureDataUrl || '';
   };
 
-  // Automatically capture & upload BOTH the Branded Legal Undertaking Slip JPEG and attached ID/Box Doc JPEG in a single POST
+  // Automatically capture & upload BOTH the Branded Legal Undertaking Slip JPEG and attached ID/Box Docs in a single POST
   useEffect(() => {
     if (!pendingSlipAutoUpload || !uploadFrpSlipToDrive) return;
     let cancelled = false;
@@ -451,6 +563,10 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       const attachedDocBase64 = isBase64ImageUrl(pendingSlipAutoUpload.docPhotoDataUrl)
         ? pendingSlipAutoUpload.docPhotoDataUrl
         : undefined;
+      const attachmentsToUpload = pendingSlipAutoUpload.attachments;
+      const hasAttachedDocs = Boolean(
+        attachedDocBase64 || (attachmentsToUpload && attachmentsToUpload.length > 0)
+      );
 
       try {
         // Give the offscreen LegalUndertakingSlipCard a moment to mount and load logo/photo/signature
@@ -467,13 +583,14 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
         const outcome = await uploadFrpSlipToDrive(
           pendingSlipAutoUpload.record,
           slipJpeg,
-          attachedDocBase64
+          attachedDocBase64,
+          attachmentsToUpload
         );
         if (!cancelled) {
           if (outcome.status === 'synced') {
             notify(
-              attachedDocBase64
-                ? 'Legal Undertaking Slip & ID Document archived to Google Drive & FRP Sheet!'
+              hasAttachedDocs
+                ? 'Legal Undertaking Slip & Document Proof archived to Google Drive & FRP Sheet!'
                 : 'Legal Undertaking Slip archived to Google Drive & FRP Google Sheet!',
               'success'
             );
@@ -495,7 +612,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
           await uploadFrpSlipToDrive(
             pendingSlipAutoUpload.record,
             '',
-            fallbackDoc || ''
+            fallbackDoc || '',
+            attachmentsToUpload
           ).catch(() => {});
         }
       } finally {
@@ -624,7 +742,12 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   } | null>(null);
 
   // Form State
+  const generateFreshFrpTokenNo = () =>
+    `FRP-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 90)}`;
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [draftTokenNo, setDraftTokenNo] = useState<string>(() => generateFreshFrpTokenNo());
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const isSubmittingRef = useRef<boolean>(false);
   const [includeLegalSlip, setIncludeLegalSlip] = useState<boolean>(true);
   const [dealerProvidedCustomerDetails, setDealerProvidedCustomerDetails] = useState<boolean>(false);
   const [isImeiScannerOpen, setIsImeiScannerOpen] = useState<boolean>(false);
@@ -634,12 +757,22 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const [isLiveCameraOpen, setIsLiveCameraOpen] = useState<boolean>(false);
   const [signatureDataUrl, setSignatureDataUrl] = useState<string>('');
   const [docPhotoDataUrl, setDocPhotoDataUrl] = useState<string>('');
+  const [proofAttachments, setProofAttachments] = useState<FrpAttachmentItem[]>([]);
+  const [proofUploadBusy, setProofUploadBusy] = useState<boolean>(false);
+  const [proofUploadError, setProofUploadError] = useState<string | null>(null);
+  const [viewingDocsModal, setViewingDocsModal] = useState<{
+    title: string;
+    subtitle?: string;
+    attachments: FrpAttachmentItem[];
+    driveUrls: string[];
+  } | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const cameraSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const proofFileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraFallbackInputRef = useRef<HTMLInputElement | null>(null);
   const slipPreviewContainerRef = useRef<HTMLDivElement | null>(null);
   const slipPreviewCardWrapRef = useRef<HTMLDivElement | null>(null);
@@ -667,7 +800,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     imei1: '',
     imei2: '',
     serialNumber: '',
-    billStatus: 'original_box_available' as BillStatus,
+    documentProofType: 'Aadhaar Card' as DocumentProofType,
+    billStatus: 'aadhar_card_proof' as BillStatus,
     workType: 'FRP Unlock' as FrpWorkType | string,
     charge: 350,
     paymentMode: 'Cash' as 'Cash' | 'UPI' | 'Card' | 'Pending',
@@ -844,6 +978,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   useModalBackHandler(isLegalHelpOpen, () => setIsLegalHelpOpen(false), 'frp-legal-help');
   useModalBackHandler(Boolean(recordToDelete), () => setRecordToDelete(null), 'frp-delete-confirm');
   useModalBackHandler(Boolean(savedConfirmation), () => setSavedConfirmation(null), 'frp-save-confirmation');
+  useModalBackHandler(Boolean(viewingDocsModal), () => setViewingDocsModal(null), 'frp-view-docs');
 
   const handleDocumentFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -890,6 +1025,137 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       setPhotoProcessing(false);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleProofFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setProofUploadError(null);
+    const remainingSlots = Math.max(0, FRP_MAX_ATTACHMENT_FILES - proofAttachments.length);
+    if (remainingSlots <= 0) {
+      setProofUploadError(
+        `Maximum ${FRP_MAX_ATTACHMENT_FILES} files allowed. Remove a file (×) first to add another.`
+      );
+      return;
+    }
+
+    const selectedToProcess = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+      setProofUploadError(
+        `Only ${FRP_MAX_ATTACHMENT_FILES} files can be uploaded per entry. Extra file(s) were skipped.`
+      );
+    }
+
+    setProofUploadBusy(true);
+    try {
+      const processed: FrpAttachmentItem[] = [];
+      for (const file of selectedToProcess) {
+        const item = await readFrpAttachmentFile(file, formData.documentProofType);
+        processed.push(item);
+      }
+      if (processed.length > 0) {
+        setProofAttachments((prev) => [...prev, ...processed].slice(0, FRP_MAX_ATTACHMENT_FILES));
+        const firstImage = processed.find((item) => isBase64ImageUrl(item.dataUrl));
+        if (firstImage && !docPhotoDataUrl) {
+          setDocPhotoDataUrl(firstImage.dataUrl);
+        }
+      }
+    } catch (err: any) {
+      setProofUploadError(err?.message || 'Could not process the selected document file.');
+    } finally {
+      setProofUploadBusy(false);
+    }
+  };
+
+  const handleRemoveProofAttachment = (id: string) => {
+    setProofUploadError(null);
+    setProofAttachments((prev) => {
+      const removed = prev.find((item) => item.id === id);
+      const next = prev.filter((item) => item.id !== id);
+      if (removed && removed.dataUrl === docPhotoDataUrl) {
+        const nextImage = next.find((item) => isBase64ImageUrl(item.dataUrl));
+        setDocPhotoDataUrl(nextImage ? nextImage.dataUrl : '');
+      }
+      return next;
+    });
+  };
+
+  const handleDocumentProofTypeChange = (nextType: DocumentProofType) => {
+    setFormError(null);
+    setProofUploadError(null);
+    setFormData((prev) => ({
+      ...prev,
+      documentProofType: nextType,
+      billStatus: deriveBillStatusFromDocProof(nextType, prev.customerType)
+    }));
+    if (nextType === 'No') {
+      setProofAttachments([]);
+    } else {
+      setProofAttachments((prev) => prev.map((item) => ({ ...item, docType: nextType })));
+    }
+  };
+
+  const getRecordDriveDocUrls = (record: FrpRecord): string[] => {
+    const urls: string[] = [];
+    if (Array.isArray(record.docDriveUrls)) {
+      for (const u of record.docDriveUrls) {
+        if (u && isRemoteHttpUrl(u) && !urls.includes(u)) {
+          urls.push(u);
+        }
+      }
+    }
+    if (record.docDriveUrl && isRemoteHttpUrl(record.docDriveUrl) && !urls.includes(record.docDriveUrl)) {
+      urls.push(record.docDriveUrl);
+    }
+    if (
+      urls.length === 0 &&
+      record.fileUrl &&
+      isRemoteHttpUrl(record.fileUrl) &&
+      record.fileUrl !== record.slipDriveUrl
+    ) {
+      urls.push(record.fileUrl);
+    }
+    return urls;
+  };
+
+  const getRecordLocalAttachments = (record: FrpRecord): FrpAttachmentItem[] => {
+    const localList = localAssetsMap[record.id]?.attachments;
+    if (Array.isArray(localList) && localList.length > 0) return localList;
+    const docPhoto = localAssetsMap[record.id]?.docPhotoDataUrl;
+    if (docPhoto && (isBase64ImageUrl(docPhoto) || isBase64PdfUrl(docPhoto))) {
+      return [
+        {
+          id: `legacy_${record.id}`,
+          fileName: `${record.tokenNo || 'Document'}_Proof.${isBase64PdfUrl(docPhoto) ? 'pdf' : 'jpg'}`,
+          mimeType: isBase64PdfUrl(docPhoto) ? 'application/pdf' : 'image/jpeg',
+          sizeBytes: Math.round(((docPhoto.split(',')[1] || '').length * 3) / 4),
+          dataUrl: docPhoto,
+          docType: record.documentProofType || inferDocProofFromRecord(record)
+        }
+      ];
+    }
+    return [];
+  };
+
+  const handleOpenUploadedDocs = (record: FrpRecord) => {
+    const driveUrls = getRecordDriveDocUrls(record);
+    const localAtts = getRecordLocalAttachments(record);
+
+    if (driveUrls.length === 1) {
+      openSafeUrl(driveUrls[0]);
+      return;
+    }
+
+    if (driveUrls.length > 0 || localAtts.length > 0) {
+      setViewingDocsModal({
+        title: `Uploaded Document Proof — ${record.tokenNo}`,
+        subtitle: `${record.mobileBrand} ${record.modelName} • ${record.documentProofType || inferDocProofFromRecord(record)}`,
+        attachments: localAtts,
+        driveUrls
+      });
+    }
   };
 
   const handleDownloadDocumentPhoto = (record: FrpRecord) => {
@@ -1012,28 +1278,33 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
   const handleCustomerTypeSwitch = (nextType: CustomerType) => {
     setFormError(null);
+    setProofUploadError(null);
     if (nextType === 'other_shop') {
       setIncludeLegalSlip(false);
       setDealerProvidedCustomerDetails(false);
+      setProofAttachments([]);
       setFormData((prev) => ({
         ...prev,
         customerType: 'other_shop',
         idProofType: 'No ID (Shop Dealer)',
         idProofNumber: '',
         customerAadhar: '',
-        billStatus:
-          prev.billStatus === 'original_box_available' || prev.billStatus === 'aadhar_card_proof'
-            ? 'shop_dealer_no_id'
-            : prev.billStatus
+        documentProofType: 'No',
+        billStatus: 'shop_dealer_no_id'
       }));
     } else {
       setIncludeLegalSlip(true);
-      setFormData((prev) => ({
-        ...prev,
-        customerType: 'direct_customer',
-        idProofType: prev.idProofType === 'No ID (Shop Dealer)' ? 'Aadhaar Card' : prev.idProofType,
-        billStatus: prev.billStatus === 'shop_dealer_no_id' ? 'aadhar_card_proof' : prev.billStatus
-      }));
+      setFormData((prev) => {
+        const nextDocProof: DocumentProofType =
+          prev.documentProofType === 'No' ? 'Aadhaar Card' : prev.documentProofType;
+        return {
+          ...prev,
+          customerType: 'direct_customer',
+          idProofType: prev.idProofType === 'No ID (Shop Dealer)' ? 'Aadhaar Card' : prev.idProofType,
+          documentProofType: nextDocProof,
+          billStatus: deriveBillStatusFromDocProof(nextDocProof, 'direct_customer')
+        };
+      });
     }
   };
 
@@ -1052,12 +1323,16 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
   const resetForm = () => {
     setEditingRecordId(null);
+    setDraftTokenNo(generateFreshFrpTokenNo());
     setIncludeLegalSlip(true);
     setDealerProvidedCustomerDetails(false);
     setFormError(null);
     setPhotoError(null);
+    setProofUploadError(null);
+    setProofUploadBusy(false);
     setSignatureDataUrl('');
     setDocPhotoDataUrl('');
+    setProofAttachments([]);
     stopCameraStream();
     setIsCameraOpen(false);
     setIsLiveCameraOpen(false);
@@ -1080,6 +1355,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       imei1: '',
       imei2: '',
       serialNumber: '',
+      documentProofType: 'Aadhaar Card',
       billStatus: 'aadhar_card_proof',
       workType: 'FRP Unlock',
       charge: 350,
@@ -1116,12 +1392,16 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
     setFormError(null);
     setPhotoError(null);
+    setProofUploadError(null);
     setEditingRecordId(record.id);
     const existingPhoto = resolveRecordPhoto(record);
     const existingDocPhoto = resolveRecordDocPhoto(record);
     const existingSig = resolveRecordSignature(record);
+    const inferredDocProof = inferDocProofFromRecord(record);
+    const existingAttachments = localAssetsMap[record.id]?.attachments || [];
     setSignatureDataUrl(existingSig);
     setDocPhotoDataUrl(existingDocPhoto);
+    setProofAttachments(inferredDocProof === 'No' ? [] : existingAttachments);
     setIncludeLegalSlip(
       Boolean(existingPhoto || existingSig || record.customerType === 'direct_customer')
     );
@@ -1164,7 +1444,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       imei1: record.imei1 || '',
       imei2: record.imei2 || '',
       serialNumber: record.serialNumber || '',
-      billStatus: record.billStatus,
+      documentProofType: inferredDocProof,
+      billStatus: record.billStatus || deriveBillStatusFromDocProof(inferredDocProof, record.customerType),
       workType: record.workType,
       charge: record.charge,
       paymentMode: record.paymentMode as any,
@@ -1179,6 +1460,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
   const handleSaveEntry = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current || isSubmitting) return;
     setFormError(null);
 
     const isDealer = formData.customerType === 'other_shop';
@@ -1243,10 +1525,30 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
         : finalIdNum;
 
     // Capture live counter photo & signature when Legal Undertaking Slip toggle is ON,
-    // and preserve any uploaded ID/Box document photo (docBase64) in both modes
+    // and preserve any uploaded Document Proof files (images/PDFs) in both modes
+    const effectiveDocProof: DocumentProofType = formData.documentProofType;
+    const effectiveBillStatus: BillStatus = deriveBillStatusFromDocProof(
+      effectiveDocProof,
+      formData.customerType
+    );
+    const attachmentsToSave: FrpAttachmentItem[] =
+      effectiveDocProof === 'No' ? [] : proofAttachments.slice(0, FRP_MAX_ATTACHMENT_FILES);
+    const attachmentsPayload: FrpAttachmentPayload[] = attachmentsToSave.map((att) => ({
+      fileName: att.fileName,
+      mimeType: att.mimeType,
+      base64Data: att.dataUrl,
+      docType: effectiveDocProof
+    }));
+    const firstAttachmentImage = attachmentsToSave.find((att) => isBase64ImageUrl(att.dataUrl))?.dataUrl;
+
     const capturedPhoto = includeLegalSlip ? formData.customerPhotoUrl || undefined : undefined;
     const capturedSignature = includeLegalSlip ? signatureDataUrl || undefined : undefined;
-    const attachedDocJpeg = isBase64ImageUrl(docPhotoDataUrl) ? docPhotoDataUrl : undefined;
+    const attachedDocJpeg =
+      effectiveDocProof === 'No'
+        ? isBase64ImageUrl(docPhotoDataUrl)
+          ? docPhotoDataUrl
+          : undefined
+        : firstAttachmentImage || (isBase64ImageUrl(docPhotoDataUrl) ? docPhotoDataUrl : undefined);
 
     const payload = {
       customerType: formData.customerType,
@@ -1267,7 +1569,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       imei1: cleanImei1,
       imei2: formData.imei2.replace(/\D/g, '').slice(0, 16) || '',
       serialNumber: formData.serialNumber.trim() || '',
-      billStatus: formData.billStatus,
+      documentProofType: effectiveDocProof,
+      billStatus: effectiveBillStatus,
       workType: formData.workType,
       charge: Number(formData.charge) || 0,
       paymentMode: formData.paymentMode,
@@ -1277,110 +1580,141 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       verifiedBy: formData.verifiedBy.trim() || defaultVerifierName
     };
 
-    if (editingRecordId) {
-      const existingRec = frpRecords.find((r) => r.id === editingRecordId);
-      const editPayload = includeLegalSlip
-        ? payload
-        : { ...payload, customerPhotoUrl: existingRec?.customerPhotoUrl };
-      updateFrpRecord(editingRecordId, editPayload, {
-        deferDriveSync: Boolean(includeLegalSlip && uploadFrpSlipToDrive),
-        docImageBase64: attachedDocJpeg
-      });
-
-      if ((includeLegalSlip && (capturedPhoto || capturedSignature)) || attachedDocJpeg) {
-        saveFrpLocalAssets(editingRecordId, {
-          livePhotoDataUrl: capturedPhoto,
-          docPhotoDataUrl: attachedDocJpeg,
-          signatureDataUrl: capturedSignature
-        }).catch(() => {});
-        setLocalAssetsMap((prev) => ({
-          ...prev,
-          [editingRecordId]: {
-            recordId: editingRecordId,
-            livePhotoDataUrl: capturedPhoto || prev[editingRecordId]?.livePhotoDataUrl,
-            docPhotoDataUrl: attachedDocJpeg || prev[editingRecordId]?.docPhotoDataUrl,
-            signatureDataUrl: capturedSignature || prev[editingRecordId]?.signatureDataUrl,
-            capturedAt: prev[editingRecordId]?.capturedAt || new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          }
-        }));
-      }
-
-      const updatedRec = existingRec ? { ...existingRec, ...editPayload } : null;
-      if (includeLegalSlip && updatedRec && uploadFrpSlipToDrive) {
-        setPendingSlipAutoUpload({
-          record: updatedRec,
-          livePhotoUrl: capturedPhoto,
-          docPhotoDataUrl: attachedDocJpeg,
-          signatureDataUrl: capturedSignature
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      if (editingRecordId) {
+        const existingRec = frpRecords.find((r) => r.id === editingRecordId);
+        const editPayload = includeLegalSlip
+          ? payload
+          : { ...payload, customerPhotoUrl: existingRec?.customerPhotoUrl };
+        updateFrpRecord(editingRecordId, editPayload, {
+          deferDriveSync: Boolean(includeLegalSlip && uploadFrpSlipToDrive),
+          docImageBase64: attachedDocJpeg,
+          attachments: attachmentsPayload.length > 0 ? attachmentsPayload : undefined
         });
-      }
-      if (updatedRec) {
-        setJustSavedRecord(updatedRec);
-        setPrintSlipMode('full_audit');
-        setSavedConfirmation({
-          record: updatedRec,
-          hasLegalSlip: includeLegalSlip || updatedRec.customerType === 'direct_customer'
-        });
-      }
 
-      setIsNewEntryOpen(false);
-      resetForm();
-      setStatusMessage(
-        `✅ Entry updated & synced to Google Sheet! Job ID: ${updatedRec?.tokenNo || ''} (${payload.customerName} - ${payload.modelName})`
-      );
-      setTimeout(() => setStatusMessage(null), 5000);
-    } else {
-      // Unified Save & Complete flow for BOTH Customer and Other Shop / Dealer modes:
-      // 1) Saves to Firebase Firestore (+ updates Dealer Ledger/Khata in Dealer mode)
-      // 2) Auto-syncs in background to Google Apps Script (action: "save_frp_entry")
-      // 3) Opens instant Post-Save WhatsApp & Legal Slip confirmation popup on the same screen
-      const shouldGenerateSlip = includeLegalSlip;
-      const newRec = addFrpRecord(payload, formData.addToLedger, {
-        deferDriveSync: Boolean(shouldGenerateSlip && uploadFrpSlipToDrive),
-        docImageBase64: attachedDocJpeg
-      });
-      setIsNewEntryOpen(false);
-      resetForm();
-      if (newRec) {
-        if ((shouldGenerateSlip && (capturedPhoto || capturedSignature)) || attachedDocJpeg) {
-          saveFrpLocalAssets(newRec.id, {
+        if (
+          (includeLegalSlip && (capturedPhoto || capturedSignature)) ||
+          attachedDocJpeg ||
+          attachmentsToSave.length > 0
+        ) {
+          saveFrpLocalAssets(editingRecordId, {
             livePhotoDataUrl: capturedPhoto,
             docPhotoDataUrl: attachedDocJpeg,
             signatureDataUrl: capturedSignature,
-            capturedAt: newRec.date
+            attachments: attachmentsToSave
           }).catch(() => {});
           setLocalAssetsMap((prev) => ({
             ...prev,
-            [newRec.id]: {
-              recordId: newRec.id,
-              livePhotoDataUrl: capturedPhoto,
-              docPhotoDataUrl: attachedDocJpeg,
-              signatureDataUrl: capturedSignature,
-              capturedAt: newRec.date,
+            [editingRecordId]: {
+              recordId: editingRecordId,
+              livePhotoDataUrl: capturedPhoto || prev[editingRecordId]?.livePhotoDataUrl,
+              docPhotoDataUrl: attachedDocJpeg || prev[editingRecordId]?.docPhotoDataUrl,
+              signatureDataUrl: capturedSignature || prev[editingRecordId]?.signatureDataUrl,
+              attachments: attachmentsToSave.length > 0 ? attachmentsToSave : prev[editingRecordId]?.attachments,
+              capturedAt: prev[editingRecordId]?.capturedAt || new Date().toISOString(),
               updatedAt: new Date().toISOString()
             }
           }));
         }
-        if (shouldGenerateSlip && uploadFrpSlipToDrive) {
+
+        const updatedRec = existingRec ? { ...existingRec, ...editPayload } : null;
+        if (includeLegalSlip && updatedRec && uploadFrpSlipToDrive) {
           setPendingSlipAutoUpload({
-            record: newRec,
+            record: updatedRec,
             livePhotoUrl: capturedPhoto,
             docPhotoDataUrl: attachedDocJpeg,
-            signatureDataUrl: capturedSignature
+            signatureDataUrl: capturedSignature,
+            attachments: attachmentsPayload.length > 0 ? attachmentsPayload : undefined
           });
         }
-        setJustSavedRecord(newRec);
-        setPrintSlipMode('full_audit');
-        setSavedConfirmation({
-          record: newRec,
-          hasLegalSlip: shouldGenerateSlip || newRec.customerType === 'direct_customer'
-        });
+        if (updatedRec) {
+          setJustSavedRecord(updatedRec);
+          setPrintSlipMode('full_audit');
+          setSavedConfirmation({
+            record: updatedRec,
+            hasLegalSlip: includeLegalSlip || updatedRec.customerType === 'direct_customer'
+          });
+        }
+
+        setIsNewEntryOpen(false);
+        resetForm();
         setStatusMessage(
-          `✅ Entry Saved & Synced to Google Sheet! Job ID: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`
+          `✅ Entry updated & synced to Google Sheet! Job ID: ${updatedRec?.tokenNo || ''} (${payload.customerName} - ${payload.modelName})`
         );
+        setTimeout(() => setStatusMessage(null), 5000);
+      } else {
+        // Unified Save & Complete flow for BOTH Customer and Other Shop / Dealer modes:
+        // 1) Saves to Firebase Firestore (+ updates Dealer Ledger/Khata in Dealer mode)
+        // 2) Auto-syncs in background to Google Apps Script (action: "save_frp_entry")
+        // 3) Opens instant Post-Save WhatsApp & Legal Slip confirmation popup on the same screen
+        const shouldGenerateSlip = includeLegalSlip;
+        const payloadWithFreshToken = {
+          ...payload,
+          tokenNo: draftTokenNo || generateFreshFrpTokenNo()
+        } as Omit<FrpRecord, 'id' | 'tokenNo' | 'date'> & { date?: string; tokenNo?: string };
+        const newRec = addFrpRecord(payloadWithFreshToken, formData.addToLedger, {
+          deferDriveSync: Boolean(shouldGenerateSlip && uploadFrpSlipToDrive),
+          docImageBase64: attachedDocJpeg,
+          attachments: attachmentsPayload.length > 0 ? attachmentsPayload : undefined
+        });
+        setIsNewEntryOpen(false);
+        resetForm();
+        if (newRec) {
+          if (
+            (shouldGenerateSlip && (capturedPhoto || capturedSignature)) ||
+            attachedDocJpeg ||
+            attachmentsToSave.length > 0
+          ) {
+            saveFrpLocalAssets(newRec.id, {
+              livePhotoDataUrl: capturedPhoto,
+              docPhotoDataUrl: attachedDocJpeg,
+              signatureDataUrl: capturedSignature,
+              attachments: attachmentsToSave,
+              capturedAt: newRec.date
+            }).catch(() => {});
+            setLocalAssetsMap((prev) => ({
+              ...prev,
+              [newRec.id]: {
+                recordId: newRec.id,
+                livePhotoDataUrl: capturedPhoto,
+                docPhotoDataUrl: attachedDocJpeg,
+                signatureDataUrl: capturedSignature,
+                attachments: attachmentsToSave,
+                capturedAt: newRec.date,
+                updatedAt: new Date().toISOString()
+              }
+            }));
+          }
+          if (shouldGenerateSlip && uploadFrpSlipToDrive) {
+            setPendingSlipAutoUpload({
+              record: newRec,
+              livePhotoUrl: capturedPhoto,
+              docPhotoDataUrl: attachedDocJpeg,
+              signatureDataUrl: capturedSignature,
+              attachments: attachmentsPayload.length > 0 ? attachmentsPayload : undefined
+            });
+          }
+          setJustSavedRecord(newRec);
+          setPrintSlipMode('full_audit');
+          setSavedConfirmation({
+            record: newRec,
+            hasLegalSlip: shouldGenerateSlip || newRec.customerType === 'direct_customer'
+          });
+          setStatusMessage(
+            `✅ Entry Saved & Synced to Google Sheet! Job ID: ${newRec.tokenNo} (${newRec.customerName} - ${newRec.modelName})`
+          );
+        }
+        setTimeout(() => setStatusMessage(null), 6000);
       }
-      setTimeout(() => setStatusMessage(null), 6000);
+    } finally {
+      window.setTimeout(() => {
+        isSubmittingRef.current = false;
+        if (isMountedRef.current) {
+          setIsSubmitting(false);
+        }
+      }, 250);
     }
   };
 
@@ -1444,6 +1778,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       `Mobile Model: *${record.mobileBrand} ${record.modelName}*`,
       `IMEI: ${record.imei1}${record.imei2 ? ` / ${record.imei2}` : ''}`,
       `Service: ${record.workType || 'FRP / Software Unlock'}`,
+      `Document Proof: *${record.documentProofType || inferDocProofFromRecord(record)}*`,
       `Amount: *₹${Number(record.charge || 0).toLocaleString('en-IN')}*`,
       `Payment Status: *${paymentLabel}*`
     ];
@@ -1593,11 +1928,20 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       });
       const localDocJpeg = localAssetsMap[record.id]?.docPhotoDataUrl;
       const validDocBase64 = isBase64ImageUrl(localDocJpeg) ? localDocJpeg : undefined;
-      const outcome = await uploadFrpSlipToDrive(record, slipJpeg, validDocBase64);
+      const storedAttachments: FrpAttachmentPayload[] | undefined =
+        localAssetsMap[record.id]?.attachments && localAssetsMap[record.id]!.attachments!.length > 0
+          ? localAssetsMap[record.id]!.attachments!.map((att) => ({
+              fileName: att.fileName,
+              mimeType: att.mimeType,
+              base64Data: att.dataUrl,
+              docType: record.documentProofType || att.docType || inferDocProofFromRecord(record)
+            }))
+          : undefined;
+      const outcome = await uploadFrpSlipToDrive(record, slipJpeg, validDocBase64, storedAttachments);
       if (outcome.status === 'synced') {
         notify(
-          validDocBase64
-            ? 'Legal Undertaking Slip & ID Document uploaded to Google Drive & FRP Sheet!'
+          validDocBase64 || (storedAttachments && storedAttachments.length > 0)
+            ? 'Legal Undertaking Slip & Document Proof uploaded to Google Drive & FRP Sheet!'
             : 'Legal Undertaking Slip uploaded to Google Drive & logged in Google Sheet!',
           'success'
         );
@@ -2337,17 +2681,17 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         </span>
 
                         {/* Attached Document Photo Badge */}
-                        {resolveRecordPhoto(record) && (
+                        {(resolveRecordPhoto(record) || getRecordLocalAttachments(record).length > 0) && (
                           <span className="text-[9px] font-mono px-2 py-0.5 rounded border bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200 dark:border-cyan-500/35 text-cyan-700 dark:text-cyan-300 flex items-center gap-1">
                             <ImageIcon size={10} />
                             <span>
-                              {record.slipDriveUrl && record.docDriveUrl
+                              {record.slipDriveUrl && (record.docDriveUrl || (record.docDriveUrls && record.docDriveUrls.length > 0))
                                 ? 'Slip + ID Doc in Drive'
                                 : record.slipDriveUrl
                                 ? 'Drive Signed Slip'
-                                : record.docDriveUrl || record.fileUrl
-                                ? 'Drive ID Photo'
-                                : 'Doc JPEG Attached'}
+                                : record.docDriveUrl || (record.docDriveUrls && record.docDriveUrls.length > 0) || record.fileUrl
+                                ? 'Drive ID Doc'
+                                : 'Doc Proof Attached'}
                             </span>
                           </span>
                         )}
@@ -2397,6 +2741,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                           record.sheetUrl ||
                           record.slipDriveUrl ||
                           record.docDriveUrl ||
+                          (record.docDriveUrls && record.docDriveUrls.length > 0) ||
                           record.fileUrl ? (
                           <span className="inline-flex flex-wrap items-center gap-1.5 text-[9px] font-mono px-2 py-0.5 rounded border bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-semibold">
                             <Cloud size={10} />
@@ -2414,20 +2759,22 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                 Signed Slip
                               </button>
                             )}
-                            {record.docDriveUrl && (
+                            {getRecordDriveDocUrls(record).length > 0 && (
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  openSafeUrl(record.docDriveUrl!);
+                                  handleOpenUploadedDocs(record);
                                 }}
                                 className="underline hover:text-emerald-900 dark:hover:text-emerald-100 cursor-pointer"
-                                title="Open ID / Box Document photo in Google Drive"
+                                title="Open uploaded Document Proof in Google Drive"
                               >
-                                ID Doc
+                                {getRecordDriveDocUrls(record).length > 1
+                                  ? `Uploaded Docs (${getRecordDriveDocUrls(record).length})`
+                                  : 'ID Doc'}
                               </button>
                             )}
-                            {!record.slipDriveUrl && !record.docDriveUrl && record.fileUrl && (
+                            {!record.slipDriveUrl && getRecordDriveDocUrls(record).length === 0 && record.fileUrl && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -3007,19 +3354,130 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     </span>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Device Ownership Proof Status *
-                    </label>
-                    <select
-                      value={formData.billStatus}
-                      onChange={(e) => setFormData(prev => ({ ...prev, billStatus: e.target.value as BillStatus }))}
-                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
-                    >
-                      {BILL_STATUS_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-mono text-slate-700 dark:text-slate-300 font-bold mb-1">
+                        Document Proof Given *
+                      </label>
+                      <select
+                        value={formData.documentProofType}
+                        onChange={(e) => handleDocumentProofTypeChange(e.target.value as DocumentProofType)}
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400"
+                      >
+                        {DOCUMENT_PROOF_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                        {DOCUMENT_PROOF_OPTIONS.find((o) => o.value === formData.documentProofType)?.helper}
+                      </p>
+                    </div>
+
+                    <input
+                      ref={proofFileInputRef}
+                      type="file"
+                      accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                      multiple
+                      onChange={handleProofFilesSelected}
+                      className="hidden"
+                    />
+
+                    {formData.documentProofType !== 'No' ? (
+                      <div className="bg-white dark:bg-[#111827] border border-dashed border-emerald-300 dark:border-emerald-700/60 rounded-xl p-3.5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                              <Upload size={13} className="text-emerald-600 dark:text-emerald-400" />
+                              <span>Upload {formData.documentProofType} (JPG / PNG / PDF)</span>
+                            </div>
+                            <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                              {proofAttachments.length}/{FRP_MAX_ATTACHMENT_FILES} files attached • Max 5MB each (auto-compressed for Drive)
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={proofUploadBusy || proofAttachments.length >= FRP_MAX_ATTACHMENT_FILES}
+                            onClick={() => proofFileInputRef.current?.click()}
+                            className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-mono font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+                          >
+                            {proofUploadBusy ? (
+                              <>
+                                <Loader2 size={13} className="animate-spin" />
+                                <span>Processing...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload size={13} />
+                                <span>
+                                  {proofAttachments.length > 0 ? 'Add 2nd File' : 'Upload JPG / PNG / PDF'}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {proofUploadError && (
+                          <div className="text-[11px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 px-3 py-2 rounded-xl flex items-center gap-1.5">
+                            <AlertTriangle size={13} className="shrink-0" />
+                            <span>{proofUploadError}</span>
+                          </div>
+                        )}
+
+                        {proofAttachments.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {proofAttachments.map((att) => {
+                              const isPdf = isBase64PdfUrl(att.dataUrl) || att.mimeType === 'application/pdf';
+                              const kb = att.sizeBytes ? Math.max(1, Math.round(att.sizeBytes / 1024)) : getEstimatedKb(att.dataUrl);
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800"
+                                >
+                                  {isPdf ? (
+                                    <div className="w-12 h-12 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 flex flex-col items-center justify-center shrink-0">
+                                      <FileText size={18} />
+                                      <span className="text-[8px] font-mono font-bold mt-0.5">PDF</span>
+                                    </div>
+                                  ) : (
+                                    <img
+                                      src={att.dataUrl}
+                                      alt={att.fileName}
+                                      className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-slate-900 shrink-0"
+                                    />
+                                  )}
+
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[11px] font-semibold text-slate-900 dark:text-white truncate">
+                                      {att.fileName}
+                                    </p>
+                                    <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                      {isPdf ? 'PDF' : 'Compressed JPG'} • {kb} KB
+                                    </p>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveProofAttachment(att.id)}
+                                    aria-label={`Remove ${att.fileName}`}
+                                    title="Remove file"
+                                    className="w-7 h-7 rounded-lg bg-white dark:bg-[#111827] hover:bg-rose-50 dark:hover:bg-rose-500/20 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                                  >
+                                    <X size={14} />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="px-3 py-2 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        No document upload required — entry will save cleanly without attached files.
+                      </div>
+                    )}
                   </div>
 
                   {/* Work Type 1-tap chips (Matching Software Tab) */}
@@ -3386,18 +3844,26 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <div className="flex items-center gap-3 justify-end">
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() => setIsNewEntryOpen(false)}
-                  className="px-4 py-2.5 bg-white dark:bg-[#090D16] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-mono cursor-pointer"
+                  className="px-4 py-2.5 bg-white dark:bg-[#090D16] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-mono cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   form="frp-entry-form"
-                  className="px-6 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer flex items-center gap-2 whitespace-nowrap"
+                  disabled={isSubmitting}
+                  className="px-6 py-2.5 bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700 text-white font-extrabold rounded-xl text-xs font-mono shadow-lg shadow-[#2DD4BF]/25 hover:opacity-95 active:scale-95 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-2 whitespace-nowrap"
                 >
-                  <CheckCircle2 size={16} />
-                  <span>{editingRecordId ? 'Update & Complete Entry' : 'Save & Complete Entry'}</span>
+                  {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                  <span>
+                    {isSubmitting
+                      ? 'Saving...'
+                      : editingRecordId
+                      ? 'Update & Complete Entry'
+                      : 'Save & Complete Entry'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -3420,6 +3886,11 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
             : liveRec.shopName || liveRec.shopkeeperName || liveRec.customerName
           : liveRec.customerName;
         const showLegalSlipAction = !isDealerRec || savedConfirmation.hasLegalSlip;
+        const docProofLabel = liveRec.documentProofType || inferDocProofFromRecord(liveRec);
+        const driveDocUrls = getRecordDriveDocUrls(liveRec);
+        const localDocAttachments = getRecordLocalAttachments(liveRec);
+        const uploadedDocCount = Math.max(driveDocUrls.length, localDocAttachments.length);
+        const hasUploadedDocs = uploadedDocCount > 0;
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm">
@@ -3482,6 +3953,14 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     </span>
                   </div>
 
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 font-mono">Document Proof</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">
+                      {docProofLabel}
+                      {hasUploadedDocs ? ` (${uploadedDocCount} file${uploadedDocCount > 1 ? 's' : ''})` : ''}
+                    </span>
+                  </div>
+
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                     <span className="text-slate-500 dark:text-slate-400 font-mono">Amount</span>
                     <span className="text-base font-extrabold font-mono text-emerald-700 dark:text-emerald-400">
@@ -3541,6 +4020,17 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     >
                       <Printer size={15} />
                       <span>View / Print Legal Slip</span>
+                    </button>
+                  )}
+
+                  {hasUploadedDocs && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenUploadedDocs(liveRec)}
+                      className="w-full py-2.5 px-4 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800/70 text-blue-800 dark:text-blue-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    >
+                      <ExternalLink size={15} />
+                      <span>View Uploaded Doc</span>
                     </button>
                   )}
 
@@ -3662,10 +4152,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 </div>
               )}
 
-              {/* ATTACHED DOCUMENT / ID PROOF PHOTO (Google Drive / Local Queue Preview, Privacy-Gated) */}
+              {/* ATTACHED DOCUMENT / ID PROOF FILES (Google Drive / Local Queue Preview, Privacy-Gated) */}
               {(() => {
                 const resolvedPhoto = resolveRecordPhoto(selectedRecordForView);
-                if (!resolvedPhoto) return null;
+                const driveDocUrls = getRecordDriveDocUrls(selectedRecordForView);
+                const localAtts = getRecordLocalAttachments(selectedRecordForView);
+                if (!resolvedPhoto && driveDocUrls.length === 0 && localAtts.length === 0) return null;
                 const photoRevealKey = `docphoto_${selectedRecordForView.id}`;
                 const canSeePhoto = ROLE_PERMISSIONS[currentUserRole].canViewFullAadhaar;
                 const isPhotoVisible = canSeePhoto && isFieldRevealed(photoRevealKey);
@@ -3677,21 +4169,23 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] text-teal-700 dark:text-teal-300 font-mono uppercase font-bold flex items-center gap-1.5">
                         <ImageIcon size={13} />
-                        {isDriveHosted
-                          ? 'Google Drive ID Proof Photo (Lightweight Firestore Link)'
-                          : `Attached Document Photo (${getEstimatedKb(resolvedPhoto)} KB JPEG · Queued for Drive)`}
+                        {driveDocUrls.length > 0 || isDriveHosted
+                          ? 'Google Drive Document Proof (Lightweight Firestore Link)'
+                          : `Attached Document Proof (${Math.max(1, localAtts.length)} file${localAtts.length > 1 ? 's' : ''} · Queued for Drive)`}
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {canSeePhoto && (
                           <>
-                            <button
-                              type="button"
-                              onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
-                              className="px-2.5 py-1 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-[10px] font-mono text-slate-800 dark:text-slate-100 flex items-center gap-1 cursor-pointer"
-                            >
-                              {isPhotoVisible ? <EyeOff size={11} /> : <Eye size={11} />}
-                              <span>{isPhotoVisible ? `Hide (${photoSecLeft}s)` : 'Reveal Photo (10s)'}</span>
-                            </button>
+                            {resolvedPhoto && (
+                              <button
+                                type="button"
+                                onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
+                                className="px-2.5 py-1 bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg text-[10px] font-mono text-slate-800 dark:text-slate-100 flex items-center gap-1 cursor-pointer"
+                              >
+                                {isPhotoVisible ? <EyeOff size={11} /> : <Eye size={11} />}
+                                <span>{isPhotoVisible ? `Hide (${photoSecLeft}s)` : 'Reveal Doc (10s)'}</span>
+                              </button>
+                            )}
                             {selectedRecordForView.slipDriveUrl && (
                               <button
                                 type="button"
@@ -3702,16 +4196,22 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                 <span>Open Signed Slip</span>
                               </button>
                             )}
-                            {selectedRecordForView.docDriveUrl ? (
+                            {driveDocUrls.length > 0 || localAtts.length > 0 ? (
                               <button
                                 type="button"
-                                onClick={() => openSafeUrl(selectedRecordForView.docDriveUrl!)}
+                                onClick={() => handleOpenUploadedDocs(selectedRecordForView)}
                                 className="px-2.5 py-1 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-lg text-[10px] font-mono text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1 cursor-pointer"
                               >
                                 <ExternalLink size={11} />
-                                <span>Open ID Doc</span>
+                                <span>
+                                  {driveDocUrls.length > 1
+                                    ? `View Uploaded Docs (${driveDocUrls.length})`
+                                    : driveDocUrls.length === 1
+                                    ? 'Open ID Doc'
+                                    : `View Uploaded Doc${localAtts.length > 1 ? 's' : ''}`}
+                                </span>
                               </button>
-                            ) : (
+                            ) : resolvedPhoto ? (
                               <button
                                 type="button"
                                 onClick={() => handleDownloadDocumentPhoto(selectedRecordForView)}
@@ -3720,46 +4220,48 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                                 {isDriveHosted ? <ExternalLink size={11} /> : <Download size={11} />}
                                 <span>{isDriveHosted ? 'Open in Drive' : 'Save JPEG'}</span>
                               </button>
-                            )}
+                            ) : null}
                           </>
                         )}
                       </div>
                     </div>
 
-                    <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-black flex items-center justify-center min-h-[160px]">
-                      <img
-                        src={getDriveDisplayImageUrl(resolvedPhoto)}
-                        onError={(e) => {
-                          const fallback = getDriveFallbackImageUrl(resolvedPhoto);
-                          if (fallback && e.currentTarget.src !== fallback) {
-                            e.currentTarget.src = fallback;
-                          }
-                        }}
-                        alt="Customer Document Proof"
-                        className={`max-h-72 w-auto object-contain transition-all duration-200 ${
-                          isPhotoVisible ? 'blur-0' : 'blur-md opacity-40 scale-105 select-none pointer-events-none'
-                        }`}
-                      />
-                      {!isPhotoVisible && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 p-4 text-center">
-                          <Lock size={20} className="text-amber-700 dark:text-amber-400" />
-                          <p className="text-xs font-mono text-slate-800 dark:text-slate-100 font-semibold">
-                            {canSeePhoto
-                              ? 'Document Photo Masked for Privacy'
-                              : 'Restricted to Owner / Manager Role'}
-                          </p>
-                          {canSeePhoto && (
-                            <button
-                              type="button"
-                              onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
-                              className="px-3 py-1 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-500/35 text-amber-700 dark:text-amber-300 rounded-lg text-[11px] font-mono font-bold cursor-pointer"
-                            >
-                              Click to Reveal (10s Auto-Hide)
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                    {resolvedPhoto && (
+                      <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-black flex items-center justify-center min-h-[160px]">
+                        <img
+                          src={getDriveDisplayImageUrl(resolvedPhoto)}
+                          onError={(e) => {
+                            const fallback = getDriveFallbackImageUrl(resolvedPhoto);
+                            if (fallback && e.currentTarget.src !== fallback) {
+                              e.currentTarget.src = fallback;
+                            }
+                          }}
+                          alt="Customer Document Proof"
+                          className={`max-h-72 w-auto object-contain transition-all duration-200 ${
+                            isPhotoVisible ? 'blur-0' : 'blur-md opacity-40 scale-105 select-none pointer-events-none'
+                          }`}
+                        />
+                        {!isPhotoVisible && (
+                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 p-4 text-center">
+                            <Lock size={20} className="text-amber-700 dark:text-amber-400" />
+                            <p className="text-xs font-mono text-slate-800 dark:text-slate-100 font-semibold">
+                              {canSeePhoto
+                                ? 'Document Photo Masked for Privacy'
+                                : 'Restricted to Owner / Manager Role'}
+                            </p>
+                            {canSeePhoto && (
+                              <button
+                                type="button"
+                                onClick={() => toggleFieldReveal(photoRevealKey, 'aadhaar')}
+                                className="px-3 py-1 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-500/35 text-amber-700 dark:text-amber-300 rounded-lg text-[11px] font-mono font-bold cursor-pointer"
+                              >
+                                Click to Reveal (10s Auto-Hide)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -4379,6 +4881,114 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
         title="Scan Device IMEI Barcode"
         helperText="Scan IMEI 1 barcode from phone box or sticker."
       />
+
+      {viewingDocsModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D16]">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {viewingDocsModal.title}
+                </h3>
+                {viewingDocsModal.subtitle && (
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    {viewingDocsModal.subtitle}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingDocsModal(null)}
+                className="p-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                title="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {viewingDocsModal.driveUrls.length > 0 && (
+                <div className="space-y-2">
+                  <span className="text-[10px] font-mono uppercase font-bold text-emerald-700 dark:text-emerald-400 block">
+                    Google Drive Document Links
+                  </span>
+                  <div className="space-y-2">
+                    {viewingDocsModal.driveUrls.map((url, idx) => (
+                      <button
+                        key={url}
+                        type="button"
+                        onClick={() => openSafeUrl(url)}
+                        className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 border border-emerald-200 dark:border-emerald-700/50 text-emerald-800 dark:text-emerald-300 text-xs font-mono font-bold cursor-pointer"
+                      >
+                        <span>Open Document {idx + 1} in Google Drive</span>
+                        <ExternalLink size={14} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {viewingDocsModal.attachments.length > 0 && (
+                <div className="space-y-2.5">
+                  <span className="text-[10px] font-mono uppercase font-bold text-slate-500 dark:text-slate-400 block">
+                    Uploaded Document Files ({viewingDocsModal.attachments.length})
+                  </span>
+                  {viewingDocsModal.attachments.map((att) => {
+                    const isPdf = isBase64PdfUrl(att.dataUrl) || att.mimeType === 'application/pdf';
+                    return (
+                      <div
+                        key={att.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D16] p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {att.fileName}
+                            </p>
+                            <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                              {att.docType} • {Math.max(1, Math.round(att.sizeBytes / 1024))} KB
+                            </p>
+                          </div>
+                          <a
+                            href={att.dataUrl}
+                            download={att.fileName}
+                            className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-mono font-bold flex items-center gap-1 shrink-0"
+                          >
+                            <Download size={12} />
+                            <span>Save</span>
+                          </a>
+                        </div>
+                        {isPdf ? (
+                          <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                            <FileText size={16} className="text-rose-600 dark:text-rose-400 shrink-0" />
+                            <span>PDF document ready — tap Save or open Drive link above.</span>
+                          </div>
+                        ) : (
+                          <img
+                            src={att.dataUrl}
+                            alt={att.fileName}
+                            className="max-h-64 w-full object-contain rounded-lg bg-black border border-slate-200 dark:border-slate-800"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D16] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setViewingDocsModal(null)}
+                className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
