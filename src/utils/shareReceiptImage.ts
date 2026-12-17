@@ -403,6 +403,53 @@ export async function shareKhataReminderNativeOrWhatsApp({
 }
 
 /**
+ * Captures the rendered Receipt Template card as a crisp PNG image and shares it on WhatsApp:
+ * 1) Uses `navigator.share({ files: [receiptFile], text })` when supported with file sharing.
+ * 2) If file share is unsupported (desktop browser / restricted WebView), automatically downloads
+ *    the Receipt Template image AND opens `https://wa.me/91<mobileNumber>?text=...` with the formatted summary.
+ */
+export async function shareReceiptCardViaWhatsApp({
+  elementId,
+  fileName,
+  phone,
+  text = '',
+  title = 'Shivaji Mobile Receipt',
+  pixelRatio = 2.5,
+  backgroundColor = '#F7F5F0'
+}: ShareImageOptions): Promise<ShareImageResult> {
+  const blob = await renderElementToPngBlob({ elementId, pixelRatio, backgroundColor });
+  const safeFileName = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+
+  const nativeResult = await tryNativeFileShare(blob, safeFileName, title, text);
+  if (nativeResult === 'shared') {
+    return {
+      method: 'native-share',
+      message: 'Receipt image shared on WhatsApp!'
+    };
+  }
+  if (nativeResult === 'cancelled') {
+    return {
+      method: 'cancelled',
+      message: 'Share cancelled.'
+    };
+  }
+
+  // Fallback for desktop / browsers without navigator.share file support:
+  // Auto-download receipt PNG + copy to clipboard best-effort + open wa.me chat directly
+  await copyPngBlobToClipboard(blob).catch(() => false);
+  const downloaded = await triggerBlobDownload(blob, safeFileName);
+  const waUrl = buildWhatsAppTextUrl(phone, text);
+  openSafeUrl(waUrl);
+
+  return {
+    method: 'download-fallback',
+    message: downloaded
+      ? 'Receipt image downloaded & WhatsApp chat opened — attach the image to send!'
+      : 'WhatsApp chat opened with bill summary!'
+  };
+}
+
+/**
  * Renders a target DOM card to a crisp HD PNG file and triggers an immediate download,
  * with WebView-safe fallback to native file share if download is restricted.
  */

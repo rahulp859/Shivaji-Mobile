@@ -40,6 +40,7 @@ interface HistoryViewProps {
   shopProfile?: ShopProfile;
   brandingSettings?: ShopBrandingSettings;
   deleteTransaction: (id: string) => void;
+  deleteKhataEntry?: (id: string) => void;
   clearAllTransactions: () => void;
   addTransaction: (tx: Omit<Transaction, 'id' | 'date'>) => void;
 }
@@ -54,6 +55,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   shopProfile,
   brandingSettings,
   deleteTransaction,
+  deleteKhataEntry,
   clearAllTransactions,
   addTransaction
 }) => {
@@ -684,6 +686,26 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                               Khata Recovery • Galla In
                             </span>
                           </div>
+                          {canDelete && deleteKhataEntry && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const proceed = await confirmAction({
+                                  title: 'Delete Khata Vasooli Entry',
+                                  message: `Permanently delete this Khata payment of ${formatCurrency(entry.amount)} for "${entry.partyName}"? This will remove it from SQLite & Firestore, recalculate the party's Khata balance and Cash Galla total, and sync to Google Sheets.`,
+                                  confirmLabel: 'Delete Vasooli',
+                                  destructive: true
+                                });
+                                if (proceed) {
+                                  deleteKhataEntry(entry.id);
+                                }
+                              }}
+                              className="p-1.5 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 rounded-lg text-rose-700 dark:text-rose-400 border border-rose-500/15 hover:border-rose-500/35 transition-all cursor-pointer shrink-0"
+                              title="Delete Khata Vasooli entry & recalculate balance"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -915,19 +937,27 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
 
                           {canDelete && (
                             <button
+                              type="button"
                               onClick={async () => {
+                                const isFrpOrService =
+                                  t.id.startsWith('tx_frp_') ||
+                                  Boolean(t.frpRecordId) ||
+                                  t.productId === 'repairing_frp_service' ||
+                                  t.productId === 'repair_service';
                                 const proceed = await confirmAction({
-                                  title: 'Delete Transaction',
-                                  message: `Permanently erase this ledger log and revert active stock quantities for "${t.productName}"?`,
-                                  confirmLabel: 'Delete & Revert Stock',
+                                  title: isFrpOrService ? 'Delete Service Ledger Entry' : 'Delete Transaction',
+                                  message: isFrpOrService
+                                    ? `Permanently delete "${t.productName}" (${t.id.toUpperCase()}) from SQLite & Firebase Firestore, recalculate any linked Khata balance & Cash Galla total, and sync Khata to Google Sheets?`
+                                    : `Permanently erase "${t.productName}" (${t.id.toUpperCase()}) from SQLite & Firebase Firestore, revert active stock quantities, and recalculate Cash Galla & Khata totals?`,
+                                  confirmLabel: isFrpOrService ? 'Delete Entry' : 'Delete & Revert Stock',
                                   destructive: true
                                 });
                                 if (proceed) {
                                   deleteTransaction(t.id);
                                 }
                               }}
-                              className="p-1.5 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 rounded-lg text-rose-700 dark:text-rose-400 border border-rose-500/10 hover:border-rose-500/30 transition-all"
-                              title="Delete ledger record & restore inventory"
+                              className="p-1.5 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 rounded-lg text-rose-700 dark:text-rose-400 border border-rose-500/15 hover:border-rose-500/35 transition-all cursor-pointer shrink-0"
+                              title="Delete ledger record & sync database"
                             >
                               <Trash2 size={13} />
                             </button>

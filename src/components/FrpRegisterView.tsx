@@ -73,6 +73,7 @@ import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { TouchSignaturePad } from './TouchSignaturePad';
 import { LiveCounterCameraModal } from './LiveCounterCameraModal';
 import { LegalUndertakingSlipCard } from './LegalUndertakingSlipCard';
+import { FrpServiceReceiptCard } from './FrpServiceReceiptCard';
 import { useModalBackHandler } from '../hooks/useModalBackHandler';
 import {
   FrpLocalAssetBundle,
@@ -85,8 +86,8 @@ import {
   captureElementAsCompressedJpeg,
   downloadElementAsPng,
   isValidWhatsAppPhone,
-  shareElementAsWhatsAppImage,
-  shareElementViaSystemSheet
+  shareElementViaSystemSheet,
+  shareReceiptCardViaWhatsApp
 } from '../utils/shareReceiptImage';
 import {
   compressFrpDocumentToJpeg,
@@ -519,19 +520,44 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     [frpRecords, driveTestResult]
   );
 
-  const resolveRecordPhoto = (record: FrpRecord): string => {
+  // Strictly returns ONLY a dedicated captured/uploaded customer/dealer live photo — NEVER document proofs
+  const resolveCustomerLivePhoto = (record: FrpRecord): string => {
+    const localLive = localAssetsMap[record.id]?.livePhotoDataUrl;
+    if (localLive) return localLive;
+
+    const candidate = (record.customerPhotoUrl || '').trim();
+    if (!candidate) return '';
+
+    const localDoc = (localAssetsMap[record.id]?.docPhotoDataUrl || '').trim();
+    const localAttUrls = (localAssetsMap[record.id]?.attachments || [])
+      .map((att) => (att.dataUrl || '').trim())
+      .filter(Boolean);
+    const docUrls = [
+      localDoc,
+      ...localAttUrls,
+      (record.docDriveUrl || '').trim(),
+      ...((record.docDriveUrls || []).map((u) => (u || '').trim())),
+      (record.slipDriveUrl || '').trim(),
+      (record.fileUrl || '').trim()
+    ].filter(Boolean);
+
+    if (docUrls.includes(candidate)) {
+      return '';
+    }
+    return candidate;
+  };
+
+  // Returns document proof preview ONLY for Verification Dossier & doc badges
+  const resolveRecordDocPreview = (record: FrpRecord): string => {
     const firstAttachmentImage = localAssetsMap[record.id]?.attachments?.find((att) =>
       isBase64ImageUrl(att.dataUrl)
     )?.dataUrl;
     return (
-      localAssetsMap[record.id]?.livePhotoDataUrl ||
       localAssetsMap[record.id]?.docPhotoDataUrl ||
       firstAttachmentImage ||
       record.docDriveUrl ||
       record.docDriveUrls?.[0] ||
-      record.fileUrl ||
-      record.slipDriveUrl ||
-      record.customerPhotoUrl ||
+      (record.fileUrl && record.fileUrl !== record.slipDriveUrl ? record.fileUrl : '') ||
       pendingFrpPreviews[record.id] ||
       ''
     );
@@ -601,12 +627,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
           }
         }
       } catch (err: any) {
-        // Fallback: always sync the FRP entry row (+ any attached ID doc / live photo) to Google Sheet even if DOM slip capture fails
-        const fallbackDoc =
-          attachedDocBase64 ||
-          (isBase64ImageUrl(pendingSlipAutoUpload.livePhotoUrl)
-            ? pendingSlipAutoUpload.livePhotoUrl
-            : undefined);
+        // Fallback: always sync the FRP entry row (+ any attached ID doc) to Google Sheet even if DOM slip capture fails
+        const fallbackDoc = attachedDocBase64 || undefined;
         if (!cancelled) {
           console.error('Legal slip auto-upload fallback triggered:', err);
           await uploadFrpSlipToDrive(
@@ -727,8 +749,9 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Print Slip Mode: 'safe_masked' or 'full_audit'
+  // Print Slip / Receipt Template Mode
   const [printSlipMode, setPrintSlipMode] = useState<'safe_masked' | 'full_audit'>('full_audit');
+  const [printTemplateKind, setPrintTemplateKind] = useState<'receipt' | 'legal_slip'>('legal_slip');
   const [printAllMasked, setPrintAllMasked] = useState<boolean>(true);
 
   // Status & Feedback States
@@ -740,6 +763,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     record: FrpRecord;
     hasLegalSlip: boolean;
   } | null>(null);
+  const [whatsAppSharingId, setWhatsAppSharingId] = useState<string | null>(null);
+  const [ledgerShareRecord, setLedgerShareRecord] = useState<FrpRecord | null>(null);
 
   // Form State
   const generateFreshFrpTokenNo = () =>
@@ -778,6 +803,10 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const slipPreviewCardWrapRef = useRef<HTMLDivElement | null>(null);
   const [slipPreviewScale, setSlipPreviewScale] = useState(0.5);
   const [slipPreviewHeight, setSlipPreviewHeight] = useState(560);
+  const confirmedReceiptContainerRef = useRef<HTMLDivElement | null>(null);
+  const confirmedReceiptWrapRef = useRef<HTMLDivElement | null>(null);
+  const [confirmedReceiptScale, setConfirmedReceiptScale] = useState(0.55);
+  const [confirmedReceiptHeight, setConfirmedReceiptHeight] = useState(420);
 
   const defaultVerifierName = (activeUserName || brandingSettings?.authorizedSignatureName || 'Rahul (Owner)').trim();
 
@@ -888,7 +917,37 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       window.removeEventListener('resize', measure);
       ro?.disconnect();
     };
-  }, [selectedRecordForPrint, printSlipMode]);
+  }, [selectedRecordForPrint, printSlipMode, printTemplateKind]);
+
+  // Dynamically measure Receipt Template preview inside Post-Save Confirmation Modal
+  useEffect(() => {
+    if (!savedConfirmation) return;
+    const measure = () => {
+      const containerW = confirmedReceiptContainerRef.current?.clientWidth || 340;
+      const availableW = Math.max(220, containerW - 12);
+      const nextScale = Math.min(1, Math.max(0.32, availableW / 720));
+      setConfirmedReceiptScale(nextScale);
+      const rawH = confirmedReceiptWrapRef.current?.scrollHeight || 720;
+      setConfirmedReceiptHeight(Math.ceil(rawH * nextScale));
+    };
+    measure();
+    const t1 = window.setTimeout(measure, 100);
+    const t2 = window.setTimeout(measure, 350);
+    window.addEventListener('resize', measure);
+    const ro =
+      typeof ResizeObserver !== 'undefined' && confirmedReceiptContainerRef.current
+        ? new ResizeObserver(measure)
+        : null;
+    if (ro && confirmedReceiptContainerRef.current) {
+      ro.observe(confirmedReceiptContainerRef.current);
+    }
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, [savedConfirmation]);
 
   const handleOpenCamera = async () => {
     setPhotoError(null);
@@ -941,10 +1000,9 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     try {
       setPhotoProcessing(true);
       const jpegDataUrl = compressSourceToJpeg(video, video.videoWidth, video.videoHeight);
-      setDocPhotoDataUrl(jpegDataUrl);
       setFormData((prev) => ({
         ...prev,
-        customerPhotoUrl: prev.customerPhotoUrl || jpegDataUrl
+        customerPhotoUrl: jpegDataUrl
       }));
       stopCameraStream();
       setIsCameraOpen(false);
@@ -1003,10 +1061,10 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       img.onload = () => {
         try {
           const compressed = compressSourceToJpeg(img, img.naturalWidth, img.naturalHeight);
-          setDocPhotoDataUrl(compressed);
+          // Section 4 Photo Upload is strictly for dedicated Customer/Dealer Photo — never mix with docPhotoDataUrl
           setFormData((prev) => ({
             ...prev,
-            customerPhotoUrl: prev.customerPhotoUrl || compressed
+            customerPhotoUrl: compressed
           }));
         } catch {
           setPhotoError('⚠️ Could not process image. Please try another JPEG photo.');
@@ -1159,7 +1217,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   };
 
   const handleDownloadDocumentPhoto = (record: FrpRecord) => {
-    const photoSrc = resolveRecordPhoto(record);
+    const photoSrc = resolveRecordDocPreview(record);
     if (!photoSrc) return;
     if (!ROLE_PERMISSIONS[currentUserRole].canViewFullAadhaar) {
       setStatusMessage('⚠️ Only Owner / Manager can download customer ID document photos.');
@@ -1394,7 +1452,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     setPhotoError(null);
     setProofUploadError(null);
     setEditingRecordId(record.id);
-    const existingPhoto = resolveRecordPhoto(record);
+    const existingLivePhoto = resolveCustomerLivePhoto(record);
     const existingDocPhoto = resolveRecordDocPhoto(record);
     const existingSig = resolveRecordSignature(record);
     const inferredDocProof = inferDocProofFromRecord(record);
@@ -1403,7 +1461,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     setDocPhotoDataUrl(existingDocPhoto);
     setProofAttachments(inferredDocProof === 'No' ? [] : existingAttachments);
     setIncludeLegalSlip(
-      Boolean(existingPhoto || existingSig || record.customerType === 'direct_customer')
+      Boolean(existingLivePhoto || existingSig || record.customerType === 'direct_customer')
     );
 
     const hasDistinctCustomerDetails =
@@ -1433,7 +1491,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       customerAddress: record.customerAddress || '',
       idProofType: resolvedIdProofType,
       idProofNumber: record.idProofNumber || record.customerAadhar || '',
-      customerPhotoUrl: resolveRecordPhoto(record),
+      customerPhotoUrl: existingLivePhoto,
       shopName: record.shopName || '',
       shopkeeperName: record.shopkeeperName || '',
       shopkeeperMobile: record.shopkeeperMobile || '',
@@ -1800,7 +1858,23 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     return lines.join('\n');
   };
 
-  const handleSendConfirmedBillWhatsApp = async (record: FrpRecord) => {
+  const buildReceiptPngFileName = (record: FrpRecord) => {
+    const safeName = (
+      record.customerType === 'other_shop'
+        ? record.shopName || record.shopkeeperName || record.customerName || 'Dealer'
+        : record.customerName || 'Customer'
+    )
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 28);
+    return `Shivaji_Receipt_${record.tokenNo}_${safeName || 'Bill'}.png`;
+  };
+
+  const handleSendConfirmedBillWhatsApp = async (
+    record: FrpRecord,
+    elementId: string = 'shivaji-frp-confirmed-receipt-export'
+  ) => {
+    if (whatsAppSharingId) return;
     let targetPhone =
       record.customerType === 'other_shop'
         ? record.shopkeeperMobile || record.customerMobile
@@ -1809,7 +1883,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     if (!isValidWhatsAppPhone(targetPhone)) {
       const entered = await promptPhoneNumber({
         title: record.customerType === 'other_shop' ? 'Enter Dealer WhatsApp Number' : 'Enter Customer WhatsApp Number',
-        message: 'Enter a valid 10-digit mobile number to send the Shivaji Mobile bill directly on WhatsApp.',
+        message: 'Enter a valid 10-digit mobile number to share the Shivaji Mobile Receipt image on WhatsApp.',
         initialValue: targetPhone,
         confirmLabel: 'Send Bill on WhatsApp'
       });
@@ -1817,12 +1891,89 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       targetPhone = entered;
     }
 
-    const digits = targetPhone.replace(/\D/g, '');
-    const waPhone = digits.length === 10 ? `91${digits}` : digits.startsWith('91') && digits.length === 12 ? digits : `91${digits.slice(-10)}`;
-    const dealerBalance = getDealerPendingLedgerBalance(record);
-    const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
-    const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
-    openSafeUrl(waUrl);
+    setWhatsAppSharingId(record.id);
+    try {
+      const dealerBalance = getDealerPendingLedgerBalance(record);
+      const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
+      const result = await shareReceiptCardViaWhatsApp({
+        elementId,
+        fileName: buildReceiptPngFileName(record),
+        phone: targetPhone,
+        text: msg,
+        title: `Shivaji Mobile Receipt - ${record.tokenNo}`,
+        pixelRatio: 2.5,
+        backgroundColor: '#F7F5F0'
+      });
+      if (result.method !== 'cancelled') {
+        notify(result.message, 'success');
+      }
+    } catch (err: any) {
+      // Fallback to text WhatsApp link if image capture fails unexpectedly
+      const dealerBalance = getDealerPendingLedgerBalance(record);
+      const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
+      const digits = targetPhone.replace(/\D/g, '');
+      const waPhone =
+        digits.length === 10
+          ? `91${digits}`
+          : digits.startsWith('91') && digits.length === 12
+          ? digits
+          : `91${digits.slice(-10)}`;
+      openSafeUrl(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`);
+      notify(err?.message || 'Opened WhatsApp chat with bill details.', 'info');
+    } finally {
+      setWhatsAppSharingId(null);
+    }
+  };
+
+  const handleShareLedgerRecordWhatsApp = async (record: FrpRecord) => {
+    if (whatsAppSharingId) return;
+    let targetPhone =
+      record.customerType === 'other_shop'
+        ? record.shopkeeperMobile || record.customerMobile
+        : record.customerMobile;
+
+    if (!isValidWhatsAppPhone(targetPhone)) {
+      const entered = await promptPhoneNumber({
+        title: record.customerType === 'other_shop' ? 'Enter Dealer WhatsApp Number' : 'Enter Customer WhatsApp Number',
+        message: 'Enter a valid 10-digit mobile number to share the Shivaji Mobile Receipt image on WhatsApp.',
+        initialValue: targetPhone,
+        confirmLabel: 'Send Bill on WhatsApp'
+      });
+      if (!entered) return;
+      targetPhone = entered;
+    }
+
+    setWhatsAppSharingId(record.id);
+    setLedgerShareRecord(record);
+    try {
+      // Allow off-screen FrpServiceReceiptCard to mount cleanly before html-to-image capture
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
+      const dealerBalance = getDealerPendingLedgerBalance(record);
+      const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
+      const result = await shareReceiptCardViaWhatsApp({
+        elementId: 'shivaji-frp-ledger-receipt-export',
+        fileName: buildReceiptPngFileName(record),
+        phone: targetPhone,
+        text: msg,
+        title: `Shivaji Mobile Receipt - ${record.tokenNo}`,
+        pixelRatio: 2.5,
+        backgroundColor: '#F7F5F0'
+      });
+      if (result.method !== 'cancelled') {
+        notify(result.message, 'success');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Could not capture receipt image for WhatsApp.', 'error');
+    } finally {
+      setLedgerShareRecord(null);
+      setWhatsAppSharingId(null);
+    }
+  };
+
+  const openRecordPrintOrReceiptModal = (record: FrpRecord) => {
+    setPrintSlipMode('full_audit');
+    setPrintTemplateKind(record.customerType === 'other_shop' ? 'receipt' : 'legal_slip');
+    setSelectedRecordForPrint(record);
   };
 
   const buildSlipFileName = (record: FrpRecord) => {
@@ -1830,11 +1981,15 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       .replace(/[^a-zA-Z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 28);
-    return `Shivaji_Undertaking_${record.tokenNo}_${safeName || 'Slip'}.png`;
+    return printTemplateKind === 'receipt'
+      ? `Shivaji_Receipt_${record.tokenNo}_${safeName || 'Bill'}.png`
+      : `Shivaji_Undertaking_${record.tokenNo}_${safeName || 'Slip'}.png`;
   };
 
   const buildSlipSummaryText = (record: FrpRecord) =>
-    `SHIVAJI MOBILE — Undertaking & Service Slip\nJob ID: ${record.tokenNo}\nDevice: ${record.mobileBrand} ${record.modelName}\nWork: ${record.workType}\nCharge: ₹${record.charge} (${record.paymentMode})\nThank you for visiting Shivaji Mobile, Bagdona!`;
+    printTemplateKind === 'receipt'
+      ? buildFrpWhatsAppBillMessage(record, getDealerPendingLedgerBalance(record))
+      : `SHIVAJI MOBILE — Undertaking & Service Slip\nJob ID: ${record.tokenNo}\nDevice: ${record.mobileBrand} ${record.modelName}\nWork: ${record.workType}\nCharge: ₹${record.charge} (${record.paymentMode})\nThank you for visiting Shivaji Mobile, Bagdona!`;
 
   const handleShareSlipWhatsApp = async (record: FrpRecord) => {
     if (slipActionBusy) return;
@@ -1845,10 +2000,10 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
     if (!isValidWhatsAppPhone(targetPhone)) {
       const entered = await promptPhoneNumber({
-        title: 'Enter Customer WhatsApp Number',
-        message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
+        title: record.customerType === 'other_shop' ? 'Enter Dealer WhatsApp Number' : 'Enter Customer WhatsApp Number',
+        message: 'Enter a valid 10-digit mobile number to share the Shivaji Mobile receipt/slip image on WhatsApp.',
         initialValue: targetPhone,
-        confirmLabel: 'Copy Slip & Open WhatsApp'
+        confirmLabel: 'Send Bill on WhatsApp'
       });
       if (!entered) return;
       targetPhone = entered;
@@ -1856,20 +2011,20 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
 
     setSlipActionBusy('whatsapp');
     try {
-      const result = await shareElementAsWhatsAppImage({
+      const result = await shareReceiptCardViaWhatsApp({
         elementId: 'shivaji-legal-slip-export',
         fileName: buildSlipFileName(record),
         phone: targetPhone,
         text: buildSlipSummaryText(record),
-        title: `Shivaji Mobile Undertaking Slip - ${record.tokenNo}`,
-        pixelRatio: 3,
+        title: `Shivaji Mobile ${printTemplateKind === 'receipt' ? 'Receipt' : 'Undertaking Slip'} - ${record.tokenNo}`,
+        pixelRatio: 2.5,
         backgroundColor: '#F7F5F0'
       });
       if (result.method !== 'cancelled') {
         notify(result.message, 'success');
       }
     } catch (err: any) {
-      notify(err?.message || 'Could not share undertaking slip image.', 'error');
+      notify(err?.message || 'Could not share receipt image.', 'error');
     } finally {
       setSlipActionBusy(null);
     }
@@ -2681,7 +2836,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         </span>
 
                         {/* Attached Document Photo Badge */}
-                        {(resolveRecordPhoto(record) || getRecordLocalAttachments(record).length > 0) && (
+                        {(resolveRecordDocPreview(record) || getRecordLocalAttachments(record).length > 0) && (
                           <span className="text-[9px] font-mono px-2 py-0.5 rounded border bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200 dark:border-cyan-500/35 text-cyan-700 dark:text-cyan-300 flex items-center gap-1">
                             <ImageIcon size={10} />
                             <span>
@@ -2877,7 +3032,25 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {/* 1-Click Send Receipt Image on WhatsApp */}
+                      <button
+                        type="button"
+                        disabled={whatsAppSharingId !== null}
+                        onClick={() => handleShareLedgerRecordWhatsApp(record)}
+                        className="flex items-center gap-1 px-2.5 py-2 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-xs disabled:opacity-60"
+                        title="Send Receipt Template Image on WhatsApp"
+                      >
+                        {whatsAppSharingId === record.id ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <MessageCircle size={14} />
+                        )}
+                        <span className="hidden sm:inline">
+                          {whatsAppSharingId === record.id ? 'Preparing...' : 'Send Bill'}
+                        </span>
+                      </button>
+
                       {/* Copy WhatsApp / Police Text */}
                       <button
                         onClick={() => copyPoliceText(record)}
@@ -2900,14 +3073,20 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         <Eye size={14} />
                       </button>
 
-                      {/* Branded Legal Undertaking & Service Slip (HD PNG / WhatsApp / Print) */}
+                      {/* Branded Receipt / Legal Undertaking Slip (HD PNG / WhatsApp / Print) */}
                       <button
-                        onClick={() => setSelectedRecordForPrint(record)}
+                        onClick={() => openRecordPrintOrReceiptModal(record)}
                         className="flex items-center gap-1 px-3 py-2 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 rounded-xl text-teal-700 dark:text-teal-300 text-xs font-mono font-bold transition-all cursor-pointer whitespace-nowrap"
-                        title="View / Share Legal Undertaking Slip (WhatsApp / PNG / Print)"
+                        title={
+                          record.customerType === 'other_shop'
+                            ? 'View / Share Dealer Receipt Template'
+                            : 'View / Share Legal Undertaking Slip (WhatsApp / PNG / Print)'
+                        }
                       >
                         <FileText size={14} />
-                        <span className="hidden sm:inline">View / Share Legal Slip</span>
+                        <span className="hidden sm:inline">
+                          {record.customerType === 'other_shop' ? 'Receipt' : 'Legal Slip'}
+                        </span>
                       </button>
 
                       {/* Edit Record */}
@@ -2921,8 +3100,8 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         </button>
                       )}
 
-                      {/* Delete Record (Admin Only) */}
-                      {ROLE_PERMISSIONS[currentUserRole].canDeleteFrp && (
+                      {/* Delete Record (Owner / Permitted Role) */}
+                      {(isAdmin || ROLE_PERMISSIONS[currentUserRole].canDeleteFrp) && (
                         <button
                           onClick={() => setRecordToDelete(record)}
                           className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-slate-200 dark:border-slate-800 hover:border-rose-500/50 rounded-xl text-slate-500 dark:text-slate-400 hover:text-rose-400 transition-all cursor-pointer"
@@ -3872,34 +4051,29 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: INSTANT POST-SAVE WHATSAPP & LEGAL SLIP CONFIRMATION POPUP */}
+      {/* MODAL: INSTANT POST-SAVE RECEIPT TEMPLATE & WHATSAPP CONFIRMATION POPUP */}
       {/* ========================================================================= */}
       {savedConfirmation && (() => {
         const liveRec =
           frpRecords.find((r) => r.id === savedConfirmation.record.id) || savedConfirmation.record;
         const isDealerRec = liveRec.customerType === 'other_shop';
-        const isPendingUdhaar = liveRec.paymentMode === 'Pending';
         const dealerBalance = getDealerPendingLedgerBalance(liveRec);
-        const partyDisplayName = isDealerRec
-          ? liveRec.shopName && liveRec.shopkeeperName && liveRec.shopName.toLowerCase() !== liveRec.shopkeeperName.toLowerCase()
-            ? `${liveRec.shopName} (${liveRec.shopkeeperName})`
-            : liveRec.shopName || liveRec.shopkeeperName || liveRec.customerName
-          : liveRec.customerName;
         const showLegalSlipAction = !isDealerRec || savedConfirmation.hasLegalSlip;
         const docProofLabel = liveRec.documentProofType || inferDocProofFromRecord(liveRec);
         const driveDocUrls = getRecordDriveDocUrls(liveRec);
         const localDocAttachments = getRecordLocalAttachments(liveRec);
         const uploadedDocCount = Math.max(driveDocUrls.length, localDocAttachments.length);
         const hasUploadedDocs = uploadedDocCount > 0;
+        const dedicatedCustomerPhoto = resolveCustomerLivePhoto(liveRec);
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm">
-            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl max-w-md w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-sm">
+            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl max-w-xl w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
               {/* Green Confirmation Header */}
-              <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-4 text-white flex items-start justify-between gap-3">
+              <div className="flex-shrink-0 bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-3.5 text-white flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0 mt-0.5">
-                    <CheckCircle2 size={22} className="text-white" />
+                  <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center shrink-0 mt-0.5">
+                    <CheckCircle2 size={20} className="text-white" />
                   </div>
                   <div>
                     <h3 className="text-sm sm:text-base font-bold leading-snug">
@@ -3920,106 +4094,77 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 </button>
               </div>
 
-              {/* Summary Body */}
-              <div className="p-5 space-y-4">
-                <div className="bg-slate-50 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">
-                      {isDealerRec ? 'Dealer / Shop' : 'Customer'}
-                    </span>
-                    <span className="font-bold text-slate-900 dark:text-white text-right truncate max-w-[220px]">
-                      {partyDisplayName}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">Mobile Model</span>
-                    <span className="font-bold text-slate-900 dark:text-white text-right">
-                      {liveRec.mobileBrand} {liveRec.modelName}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">IMEI</span>
-                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 text-right">
-                      {liveRec.imei1}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">Service</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">
-                      {liveRec.workType || 'FRP / Software Unlock'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">Document Proof</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">
-                      {docProofLabel}
-                      {hasUploadedDocs ? ` (${uploadedDocCount} file${uploadedDocCount > 1 ? 's' : ''})` : ''}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">Amount</span>
-                    <span className="text-base font-extrabold font-mono text-emerald-700 dark:text-emerald-400">
-                      ₹{Number(liveRec.charge || 0).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400 font-mono">Payment Status</span>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                        isPendingUdhaar
-                          ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/60'
-                          : 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/60'
-                      }`}
-                    >
-                      {isPendingUdhaar ? 'Udhaar (Pending)' : `Paid (${liveRec.paymentMode || 'Cash'})`}
-                    </span>
-                  </div>
-
-                  {isDealerRec && dealerBalance !== null && (
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                      <span className="text-slate-500 dark:text-slate-400 font-mono">Dealer Ledger Balance</span>
-                      <span
-                        className={`font-bold font-mono ${
-                          dealerBalance > 0
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
-                      >
-                        {dealerBalance > 0 ? `₹${dealerBalance.toLocaleString('en-IN')} Due` : '₹0 (Clear)'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Primary & Secondary Action Buttons */}
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSendConfirmedBillWhatsApp(liveRec)}
-                    className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#1ebe5d] active:scale-[0.99] text-white font-extrabold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+              {/* Scrollable Visual Receipt Template Preview */}
+              <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3.5">
+                <div
+                  ref={confirmedReceiptContainerRef}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F7F5F0] p-1.5 sm:p-2 flex justify-center overflow-hidden"
+                >
+                  <div
+                    style={{
+                      width: `${Math.round(720 * confirmedReceiptScale)}px`,
+                      height: `${confirmedReceiptHeight}px`,
+                      position: 'relative',
+                      overflow: 'hidden',
+                      flexShrink: 0
+                    }}
                   >
-                    <MessageCircle size={18} />
-                    <span>Send Bill on WhatsApp</span>
-                  </button>
+                    <div
+                      ref={confirmedReceiptWrapRef}
+                      style={{
+                        width: '720px',
+                        transform: `scale(${confirmedReceiptScale})`,
+                        transformOrigin: 'top left'
+                      }}
+                    >
+                      <FrpServiceReceiptCard
+                        id="shivaji-frp-confirmed-receipt-preview"
+                        record={liveRec}
+                        livePhotoUrl={dedicatedCustomerPhoto}
+                        documentProofLabel={docProofLabel}
+                        dealerLedgerBalance={dealerBalance}
+                        shopProfile={shopProfile}
+                        brandingSettings={brandingSettings}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
 
+              {/* Bottom Action Bar */}
+              <div className="flex-shrink-0 px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D16] space-y-2">
+                <button
+                  type="button"
+                  disabled={whatsAppSharingId !== null}
+                  onClick={() => handleSendConfirmedBillWhatsApp(liveRec, 'shivaji-frp-confirmed-receipt-export')}
+                  className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#1ebe5d] active:scale-[0.99] text-white font-extrabold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {whatsAppSharingId === liveRec.id ? (
+                    <Loader2 size={18} className="animate-spin" />
+                  ) : (
+                    <MessageCircle size={18} />
+                  )}
+                  <span>
+                    {whatsAppSharingId === liveRec.id
+                      ? 'Preparing Receipt Image...'
+                      : 'Send Bill on WhatsApp'}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {showLegalSlipAction && (
                     <button
                       type="button"
                       onClick={() => {
                         setSavedConfirmation(null);
                         setPrintSlipMode('full_audit');
+                        setPrintTemplateKind(isDealerRec ? 'receipt' : 'legal_slip');
                         setSelectedRecordForPrint(liveRec);
                       }}
-                      className="w-full py-2.5 px-4 bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-100 dark:hover:bg-teal-900/50 border border-teal-200 dark:border-teal-800/70 text-teal-800 dark:text-teal-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                      className="py-2 px-3 bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-100 dark:hover:bg-teal-900/50 border border-teal-200 dark:border-teal-800/70 text-teal-800 dark:text-teal-300 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                     >
-                      <Printer size={15} />
-                      <span>View / Print Legal Slip</span>
+                      <Printer size={14} />
+                      <span>{isDealerRec ? 'View / Print Slip' : 'View / Print Legal Slip'}</span>
                     </button>
                   )}
 
@@ -4027,9 +4172,9 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     <button
                       type="button"
                       onClick={() => handleOpenUploadedDocs(liveRec)}
-                      className="w-full py-2.5 px-4 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800/70 text-blue-800 dark:text-blue-300 font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                      className="py-2 px-3 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800/70 text-blue-800 dark:text-blue-300 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                     >
-                      <ExternalLink size={15} />
+                      <ExternalLink size={14} />
                       <span>View Uploaded Doc</span>
                     </button>
                   )}
@@ -4037,13 +4182,27 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   <button
                     type="button"
                     onClick={() => setSavedConfirmation(null)}
-                    className="w-full py-2.5 px-4 bg-slate-100 dark:bg-[#090D16] hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs transition-all cursor-pointer"
+                    className={`py-2 px-3 bg-white dark:bg-[#111827] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs transition-all cursor-pointer ${
+                      !showLegalSlipAction && !hasUploadedDocs ? 'sm:col-span-3' : ''
+                    }`}
                   >
                     Done
                   </button>
                 </div>
               </div>
             </div>
+
+            {/* Off-screen Full-Resolution 720px Receipt Card for crisp PNG WhatsApp Share */}
+            <FrpServiceReceiptCard
+              id="shivaji-frp-confirmed-receipt-export"
+              record={liveRec}
+              livePhotoUrl={dedicatedCustomerPhoto}
+              documentProofLabel={docProofLabel}
+              dealerLedgerBalance={dealerBalance}
+              shopProfile={shopProfile}
+              brandingSettings={brandingSettings}
+              offscreen
+            />
           </div>
         );
       })()}
@@ -4154,7 +4313,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
               {/* ATTACHED DOCUMENT / ID PROOF FILES (Google Drive / Local Queue Preview, Privacy-Gated) */}
               {(() => {
-                const resolvedPhoto = resolveRecordPhoto(selectedRecordForView);
+                const resolvedPhoto = resolveRecordDocPreview(selectedRecordForView);
                 const driveDocUrls = getRecordDriveDocUrls(selectedRecordForView);
                 const localAtts = getRecordLocalAttachments(selectedRecordForView);
                 if (!resolvedPhoto && driveDocUrls.length === 0 && localAtts.length === 0) return null;
@@ -4289,11 +4448,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   onClick={() => {
                     const r = selectedRecordForView;
                     setSelectedRecordForView(null);
-                    setSelectedRecordForPrint(r);
+                    openRecordPrintOrReceiptModal(r);
                   }}
                   className="px-4 py-2 bg-teal-600 text-white font-bold rounded-xl font-mono text-xs cursor-pointer flex items-center gap-1.5"
                 >
-                  <Printer size={13} /> <span>Print Undertaking Slip</span>
+                  <Printer size={13} />{' '}
+                  <span>{selectedRecordForView.customerType === 'other_shop' ? 'View Receipt / Slip' : 'Print Undertaking Slip'}</span>
                 </button>
               </div>
             </div>
@@ -4306,10 +4466,12 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
       {/* ========================================================================= */}
       {selectedRecordForPrint && (() => {
         const slipRecord = selectedRecordForPrint;
-        const slipPhoto = resolveRecordPhoto(slipRecord);
+        const slipPhoto = resolveCustomerLivePhoto(slipRecord);
         const slipSignature = resolveRecordSignature(slipRecord);
         const proofSummary = getProofSummary(slipRecord, printSlipMode === 'safe_masked');
         const ownershipLabel = `${proofSummary.ownershipProofName} — ${proofSummary.ownershipStatus}`;
+        const docProofLabel = slipRecord.documentProofType || inferDocProofFromRecord(slipRecord);
+        const dealerBalance = getDealerPendingLedgerBalance(slipRecord);
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md">
@@ -4318,34 +4480,63 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <div className="flex-shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D16] print:hidden">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-100 truncate">
-                    Legal Undertaking Slip: {slipRecord.tokenNo}
+                    {printTemplateKind === 'receipt' ? 'Service Receipt:' : 'Legal Undertaking Slip:'}{' '}
+                    {slipRecord.tokenNo}
                   </span>
 
-                  {/* Masked vs Full Audit Copy Switch */}
+                  {/* Template Switch: Clean Receipt vs Legal Undertaking Slip */}
                   <div className="flex bg-slate-200 dark:bg-slate-800 p-0.5 rounded-lg text-[10.5px] font-mono">
                     <button
                       type="button"
-                      onClick={() => setPrintSlipMode('safe_masked')}
+                      onClick={() => setPrintTemplateKind('receipt')}
                       className={`px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                        printSlipMode === 'safe_masked'
+                        printTemplateKind === 'receipt'
                           ? 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white font-bold shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      Masked (Customer)
+                      Receipt Template
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPrintSlipMode('full_audit')}
+                      onClick={() => setPrintTemplateKind('legal_slip')}
                       className={`px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                        printSlipMode === 'full_audit'
+                        printTemplateKind === 'legal_slip'
                           ? 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white font-bold shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      Full (Police / Audit)
+                      Legal Slip
                     </button>
                   </div>
+
+                  {/* Masked vs Full Audit Copy Switch (only shown on Legal Slip) */}
+                  {printTemplateKind === 'legal_slip' && (
+                    <div className="flex bg-slate-200 dark:bg-slate-800 p-0.5 rounded-lg text-[10.5px] font-mono">
+                      <button
+                        type="button"
+                        onClick={() => setPrintSlipMode('safe_masked')}
+                        className={`px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                          printSlipMode === 'safe_masked'
+                            ? 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white font-bold shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        Masked (Customer)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPrintSlipMode('full_audit')}
+                        className={`px-2 sm:px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                          printSlipMode === 'full_audit'
+                            ? 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white font-bold shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        Full (Police / Audit)
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -4358,7 +4549,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 </button>
               </div>
 
-              {/* Scrollable Branded Slip Preview Canvas (Responsive auto-fit for 360px phones & desktops) */}
+              {/* Scrollable Branded Preview Canvas (Responsive auto-fit for 360px phones & desktops) */}
               <div
                 id="printable-service-slip"
                 ref={slipPreviewContainerRef}
@@ -4381,15 +4572,27 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       transformOrigin: 'top left'
                     }}
                   >
-                    <LegalUndertakingSlipCard
-                      id="shivaji-legal-slip-preview"
-                      record={slipRecord}
-                      livePhotoUrl={slipPhoto}
-                      signatureDataUrl={slipSignature}
-                      masked={printSlipMode === 'safe_masked'}
-                      brandingSettings={brandingSettings}
-                      ownershipProofLabel={ownershipLabel}
-                    />
+                    {printTemplateKind === 'receipt' ? (
+                      <FrpServiceReceiptCard
+                        id="shivaji-legal-slip-preview"
+                        record={slipRecord}
+                        livePhotoUrl={slipPhoto}
+                        documentProofLabel={docProofLabel}
+                        dealerLedgerBalance={dealerBalance}
+                        shopProfile={shopProfile}
+                        brandingSettings={brandingSettings}
+                      />
+                    ) : (
+                      <LegalUndertakingSlipCard
+                        id="shivaji-legal-slip-preview"
+                        record={slipRecord}
+                        livePhotoUrl={slipPhoto}
+                        signatureDataUrl={slipSignature}
+                        masked={printSlipMode === 'safe_masked'}
+                        brandingSettings={brandingSettings}
+                        ownershipProofLabel={ownershipLabel}
+                      />
+                    )}
                   </div>
                 </div>
               </div>
@@ -4401,14 +4604,14 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     type="button"
                     disabled={slipActionBusy !== null}
                     onClick={() => handleShareSlipWhatsApp(slipRecord)}
-                    className="flex-1 sm:flex-none min-h-[42px] px-4 py-2 bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-sm"
+                    className="flex-1 sm:flex-none min-h-[42px] px-4 py-2 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-sm"
                   >
                     {slipActionBusy === 'whatsapp' ? (
                       <Loader2 size={15} className="animate-spin" />
                     ) : (
                       <MessageCircle size={15} />
                     )}
-                    <span>{slipActionBusy === 'whatsapp' ? 'Preparing...' : 'Send on WhatsApp'}</span>
+                    <span>{slipActionBusy === 'whatsapp' ? 'Preparing...' : 'Send Bill on WhatsApp'}</span>
                   </button>
 
                   <button
@@ -4447,7 +4650,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                       disabled={slipActionBusy !== null}
                       onClick={() => handleManualUploadSlipToDrive(slipRecord)}
                       className="min-h-[42px] px-3.5 py-2 bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                      title="Upload this branded Legal Undertaking Slip to Google Drive & log in FRP Sheet"
+                      title="Upload this branded slip/receipt to Google Drive & log in FRP Sheet"
                     >
                       {slipActionBusy === 'drive' ? (
                         <Loader2 size={14} className="animate-spin" />
@@ -4465,22 +4668,35 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                   className="min-h-[42px] px-4 py-2 bg-slate-900 dark:bg-slate-800 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Printer size={14} />
-                  <span>Print Slip</span>
+                  <span>Print</span>
                 </button>
               </div>
             </div>
 
-            {/* Off-screen Full-Resolution 720px Legal Undertaking Slip for crisp 3x PNG Export & WhatsApp Share */}
-            <LegalUndertakingSlipCard
-              id="shivaji-legal-slip-export"
-              record={slipRecord}
-              livePhotoUrl={slipPhoto}
-              signatureDataUrl={slipSignature}
-              masked={printSlipMode === 'safe_masked'}
-              brandingSettings={brandingSettings}
-              ownershipProofLabel={ownershipLabel}
-              offscreen
-            />
+            {/* Off-screen Full-Resolution 720px Template for crisp PNG Export & WhatsApp Share */}
+            {printTemplateKind === 'receipt' ? (
+              <FrpServiceReceiptCard
+                id="shivaji-legal-slip-export"
+                record={slipRecord}
+                livePhotoUrl={slipPhoto}
+                documentProofLabel={docProofLabel}
+                dealerLedgerBalance={dealerBalance}
+                shopProfile={shopProfile}
+                brandingSettings={brandingSettings}
+                offscreen
+              />
+            ) : (
+              <LegalUndertakingSlipCard
+                id="shivaji-legal-slip-export"
+                record={slipRecord}
+                livePhotoUrl={slipPhoto}
+                signatureDataUrl={slipSignature}
+                masked={printSlipMode === 'safe_masked'}
+                brandingSettings={brandingSettings}
+                ownershipProofLabel={ownershipLabel}
+                offscreen
+              />
+            )}
           </div>
         );
       })()}
@@ -4755,16 +4971,11 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               </button>
               <button
                 onClick={() => {
-                  deleteFrpRecord(recordToDelete.id);
-                  deleteFrpLocalAssets(recordToDelete.id).catch(() => {});
-                  setLocalAssetsMap((prev) => {
-                    const next = { ...prev };
-                    delete next[recordToDelete.id];
-                    return next;
-                  });
-                  setStatusMessage(`🗑️ Record for ${recordToDelete.customerName} (${recordToDelete.modelName}) deleted.`);
-                  setTimeout(() => setStatusMessage(null), 4000);
+                  const target = recordToDelete;
                   setRecordToDelete(null);
+                  deleteFrpRecord(target.id);
+                  setStatusMessage(`🗑️ Deleting record for ${target.customerName} (${target.modelName}) — click Undo within 5s to restore.`);
+                  setTimeout(() => setStatusMessage(null), 5000);
                 }}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs font-mono shadow-lg shadow-rose-600/30 transition-all cursor-pointer"
               >
@@ -4865,6 +5076,20 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
           masked={false}
           brandingSettings={brandingSettings}
           ownershipProofLabel={`${getProofSummary(pendingSlipAutoUpload.record, false).ownershipProofName} — ${getProofSummary(pendingSlipAutoUpload.record, false).ownershipStatus}`}
+          offscreen
+        />
+      )}
+
+      {/* Off-screen Full-Resolution Receipt Template when sharing 1-click from FRP Ledger/History */}
+      {ledgerShareRecord && (
+        <FrpServiceReceiptCard
+          id="shivaji-frp-ledger-receipt-export"
+          record={ledgerShareRecord}
+          livePhotoUrl={resolveCustomerLivePhoto(ledgerShareRecord)}
+          documentProofLabel={ledgerShareRecord.documentProofType || inferDocProofFromRecord(ledgerShareRecord)}
+          dealerLedgerBalance={getDealerPendingLedgerBalance(ledgerShareRecord)}
+          shopProfile={shopProfile}
+          brandingSettings={brandingSettings}
           offscreen
         />
       )}

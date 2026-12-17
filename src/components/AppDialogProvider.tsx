@@ -2,12 +2,21 @@ import React, { createContext, useContext, useState, useCallback, useRef, useEff
 import { CheckCircle2, AlertTriangle, Info, XCircle, X } from 'lucide-react';
 import { useModalBackHandler } from '../hooks/useModalBackHandler';
 
-export type ToastTone = 'info' | 'success' | 'warning' | 'error';
+export type ToastTone = 'info' | 'success' | 'warning' | 'error' | 'undo';
+
+export interface UndoToastOptions {
+  message: string;
+  durationMs?: number;
+  undoLabel?: string;
+  onUndo: () => void;
+}
 
 interface ToastItem {
   id: number;
   message: string;
   tone: ToastTone;
+  undoLabel?: string;
+  durationMs?: number;
 }
 
 export interface ConfirmOptions {
@@ -37,6 +46,7 @@ interface PendingPhonePrompt {
 
 interface AppDialogContextValue {
   notify: (message: string, tone?: ToastTone) => void;
+  notifyWithUndo: (options: UndoToastOptions) => number;
   confirmAction: (options: string | ConfirmOptions) => Promise<boolean>;
   promptPhoneNumber: (options?: PhonePromptOptions) => Promise<string | null>;
 }
@@ -106,8 +116,16 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [phoneInput, setPhoneInput] = useState<string>('');
   const [phoneInputError, setPhoneInputError] = useState<string>('');
   const nextIdRef = useRef(1);
+  const undoCallbacksRef = useRef<Map<number, () => void>>(new Map());
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
 
   const dismissToast = useCallback((id: number) => {
+    const timerId = toastTimersRef.current.get(id);
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+      toastTimersRef.current.delete(id);
+    }
+    undoCallbacksRef.current.delete(id);
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
@@ -115,10 +133,44 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const id = nextIdRef.current++;
     const tone = explicitTone || inferTone(message);
     setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
-    window.setTimeout(() => {
+    const timerId = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
+    toastTimersRef.current.set(id, timerId);
   }, []);
+
+  const notifyWithUndo = useCallback((options: UndoToastOptions): number => {
+    const id = nextIdRef.current++;
+    const durationMs = Math.max(1500, options.durationMs ?? 5000);
+    undoCallbacksRef.current.set(id, options.onUndo);
+    setToasts((prev) => [
+      ...prev.slice(-3),
+      {
+        id,
+        message: options.message,
+        tone: 'undo',
+        undoLabel: options.undoLabel || 'Undo',
+        durationMs
+      }
+    ]);
+    const timerId = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      undoCallbacksRef.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, durationMs);
+    toastTimersRef.current.set(id, timerId);
+    return id;
+  }, []);
+
+  const handleToastUndo = useCallback(
+    (id: number) => {
+      const cb = undoCallbacksRef.current.get(id);
+      dismissToast(id);
+      if (cb) cb();
+    },
+    [dismissToast]
+  );
 
   const confirmAction = useCallback((input: string | ConfirmOptions): Promise<boolean> => {
     const options: ConfirmOptions =
@@ -199,7 +251,7 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [pendingConfirm, pendingPhonePrompt, settleConfirm, settlePhonePrompt]);
 
   return (
-    <AppDialogContext.Provider value={{ notify, confirmAction, promptPhoneNumber }}>
+    <AppDialogContext.Provider value={{ notify, notifyWithUndo, confirmAction, promptPhoneNumber }}>
       {children}
 
       {/* Floating Toast Stack */}
@@ -210,6 +262,7 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           aria-live="polite"
         >
           {toasts.map((toast) => {
+            const isUndoToast = toast.tone === 'undo';
             const palette =
               toast.tone === 'success'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-[#111827] dark:border-emerald-500/40 dark:text-emerald-200'
@@ -217,6 +270,8 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 ? 'bg-rose-50 border-rose-200 text-rose-900 dark:bg-[#111827] dark:border-rose-500/40 dark:text-rose-200'
                 : toast.tone === 'warning'
                 ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-[#111827] dark:border-amber-500/40 dark:text-amber-200'
+                : isUndoToast
+                ? 'bg-slate-900 border-amber-500/50 text-white dark:bg-[#111827] dark:border-amber-400/50 dark:text-slate-100'
                 : 'bg-white border-blue-200 text-slate-900 dark:bg-[#111827] dark:border-blue-500/40 dark:text-slate-100';
 
             const Icon =
@@ -224,7 +279,7 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 ? CheckCircle2
                 : toast.tone === 'error'
                 ? XCircle
-                : toast.tone === 'warning'
+                : toast.tone === 'warning' || isUndoToast
                 ? AlertTriangle
                 : Info;
 
@@ -233,21 +288,30 @@ export const AppDialogProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 ? 'text-emerald-600 dark:text-emerald-400'
                 : toast.tone === 'error'
                 ? 'text-rose-600 dark:text-rose-400'
-                : toast.tone === 'warning'
-                ? 'text-amber-600 dark:text-amber-400'
+                : toast.tone === 'warning' || isUndoToast
+                ? 'text-amber-500 dark:text-amber-400'
                 : 'text-blue-600 dark:text-blue-400';
 
             return (
               <div
                 key={toast.id}
-                className={`pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-2xl text-xs font-medium leading-relaxed ${palette}`}
+                className={`pointer-events-auto relative overflow-hidden flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-2xl text-xs font-medium leading-relaxed ${palette}`}
               >
-                <Icon size={15} className={`shrink-0 mt-0.5 ${iconColor}`} />
+                <Icon size={15} className={`shrink-0 ${iconColor}`} />
                 <span className="flex-1 whitespace-pre-line break-words">{toast.message}</span>
+                {isUndoToast && (
+                  <button
+                    type="button"
+                    onClick={() => handleToastUndo(toast.id)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] uppercase tracking-wide shrink-0 transition-colors cursor-pointer"
+                  >
+                    {toast.undoLabel || 'Undo'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => dismissToast(toast.id)}
-                  className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0 cursor-pointer"
+                  className="text-slate-400 hover:text-white shrink-0 cursor-pointer"
                   aria-label="Close notification"
                 >
                   <X size={14} />
@@ -398,6 +462,7 @@ export function useAppDialog(): AppDialogContextValue {
     // Graceful no-op fallback if used outside provider
     return {
       notify: (msg: string) => console.log('[AppDialog]', msg),
+      notifyWithUndo: () => 0,
       confirmAction: async () => false,
       promptPhoneNumber: async () => null
     };

@@ -116,11 +116,28 @@ export const LegalUndertakingSlipCard: React.FC<LegalUndertakingSlipCardProps> =
     : '';
   const verifiedByName = (record.verifiedBy || branding.authorizedSignatureName || 'Shivaji Mobile').trim();
 
+  const distinctCustomerForDealer =
+    record.customerType === 'other_shop' &&
+    record.customerName &&
+    record.customerName.trim().toLowerCase() !== 'shop dealer' &&
+    record.customerName.trim().toLowerCase() !== (record.shopName || '').trim().toLowerCase() &&
+    record.customerName.trim().toLowerCase() !== (record.shopkeeperName || '').trim().toLowerCase()
+      ? `${record.customerName.trim()}${record.customerMobile ? ` (${formatContactNumber(record.customerMobile, masked)})` : ''}`
+      : '';
+
   const detailRows: { label: string; value: string; mono?: boolean; highlight?: boolean }[] = [
     {
       label: record.customerType === 'other_shop' ? 'Dealer / Shop Name:' : 'Customer Name:',
       value: displayPersonName
     },
+    ...(distinctCustomerForDealer
+      ? [
+          {
+            label: 'Customer Details:',
+            value: distinctCustomerForDealer
+          }
+        ]
+      : []),
     {
       label: 'Contact No:',
       value: formatContactNumber(primaryContact, masked),
@@ -317,31 +334,31 @@ export const LegalUndertakingSlipCard: React.FC<LegalUndertakingSlipCardProps> =
             gap: '18px'
           }}
         >
-          {/* Left: Live Photo Column */}
-          <div
-            style={{
-              width: '184px',
-              flexShrink: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'flex-start'
-            }}
-          >
+          {/* Left: Live Photo Column — rendered ONLY when a dedicated customer photo exists */}
+          {resolvedPhotoSrc && (
             <div
               style={{
                 width: '184px',
-                height: '220px',
-                borderRadius: '12px',
-                overflow: 'hidden',
-                border: '2px solid #94A3B8',
-                backgroundColor: '#0F172A',
+                flexShrink: 0,
                 display: 'flex',
+                flexDirection: 'column',
                 alignItems: 'center',
-                justifyContent: 'center'
+                justifyContent: 'flex-start'
               }}
             >
-              {resolvedPhotoSrc ? (
+              <div
+                style={{
+                  width: '184px',
+                  height: '220px',
+                  borderRadius: '12px',
+                  overflow: 'hidden',
+                  border: '2px solid #94A3B8',
+                  backgroundColor: '#0F172A',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
                 <img
                   src={resolvedPhotoSrc}
                   alt={legal.photoTitle}
@@ -359,61 +376,34 @@ export const LegalUndertakingSlipCard: React.FC<LegalUndertakingSlipCardProps> =
                     display: 'block'
                   }}
                 />
-              ) : (
-                <div
-                  style={{
-                    padding: '14px',
-                    textAlign: 'center',
-                    color: '#94A3B8'
-                  }}
-                >
-                  <svg
-                    width="48"
-                    height="48"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#64748B"
-                    strokeWidth="1.6"
-                    style={{ margin: '0 auto 8px auto', display: 'block' }}
-                  >
-                    <circle cx="12" cy="8" r="4" />
-                    <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                  </svg>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#CBD5E1' }}>
-                    LIVE PHOTO
-                  </div>
-                  <div style={{ fontSize: '10px', color: '#94A3B8', marginTop: '2px' }}>
-                    Not Attached
-                  </div>
-                </div>
-              )}
-            </div>
+              </div>
 
-            <div
-              style={{
-                marginTop: '7px',
-                fontSize: '10.5px',
-                fontWeight: 800,
-                color: record.customerType === 'other_shop' ? '#7C3AED' : '#0F766E',
-                letterSpacing: '0.05em',
-                textTransform: 'uppercase',
-                textAlign: 'center'
-              }}
-            >
-              {legal.photoTitle}
+              <div
+                style={{
+                  marginTop: '7px',
+                  fontSize: '10.5px',
+                  fontWeight: 800,
+                  color: record.customerType === 'other_shop' ? '#7C3AED' : '#0F766E',
+                  letterSpacing: '0.05em',
+                  textTransform: 'uppercase',
+                  textAlign: 'center'
+                }}
+              >
+                {legal.photoTitle}
+              </div>
+              <div
+                style={{
+                  fontSize: '10px',
+                  fontWeight: 600,
+                  color: '#64748B',
+                  marginTop: '2px',
+                  textAlign: 'center'
+                }}
+              >
+                {record.customerType === 'other_shop' ? 'Other Shop / Dealer' : 'Direct Customer'}
+              </div>
             </div>
-            <div
-              style={{
-                fontSize: '10px',
-                fontWeight: 600,
-                color: '#64748B',
-                marginTop: '2px',
-                textAlign: 'center'
-              }}
-            >
-              {record.customerType === 'other_shop' ? 'Other Shop / Dealer' : 'Direct Customer'}
-            </div>
-          </div>
+          )}
 
           {/* Right: Structured Details Table */}
           <div

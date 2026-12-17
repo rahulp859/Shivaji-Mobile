@@ -388,6 +388,20 @@ export const MIGRATIONS = [
       ALTER TABLE frp_records ADD COLUMN slip_drive_url TEXT DEFAULT '';
       ALTER TABLE frp_records ADD COLUMN doc_drive_url TEXT DEFAULT '';
     `
+  },
+  {
+    version: 12,
+    name: '012_add_deleted_ids_tombstones',
+    sql: `
+      CREATE TABLE IF NOT EXISTS deleted_ids (
+        id TEXT PRIMARY KEY,
+        collection TEXT NOT NULL,
+        doc_id TEXT NOT NULL,
+        deleted_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_deleted_ids_collection ON deleted_ids(collection);
+      CREATE INDEX IF NOT EXISTS idx_deleted_ids_doc_id ON deleted_ids(doc_id);
+    `
   }
 ];
 

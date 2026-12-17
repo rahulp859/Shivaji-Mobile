@@ -597,31 +597,49 @@ export class DbRepository {
   /**
    * Revert / Delete a transaction with full stock and ledger rollback
    */
-  static async deleteTransaction(id: string): Promise<void> {
-    // Check if it was a sale or purchase
-    const saleRow = (await sqliteDb.query<any>('SELECT * FROM sale_items WHERE sale_id = ?', [id]))[0];
+  static async deleteTransaction(id: string, txType?: Transaction['type']): Promise<void> {
+    await sqliteDb.init();
+    const saleItemsRows = await sqliteDb.query<any>('SELECT * FROM sale_items WHERE sale_id = ?', [id]);
+    const salesRow = (await sqliteDb.query<any>('SELECT * FROM sales WHERE id = ?', [id]))[0];
     const purchaseRow = (await sqliteDb.query<any>('SELECT * FROM purchases WHERE id = ?', [id]))[0];
 
     const ops: { sql: string; params?: any[] }[] = [];
+    const now = new Date().toISOString();
 
-    if (saleRow) {
-      // Revert stock (add back quantity)
-      ops.push({
-        sql: `UPDATE products SET stock_quantity = stock_quantity + ?, updated_at = ? WHERE id = ?`,
-        params: [saleRow.quantity, new Date().toISOString(), saleRow.product_id]
-      });
+    if (saleItemsRows.length > 0 || salesRow) {
+      for (const item of saleItemsRows) {
+        if (txType === 'warranty_claim') {
+          ops.push({
+            sql: `UPDATE products SET stock_quantity = stock_quantity + ?, defective_quantity = MAX(0, COALESCE(defective_quantity, 0) - ?), updated_at = ? WHERE id = ?`,
+            params: [item.quantity, item.quantity, now, item.product_id]
+          });
+        } else {
+          ops.push({
+            sql: `UPDATE products SET stock_quantity = stock_quantity + ?, updated_at = ? WHERE id = ?`,
+            params: [item.quantity, now, item.product_id]
+          });
+        }
+      }
       ops.push({ sql: 'DELETE FROM sale_items WHERE sale_id = ?', params: [id] });
       ops.push({ sql: 'DELETE FROM sales WHERE id = ?', params: [id] });
       ops.push({ sql: 'DELETE FROM ledger WHERE reference_id = ?', params: [id] });
       ops.push({ sql: 'DELETE FROM payments WHERE reference = ?', params: [id] });
+      ops.push({ sql: 'DELETE FROM khata_entries WHERE reference_tx_id = ?', params: [id] });
     } else if (purchaseRow) {
-      // Revert stock (deduct quantity)
       ops.push({
         sql: `UPDATE products SET stock_quantity = MAX(0, stock_quantity - ?), updated_at = ? WHERE id = ?`,
-        params: [purchaseRow.quantity, new Date().toISOString(), purchaseRow.product_id]
+        params: [purchaseRow.quantity, now, purchaseRow.product_id]
       });
       ops.push({ sql: 'DELETE FROM purchases WHERE id = ?', params: [id] });
       ops.push({ sql: 'DELETE FROM ledger WHERE reference_id = ?', params: [id] });
+      ops.push({ sql: 'DELETE FROM khata_entries WHERE reference_tx_id = ?', params: [id] });
+    } else {
+      ops.push({ sql: 'DELETE FROM sale_items WHERE sale_id = ?', params: [id] });
+      ops.push({ sql: 'DELETE FROM sales WHERE id = ?', params: [id] });
+      ops.push({ sql: 'DELETE FROM purchases WHERE id = ?', params: [id] });
+      ops.push({ sql: 'DELETE FROM ledger WHERE reference_id = ?', params: [id] });
+      ops.push({ sql: 'DELETE FROM payments WHERE reference = ?', params: [id] });
+      ops.push({ sql: 'DELETE FROM khata_entries WHERE reference_tx_id = ?', params: [id] });
     }
 
     if (ops.length > 0) {
@@ -660,7 +678,13 @@ export class DbRepository {
       const slipDriveUrl = r.slip_drive_url || '';
       const docDriveUrl = r.doc_drive_url || '';
       const sheetUrl = r.sheet_url || '';
-      const resolvedPhotoUrl = docDriveUrl || fileUrl || slipDriveUrl || docPhoto || undefined;
+      const resolvedPhotoUrl =
+        docPhoto &&
+        docPhoto !== docDriveUrl &&
+        docPhoto !== fileUrl &&
+        docPhoto !== slipDriveUrl
+          ? docPhoto
+          : undefined;
 
       return {
         id: r.id,
@@ -793,13 +817,15 @@ export class DbRepository {
         record.fileUrl && /^https?:\/\//i.test(record.fileUrl)
           ? record.fileUrl
           : safeSlipDriveUrl || safeDocDriveUrl;
-      // Once Drive URL exists, store only lightweight HTTPS URL (never keep heavy base64 in SQLite)
+      // Keep customerPhotoUrl strictly separate from document/slip Drive URLs (never store base64 in SQLite)
       const photoToStore =
-        safeDocDriveUrl ||
-        safeFileUrl ||
-        (record.customerPhotoUrl && /^https?:\/\//i.test(record.customerPhotoUrl)
+        record.customerPhotoUrl &&
+        /^https?:\/\//i.test(record.customerPhotoUrl) &&
+        record.customerPhotoUrl !== safeDocDriveUrl &&
+        record.customerPhotoUrl !== safeSlipDriveUrl &&
+        record.customerPhotoUrl !== safeFileUrl
           ? record.customerPhotoUrl
-          : '');
+          : '';
       const encDocPhoto = photoToStore ? encryptSensitiveField(photoToStore) : '';
 
       const buildOps = (tokenNoToUse: string, updateExisting: boolean) => {
@@ -1784,5 +1810,90 @@ export class DbRepository {
 
   static async deleteRepairJob(id: string): Promise<void> {
     await sqliteDb.run('DELETE FROM repair_jobs WHERE id = ?', [id]);
+  }
+
+  // =========================================================================
+  // 11. LOCAL DELETED IDS TOMBSTONE REPOSITORY
+  // =========================================================================
+
+  private static async ensureDeletedIdsTable(): Promise<void> {
+    await sqliteDb.run(`
+      CREATE TABLE IF NOT EXISTS deleted_ids (
+        id TEXT PRIMARY KEY,
+        collection TEXT NOT NULL,
+        doc_id TEXT NOT NULL,
+        deleted_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  static async getDeletedIds(): Promise<{ id: string; collection: string; docId: string; deletedAt: number }[]> {
+    await sqliteDb.init();
+    try {
+      const rows = await sqliteDb.query<any>(
+        'SELECT id, collection, doc_id, deleted_at FROM deleted_ids ORDER BY deleted_at DESC'
+      );
+      return rows.map((r) => ({
+        id: String(r.id),
+        collection: String(r.collection),
+        docId: String(r.doc_id),
+        deletedAt: Number(r.deleted_at) || 0
+      }));
+    } catch {
+      try {
+        await this.ensureDeletedIdsTable();
+      } catch {}
+      return [];
+    }
+  }
+
+  static async recordDeletedIds(
+    items: { collection: string; docId: string; deletedAt?: number }[]
+  ): Promise<void> {
+    if (!items.length) return;
+    await sqliteDb.init();
+    const clean = items.filter((item) => item.collection && item.docId);
+    if (!clean.length) return;
+    const ops = clean.map((item) => {
+      const compositeId = `${item.collection}:${item.docId}`;
+      const ts = Number(item.deletedAt) || Date.now();
+      return {
+        sql: `INSERT INTO deleted_ids (id, collection, doc_id, deleted_at)
+              VALUES (?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                deleted_at = MAX(deleted_ids.deleted_at, excluded.deleted_at);`,
+        params: [compositeId, item.collection, item.docId, ts]
+      };
+    });
+    try {
+      await sqliteDb.transaction(ops);
+    } catch {
+      await this.ensureDeletedIdsTable();
+      await sqliteDb.transaction(ops);
+    }
+  }
+
+  static async removeDeletedIds(
+    items: { collection?: string; docId: string }[]
+  ): Promise<void> {
+    if (!items.length) return;
+    await sqliteDb.init();
+    const ops = items
+      .filter((item) => item.docId)
+      .map((item) =>
+        item.collection
+          ? {
+              sql: 'DELETE FROM deleted_ids WHERE id = ? OR (collection = ? AND doc_id = ?)',
+              params: [`${item.collection}:${item.docId}`, item.collection, item.docId]
+            }
+          : {
+              sql: 'DELETE FROM deleted_ids WHERE doc_id = ?',
+              params: [item.docId]
+            }
+      );
+    if (!ops.length) return;
+    try {
+      await sqliteDb.transaction(ops);
+    } catch {}
   }
 }

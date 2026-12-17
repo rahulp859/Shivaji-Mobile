@@ -124,13 +124,16 @@ export default function App() {
     fbFromCache,
     fbHasPendingWrites,
     fbOfflineDegraded,
+    fbDeletedRecords,
+    fbRemovedEvents,
     login: fbLogin,
     logout: fbLogout,
     pushLocalToCloud,
+    getCloudDocIds,
     isConfigured
   } = useFirebase();
 
-  const { notify, confirmAction } = useAppDialog();
+  const { notify, notifyWithUndo, confirmAction } = useAppDialog();
   const [activeUser, setActiveUser] = useState<AppUser>(() => getActiveSessionUser());
   const [isLocked, setIsLocked] = useState<boolean>(() => {
     const cfg = getStoredSecurityConfig();
@@ -239,6 +242,11 @@ export default function App() {
     mergeCloudData,
     isDbInitialized,
     markAsSynced,
+    pendingDeletes,
+    pendingWritesCount,
+    flushPendingDeletes,
+    clearPendingWrites,
+    isRecordDeleted,
     snapshots,
     dbStats,
     createManualSnapshot,
@@ -263,7 +271,14 @@ export default function App() {
     fbShopProfile,
     fbCategoriesLoaded,
     authRole,
-    fbShopBranding
+    fbShopBranding,
+    fbFromCache,
+    fbHasPendingWrites,
+    isOnline,
+    getCloudDocIds,
+    notifyWithUndo,
+    fbDeletedRecords,
+    fbRemovedEvents
   );
 
   const [serviceHubSubTab, setServiceHubSubTab] = useState<'jobs' | 'frp'>('jobs');
@@ -538,6 +553,7 @@ export default function App() {
   // --- AUTOMATIC SCAN & SYNC ON LOGIN OR RECONNECT ---
   useEffect(() => {
     if (!user || user.isAnonymous || !authRole || !isDbInitialized || !dbLoaded || fbLoading || !isOnline) return;
+    if (fbFromCache || fbHasPendingWrites || fbOfflineDegraded) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (autoSyncInFlightRef.current) return;
 
@@ -568,6 +584,7 @@ export default function App() {
     const fbProdMap = new Map<string, (typeof fbProducts)[number]>();
     fbProducts.forEach((p) => fbProdMap.set(p.id, p));
     const missingOrModifiedProducts = products.filter((p) => {
+      if (isRecordDeleted('products', p.id)) return false;
       const fp = fbProdMap.get(p.id);
       if (!fp) return true;
       const localTs = toMs(p.lastUpdated);
@@ -588,11 +605,14 @@ export default function App() {
     });
 
     const fbTxIds = new Set(fbTransactions.map((t) => t.id));
-    const missingTransactions = transactions.filter((t) => !fbTxIds.has(t.id));
+    const missingTransactions = transactions.filter(
+      (t) => !isRecordDeleted('transactions', t.id) && !fbTxIds.has(t.id)
+    );
 
     const fbFrpMap = new Map<string, (typeof frpRecords)[number]>();
     (fbFrpRecords || []).forEach((r) => fbFrpMap.set(r.id, r));
     const missingFrpRecords = frpRecords.filter((r) => {
+      if (isRecordDeleted('frp_records', r.id)) return false;
       const fr = fbFrpMap.get(r.id);
       if (!fr) return true;
       return (
@@ -608,15 +628,23 @@ export default function App() {
     const fbPartyMap = new Map<string, (typeof khataParties)[number]>();
     (fbKhataParties || []).forEach((p) => fbPartyMap.set(p.id, p));
     const missingOrModifiedKhataParties = khataParties.filter((p) => {
+      if (isRecordDeleted('khata_parties', p.id)) return false;
       const fp = fbPartyMap.get(p.id);
       return !fp || toMs(p.updatedAt) > toMs(fp.updatedAt);
     });
 
     const fbEntryIds = new Set((fbKhataEntries || []).map((e) => e.id));
-    const missingKhataEntries = khataEntries.filter((e) => !fbEntryIds.has(e.id));
+    const missingKhataEntries = khataEntries.filter(
+      (e) =>
+        !isRecordDeleted('khata_entries', e.id) &&
+        !isRecordDeleted('khata_parties', e.partyId) &&
+        !fbEntryIds.has(e.id)
+    );
 
     const fbExpIds = new Set((fbShopExpenses || []).map((e) => e.id));
-    const missingShopExpenses = shopExpenses.filter((e) => !fbExpIds.has(e.id));
+    const missingShopExpenses = shopExpenses.filter(
+      (e) => !isRecordDeleted('shop_expenses', e.id) && !fbExpIds.has(e.id)
+    );
 
     const fbGallaMap = new Map<string, (typeof gallaClosings)[number]>();
     (fbGallaClosings || []).forEach((g) => fbGallaMap.set(g.id, g));
@@ -628,6 +656,7 @@ export default function App() {
     const fbJobMap = new Map<string, (typeof repairJobs)[number]>();
     (fbRepairJobs || []).forEach((j) => fbJobMap.set(j.id, j));
     const missingOrModifiedRepairJobs = repairJobs.filter((j) => {
+      if (isRecordDeleted('repair_jobs', j.id)) return false;
       const fj = fbJobMap.get(j.id);
       return !fj || toMs(j.updatedAt || j.createdAt) > toMs(fj.updatedAt || fj.createdAt);
     });
@@ -653,11 +682,12 @@ export default function App() {
       missingOrModifiedRepairJobs.length +
       (needsProfileSync ? 1 : 0);
 
-    if (totalPending === 0) return;
+    if (totalPending === 0 && pendingDeletes.length === 0) return;
 
     const diffSig = [
       user.uid,
       reconnectTrigger,
+      pendingDeletes.map((d) => `${d.collection}:${d.docId}`).join(','),
       missingOrModifiedCategories
         .map((c) => `${c.key}:${c.name}:${(c.subTags || []).join('~')}:${c.sortOrder ?? 99}`)
         .join(','),
@@ -679,6 +709,16 @@ export default function App() {
     (async () => {
       try {
         setCloudSyncState('syncing');
+        if (pendingDeletes.length > 0) {
+          await flushPendingDeletes();
+        }
+        if (totalPending === 0) {
+          clearPendingWrites();
+          markAsSynced();
+          setCloudSyncState('synced');
+          setTimeout(() => setCloudSyncState('idle'), 2000);
+          return;
+        }
         const result = await pushLocalToCloud(
           missingOrModifiedCategories,
           missingOrModifiedProducts,
@@ -689,7 +729,9 @@ export default function App() {
           missingShopExpenses,
           missingOrModifiedGallaClosings,
           missingOrModifiedRepairJobs,
-          needsProfileSync ? shopProfile : undefined
+          needsProfileSync ? shopProfile : undefined,
+          undefined,
+          isRecordDeleted
         );
         if (result && result.failedCollections.length > 0) {
           setCloudSyncState('error');
@@ -697,6 +739,7 @@ export default function App() {
           lastAutoSyncSigRef.current = '';
           setCloudSyncState('idle');
         } else {
+          clearPendingWrites();
           markAsSynced();
           setCloudSyncState('synced');
           setTimeout(() => setCloudSyncState('idle'), 2000);
@@ -714,10 +757,15 @@ export default function App() {
     })();
   }, [
     user,
+    authRole,
+    isOwner,
     isDbInitialized,
     dbLoaded,
     fbLoading,
     isOnline,
+    fbFromCache,
+    fbHasPendingWrites,
+    fbOfflineDegraded,
     reconnectTrigger,
     categories,
     products,
@@ -739,6 +787,10 @@ export default function App() {
     fbGallaClosings,
     fbRepairJobs,
     fbShopProfile,
+    pendingDeletes,
+    flushPendingDeletes,
+    clearPendingWrites,
+    isRecordDeleted,
     pushLocalToCloud,
     markAsSynced
   ]);
@@ -749,6 +801,12 @@ export default function App() {
     }
     await fbLogin(selectedRole);
   };
+
+  const totalPendingSyncCount = React.useMemo(() => {
+    const queuedCount = pendingDeletes.length + pendingWritesCount;
+    if (queuedCount > 0) return queuedCount;
+    return fbHasPendingWrites ? 1 : 0;
+  }, [pendingDeletes.length, pendingWritesCount, fbHasPendingWrites]);
 
   const handleManualCloudSync = async () => {
     if (!isGoogleAuth || !user) {
@@ -761,18 +819,24 @@ export default function App() {
     }
     try {
       setCloudSyncState('syncing');
+      if (pendingDeletes.length > 0) {
+        await flushPendingDeletes();
+      }
       const result = await pushLocalToCloud(
         categories,
-        products,
-        transactions,
-        frpRecords,
-        khataParties,
-        khataEntries,
-        shopExpenses,
+        products.filter((p) => !isRecordDeleted('products', p.id)),
+        transactions.filter((t) => !isRecordDeleted('transactions', t.id)),
+        frpRecords.filter((r) => !isRecordDeleted('frp_records', r.id)),
+        khataParties.filter((p) => !isRecordDeleted('khata_parties', p.id)),
+        khataEntries.filter(
+          (e) => !isRecordDeleted('khata_entries', e.id) && !isRecordDeleted('khata_parties', e.partyId)
+        ),
+        shopExpenses.filter((e) => !isRecordDeleted('shop_expenses', e.id)),
         gallaClosings,
-        repairJobs,
+        repairJobs.filter((j) => !isRecordDeleted('repair_jobs', j.id)),
         isOwner ? shopProfile : undefined,
-        isOwner ? brandingSettings : undefined
+        isOwner ? brandingSettings : undefined,
+        isRecordDeleted
       );
       if (result && result.failedCollections.length > 0) {
         setCloudSyncState('error');
@@ -781,6 +845,7 @@ export default function App() {
         // Silent graceful handling when mobile data temporarily cannot reach Firestore
         setCloudSyncState('idle');
       } else {
+        clearPendingWrites();
         markAsSynced();
         setCloudSyncState('synced');
         notify(
@@ -1048,11 +1113,13 @@ export default function App() {
 
           {/* Right Actions (Auth, Owner/Lock, and Desktop Sync/Theme Tools) */}
           <div className="flex items-center gap-1.5 2xl:gap-2 shrink-0">
-            {/* Subtle Non-Intrusive Header Connectivity Pill ('🟢 Online' / '🟡 Offline Mode — Saved Locally') */}
+            {/* Live Header Sync Status Pill ('🟢 Cloud Synced' / '🟡 Offline (X Pending)') */}
             {(() => {
               const hasHardSyncError = cloudSyncState === 'error' || !!syncError;
               const isOfflineOrLocal = !isOnline || fbOfflineDegraded || fbFromCache || !isGoogleAuth;
-              const isSyncing = !isOfflineOrLocal && (fbHasPendingWrites || cloudSyncState === 'syncing');
+              const hasQueuedPending = totalPendingSyncCount > 0;
+              const isYellowState = isOfflineOrLocal || hasQueuedPending;
+              const isSyncing = !isOfflineOrLocal && cloudSyncState === 'syncing';
 
               const pillStyle: React.CSSProperties = hasHardSyncError
                 ? {
@@ -1060,7 +1127,7 @@ export default function App() {
                     borderColor: 'var(--theme-negative-border)',
                     color: 'var(--theme-negative)'
                   }
-                : isOfflineOrLocal
+                : isYellowState
                 ? {
                     backgroundColor: 'rgba(250, 204, 21, 0.12)',
                     borderColor: 'rgba(250, 204, 21, 0.34)',
@@ -1072,26 +1139,34 @@ export default function App() {
                     color: 'var(--theme-positive)'
                   };
 
-              const statusEmoji = hasHardSyncError ? '🔴' : isOfflineOrLocal ? '🟡' : '🟢';
+              const statusEmoji = hasHardSyncError ? '🔴' : isYellowState ? '🟡' : '🟢';
               const desktopText = hasHardSyncError
                 ? 'Sync Issue — Tap'
                 : isOfflineOrLocal
-                ? 'Offline Mode — Saved Locally'
+                ? `Offline (${totalPendingSyncCount} Pending)`
                 : isSyncing
-                ? 'Online • Syncing'
-                : 'Online';
+                ? hasQueuedPending
+                  ? `Syncing (${totalPendingSyncCount} Pending)`
+                  : 'Cloud Syncing...'
+                : hasQueuedPending
+                ? `Pending (${totalPendingSyncCount})`
+                : 'Cloud Synced';
 
               const compactText = hasHardSyncError
                 ? 'Retry'
                 : isOfflineOrLocal
-                ? 'Offline'
-                : 'Online';
+                ? `Offline (${totalPendingSyncCount})`
+                : hasQueuedPending
+                ? `Sync (${totalPendingSyncCount})`
+                : 'Synced';
 
               const tooltipText = hasHardSyncError
                 ? syncError || 'Cloud Sync issue — Tap to retry'
                 : isOfflineOrLocal
-                ? 'Offline Mode — Changes are saved locally and sync automatically when connection improves'
-                : 'Online — Connected to Cloud Firestore (Tap to sync now)';
+                ? `Offline Mode (${totalPendingSyncCount} pending) — Changes & deletes are queued locally and sync automatically when online`
+                : hasQueuedPending
+                ? `${totalPendingSyncCount} local change(s)/delete(s) queued for Cloud Firestore (Tap to sync now)`
+                : 'Cloud Synced — All records & deletes synced across devices (Tap to verify)';
 
               return (
                 <button
@@ -1248,17 +1323,19 @@ export default function App() {
 
         {/* Mobile Secondary Utility Bar (Sync + Light/Dark Theme Toggle — prevents top bar horizontal overflow) */}
         <div className="sm:hidden w-full border-t border-slate-200 dark:border-slate-800 px-2.5 py-1.5 flex items-center justify-between gap-2 bg-slate-50/95 dark:bg-[#090D16]/95">
-          {/* Mobile Subtle Connectivity Pill ('🟢 Online' / '🟡 Offline Mode — Saved Locally') */}
+          {/* Mobile Live Sync Status Pill ('🟢 Cloud Synced' / '🟡 Offline (X Pending)') */}
           {(() => {
             const hasHardSyncError = cloudSyncState === 'error' || !!syncError;
             const isOfflineOrLocal = !isOnline || fbOfflineDegraded || fbFromCache || !isGoogleAuth;
+            const hasQueuedPending = totalPendingSyncCount > 0;
+            const isYellowState = isOfflineOrLocal || hasQueuedPending;
             const pillStyle: React.CSSProperties = hasHardSyncError
               ? {
                   backgroundColor: 'var(--theme-negative-soft)',
                   borderColor: 'var(--theme-negative-border)',
                   color: 'var(--theme-negative)'
                 }
-              : isOfflineOrLocal
+              : isYellowState
               ? {
                   backgroundColor: 'rgba(250, 204, 21, 0.12)',
                   borderColor: 'rgba(250, 204, 21, 0.34)',
@@ -1279,21 +1356,27 @@ export default function App() {
                 style={pillStyle}
                 title={
                   isOfflineOrLocal
-                    ? 'Offline Mode — Saved Locally (auto-syncs when online)'
-                    : 'Online — Connected to Cloud Firestore'
+                    ? `Offline (${totalPendingSyncCount} pending) — Auto-syncs when online`
+                    : hasQueuedPending
+                    ? `${totalPendingSyncCount} pending change(s)/delete(s) — Tap to sync`
+                    : 'Cloud Synced across devices'
                 }
               >
                 <span className="text-[9px] leading-none shrink-0" aria-hidden="true">
-                  {hasHardSyncError ? '🔴' : isOfflineOrLocal ? '🟡' : '🟢'}
+                  {hasHardSyncError ? '🔴' : isYellowState ? '🟡' : '🟢'}
                 </span>
                 <span className="truncate">
                   {hasHardSyncError
                     ? 'Sync Issue'
                     : isOfflineOrLocal
-                    ? 'Offline Mode — Saved Locally'
+                    ? `Offline (${totalPendingSyncCount} Pending)`
                     : cloudSyncState === 'syncing'
-                    ? 'Online • Syncing'
-                    : 'Online'}
+                    ? hasQueuedPending
+                      ? `Syncing (${totalPendingSyncCount} Pending)`
+                      : 'Cloud Syncing...'
+                    : hasQueuedPending
+                    ? `Offline (${totalPendingSyncCount} Pending)`
+                    : 'Cloud Synced'}
                 </span>
               </button>
             );
@@ -1740,6 +1823,7 @@ export default function App() {
                   shopProfile={shopProfile}
                   brandingSettings={brandingSettings}
                   deleteTransaction={deleteTransaction}
+                  deleteKhataEntry={deleteKhataEntry}
                   clearAllTransactions={async () => {
                     if (!isAdmin) return;
                     const confirmed = await confirmAction({

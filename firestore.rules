@@ -13,14 +13,27 @@ service cloud.firestore {
     // ZERO-TRUST AUTHENTICATION & ROLE HELPERS
     // ----------------------------------------------------
     function authEmail() {
-      return (request.auth != null && 'email' in request.auth.token && request.auth.token.email is string)
+      return (request.auth != null && 'email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.size() > 0)
         ? request.auth.token.email.lower()
-        : '';
+        : (
+          request.auth != null &&
+          'firebase' in request.auth.token &&
+          request.auth.token.firebase is map &&
+          'identities' in request.auth.token.firebase &&
+          request.auth.token.firebase.identities is map &&
+          'google.com' in request.auth.token.firebase.identities &&
+          request.auth.token.firebase.identities['google.com'] is list &&
+          request.auth.token.firebase.identities['google.com'].size() > 0 &&
+          request.auth.token.firebase.identities['google.com'][0] is string
+        )
+          ? request.auth.token.firebase.identities['google.com'][0].lower()
+          : '';
     }
 
     function isOwner() {
       return request.auth != null && (
         request.auth.uid == 'V55Zh0P1LyWE9UZ8Majo1RtACze2' ||
+        request.auth.uid == 'zsNAi9i6NyaXSkNZ7uR57NSZzkX2' ||
         authEmail() == 'shivajitechsolutions@gmail.com' ||
         authEmail() == 'nrahul.pawar@gmail.com'
       );
@@ -176,7 +189,7 @@ service cloud.firestore {
         isOptionalString(data, 'createdBy', 254);
     }
 
-    function isValidFrpRecord(data, isUpdate) {
+    function isValidFrpRecord(data) {
       return data.keys().hasOnly([
         'id', 'tokenNo', 'date', 'customerType', 'customerName', 'customerMobile',
         'customerAadhar', 'customerAddress', 'idProofType', 'idProofNumber',
@@ -201,10 +214,6 @@ service cloud.firestore {
           data.customerPhotoUrl is string &&
           data.customerPhotoUrl.size() <= 600 &&
           data.customerPhotoUrl.matches('^https://.*')
-        ) || (
-          isUpdate &&
-          'customerPhotoUrl' in resource.data &&
-          data.customerPhotoUrl == resource.data.customerPhotoUrl
         )) &&
         (!('fileUrl' in data) || data.fileUrl == null || data.fileUrl == '' || (
           data.fileUrl is string &&
@@ -469,8 +478,8 @@ service cloud.firestore {
     match /frp_records/{recordId} {
       allow get: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
       allow list: if isAuthorizedShopUser() && isWorkspaceDoc(resource.data);
-      allow create: if isValidId(recordId) && isAuthorizedShopUser() && isValidFrpRecord(request.resource.data, false);
-      allow update: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidFrpRecord(request.resource.data, true);
+      allow create: if isValidId(recordId) && isAuthorizedShopUser() && isValidFrpRecord(request.resource.data);
+      allow update: if isValidId(recordId) && isAuthorizedShopUser() && isWorkspaceDoc(resource.data) && isValidFrpRecord(request.resource.data);
       allow delete: if isValidId(recordId) && isOwner();
     }
 

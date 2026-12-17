@@ -8,6 +8,7 @@ import {
   writeBatch,
   setDoc,
   getDoc,
+  getDocs,
   deleteDoc,
   doc
 } from 'firebase/firestore';
@@ -49,8 +50,9 @@ import {
 
 export const SHARED_SHOP_ID = 'shivaji_mobile_main';
 export const LEGACY_OWNER_UID = 'V55Zh0P1LyWE9UZ8Majo1RtACze2';
+export const SECONDARY_OWNER_UID = 'zsNAi9i6NyaXSkNZ7uR57NSZzkX2';
 export const OWNER_EMAILS = ['shivajitechsolutions@gmail.com', 'nrahul.pawar@gmail.com'] as const;
-export const OWNER_UIDS = [LEGACY_OWNER_UID] as const;
+export const OWNER_UIDS = [LEGACY_OWNER_UID, SECONDARY_OWNER_UID] as const;
 export const ACCESS_DENIED_MESSAGE = 'Access Denied: Your Gmail is not registered by the Shivaji Mobile Owner.';
 
 const OWNER_EMAIL_SET = new Set<string>(OWNER_EMAILS);
@@ -69,7 +71,21 @@ export function resolveActorEmail(u: User | null | undefined): string {
   const resolved = resolveGoogleEmail(u);
   if (resolved) return resolved;
   if (u?.uid === 'V55Zh0P1LyWE9UZ8Majo1RtACze2') return 'shivajitechsolutions@gmail.com';
+  if (u?.uid === 'zsNAi9i6NyaXSkNZ7uR57NSZzkX2') return 'nrahul.pawar@gmail.com';
   return u?.uid || 'unknown';
+}
+
+export interface CloudDeletedRecord {
+  id: string;
+  collection: string;
+  shopId: string;
+  deletedAt: number;
+}
+
+export interface CloudRemovedEvent {
+  collection: string;
+  docId: string;
+  removedAt: number;
 }
 
 export interface PushSyncResult {
@@ -110,7 +126,8 @@ function isFirestorePermissionError(err: any): boolean {
 function stripDocPrefix(docId: string, activeUserId: string): string {
   if (docId.startsWith(`${SHARED_SHOP_ID}_`)) return docId.substring(`${SHARED_SHOP_ID}_`.length);
   if (docId.startsWith(`${LEGACY_OWNER_UID}_`)) return docId.substring(`${LEGACY_OWNER_UID}_`.length);
-  if (docId.startsWith(`${activeUserId}_`)) return docId.substring(`${activeUserId}_`.length);
+  if (docId.startsWith(`${SECONDARY_OWNER_UID}_`)) return docId.substring(`${SECONDARY_OWNER_UID}_`.length);
+  if (activeUserId && docId.startsWith(`${activeUserId}_`)) return docId.substring(`${activeUserId}_`.length);
   return docId;
 }
 
@@ -272,44 +289,54 @@ function sanitizeFrpRecordPayload(frp: FrpRecord, userId: string, actorEmail: st
     payload.documentProofType = frp.documentProofType;
   }
   // Never bloat Firestore with base64 images — only persist lightweight Google Drive HTTPS URLs
-  const cleanSlipDriveUrl =
-    typeof frp.slipDriveUrl === 'string' && /^https:\/\//i.test(frp.slipDriveUrl.trim())
-      ? frp.slipDriveUrl.trim().slice(0, 600)
-      : '';
-  const cleanDocDriveUrl =
-    typeof frp.docDriveUrl === 'string' && /^https:\/\//i.test(frp.docDriveUrl.trim())
-      ? frp.docDriveUrl.trim().slice(0, 600)
-      : '';
+  const normalizeHttpsUrl = (val: unknown): string => {
+    if (typeof val !== 'string') return '';
+    const cleaned = val.replace(/[\r\n\t]+/g, '').trim();
+    if (!/^https:\/\/\S+$/i.test(cleaned)) return '';
+    return `https://${cleaned.slice(8)}`.slice(0, 600);
+  };
+  const cleanSlipDriveUrl = normalizeHttpsUrl(frp.slipDriveUrl);
   const cleanDocDriveUrls = Array.isArray(frp.docDriveUrls)
     ? frp.docDriveUrls
-        .filter((u): u is string => typeof u === 'string' && /^https:\/\//i.test(u.trim()))
-        .map((u) => u.trim().slice(0, 600))
+        .map((u) => normalizeHttpsUrl(u))
+        .filter((u): u is string => Boolean(u))
         .slice(0, 2)
     : [];
+  const cleanDocDriveUrl = normalizeHttpsUrl(frp.docDriveUrl) || cleanDocDriveUrls[0] || '';
   const cleanDriveFileUrl =
-    typeof frp.fileUrl === 'string' && /^https:\/\//i.test(frp.fileUrl.trim())
-      ? frp.fileUrl.trim().slice(0, 600)
-      : cleanSlipDriveUrl || cleanDocDriveUrl || (cleanDocDriveUrls[0] || '') ||
-        (typeof frp.customerPhotoUrl === 'string' && /^https:\/\//i.test(frp.customerPhotoUrl.trim())
-          ? frp.customerPhotoUrl.trim().slice(0, 600)
-          : '');
+    normalizeHttpsUrl(frp.fileUrl) ||
+    cleanSlipDriveUrl ||
+    cleanDocDriveUrl;
+
+  // Keep customerPhotoUrl strictly for dedicated customer/dealer live photos — never map doc proof URLs into it
+  const rawCustomerPhotoUrl = normalizeHttpsUrl(frp.customerPhotoUrl);
+  const cleanCustomerPhotoUrl =
+    rawCustomerPhotoUrl &&
+    rawCustomerPhotoUrl !== cleanSlipDriveUrl &&
+    rawCustomerPhotoUrl !== cleanDocDriveUrl &&
+    !cleanDocDriveUrls.includes(rawCustomerPhotoUrl)
+      ? rawCustomerPhotoUrl
+      : '';
 
   if (cleanSlipDriveUrl) {
     payload.slipDriveUrl = cleanSlipDriveUrl;
   }
-  if (cleanDocDriveUrl || cleanDocDriveUrls[0]) {
-    payload.docDriveUrl = cleanDocDriveUrl || cleanDocDriveUrls[0];
+  if (cleanDocDriveUrl) {
+    payload.docDriveUrl = cleanDocDriveUrl;
   }
   if (cleanDocDriveUrls.length > 0) {
     payload.docDriveUrls = cleanDocDriveUrls;
   }
   if (cleanDriveFileUrl) {
     payload.fileUrl = cleanDriveFileUrl;
-    payload.customerPhotoUrl = cleanDocDriveUrl || cleanDocDriveUrls[0] || cleanDriveFileUrl;
+  }
+  if (cleanCustomerPhotoUrl) {
+    payload.customerPhotoUrl = cleanCustomerPhotoUrl;
   }
 
-  if (typeof frp.sheetUrl === 'string' && /^https:\/\//i.test(frp.sheetUrl.trim())) {
-    payload.sheetUrl = frp.sheetUrl.trim().slice(0, 600);
+  const cleanSheetUrl = normalizeHttpsUrl(frp.sheetUrl);
+  if (cleanSheetUrl) {
+    payload.sheetUrl = cleanSheetUrl;
   }
 
   if (frp.driveSyncStatus && ['synced', 'pending', 'failed'].includes(frp.driveSyncStatus)) {
@@ -514,11 +541,19 @@ export function useFirebase() {
   const [loading, setLoading] = useState(true);
 
   const activeUnsubsRef = useRef<(() => void)[]>([]);
+  const cloudDocIdsRef = useRef<Record<string, Map<string, Set<string>>>>({});
   const isSigningOutRef = useRef<boolean>(false);
   const syncedDefaultCatsRef = useRef<Set<string>>(new Set());
   const authCheckSeqRef = useRef<number>(0);
   const verifiedUidRef = useRef<string | null>(null);
   const authRoleRef = useRef<ZeroTrustRole | null>(null);
+
+  const getCloudDocIds = useCallback((colName: string, logicalId: string): string[] => {
+    const colMap = cloudDocIdsRef.current[colName];
+    if (!colMap || !logicalId) return [];
+    const set = colMap.get(logicalId);
+    return set ? Array.from(set) : [];
+  }, []);
 
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -574,6 +609,10 @@ export function useFirebase() {
   const [fbRepairJobs, setFbRepairJobs] = useState<RepairJob[]>([]);
   const [fbShopProfile, setFbShopProfile] = useState<ShopProfile | null>(null);
   const [fbShopBranding, setFbShopBranding] = useState<ShopBrandingSettings | null>(null);
+  const [fbDeletedRecords, setFbDeletedRecords] = useState<CloudDeletedRecord[]>([]);
+  const [fbRemovedEvents, setFbRemovedEvents] = useState<CloudRemovedEvent[]>([]);
+  const fbDeletedByCollectionRef = useRef<Record<string, Set<string>>>({});
+  const fbDeletedIdSetRef = useRef<Set<string>>(new Set());
   const [loadedQueries, setLoadedQueries] = useState({ ...NONE_LOADED });
 
   const dbLoaded =
@@ -596,6 +635,7 @@ export function useFirebase() {
   const detachAllListeners = useCallback(() => {
     const unsubs = activeUnsubsRef.current;
     activeUnsubsRef.current = [];
+    cloudDocIdsRef.current = {};
     unsubs.forEach((unsub) => {
       try {
         unsub();
@@ -623,6 +663,11 @@ export function useFirebase() {
     setFbGallaClosings([]);
     setFbRepairJobs([]);
     setFbShopProfile(null);
+    setFbShopBranding(null);
+    setFbDeletedRecords([]);
+    setFbRemovedEvents([]);
+    fbDeletedByCollectionRef.current = {};
+    fbDeletedIdSetRef.current = new Set();
     setFbFromCache(false);
     setFbHasPendingWrites(false);
     setFbOfflineDegraded(false);
@@ -834,6 +879,10 @@ export function useFirebase() {
       setFbRepairJobs([]);
       setFbShopProfile(null);
       setFbShopBranding(null);
+      setFbDeletedRecords([]);
+      setFbRemovedEvents([]);
+      fbDeletedByCollectionRef.current = {};
+      fbDeletedIdSetRef.current = new Set();
       setAllowedStaff([]);
       setFbFromCache(false);
       setFbHasPendingWrites(false);
@@ -910,22 +959,56 @@ export function useFirebase() {
     ) => {
       const sharedMap = new Map<string, T>();
       const legacyMap = new Map<string, T>();
-      let sharedFromCache = false;
-      let legacyFromCache = false;
+      const sharedDocIds = new Map<string, Set<string>>();
+      const legacyDocIds = new Map<string, Set<string>>();
+      let sharedFromCache = true;
+      let legacyFromCache = true;
+      let sharedLoaded = false;
+      let legacyLoaded = false;
       let sharedPending = false;
       let legacyPending = false;
 
-      const emitMerged = () => {
+      const emitMerged = (removedCandidates?: string[]) => {
         const merged = new Map<string, T>();
         legacyMap.forEach((val, key) => merged.set(key, val));
         sharedMap.forEach((val, key) => merged.set(key, val));
 
-        const fromCache = sharedFromCache && legacyFromCache;
+        const combinedDocIds = new Map<string, Set<string>>();
+        const recordDocIds = (src: Map<string, Set<string>>) => {
+          src.forEach((idSet, logicalId) => {
+            let target = combinedDocIds.get(logicalId);
+            if (!target) {
+              target = new Set<string>();
+              combinedDocIds.set(logicalId, target);
+            }
+            idSet.forEach((did) => target!.add(did));
+          });
+        };
+        recordDocIds(legacyDocIds);
+        recordDocIds(sharedDocIds);
+        cloudDocIdsRef.current[colName] = combinedDocIds;
+
+        const fromCache = !sharedLoaded || !legacyLoaded || sharedFromCache || legacyFromCache;
         const hasPendingWrites = sharedPending || legacyPending;
         syncMeta[metaKey].fromCache = fromCache;
         syncMeta[metaKey].hasPendingWrites = hasPendingWrites;
         updateAggregatedSyncMeta();
         onMerged(Array.from(merged.values()), { fromCache, hasPendingWrites });
+
+        if (removedCandidates && removedCandidates.length > 0 && !hasPendingWrites) {
+          const trulyRemoved = removedCandidates.filter((id) => !merged.has(id));
+          if (trulyRemoved.length > 0) {
+            const nowTs = Date.now();
+            setFbRemovedEvents((prev) => [
+              ...prev.slice(-200),
+              ...trulyRemoved.map((docId) => ({
+                collection: colName,
+                docId,
+                removedAt: nowTs
+              }))
+            ]);
+          }
+        }
       };
 
       const sharedQuery = query(collection(db, colName), where('shopId', '==', SHARED_SHOP_ID), limit(maxDocs));
@@ -935,18 +1018,38 @@ export function useFirebase() {
         sharedQuery,
         { includeMetadataChanges: true },
         (snapshot) => {
+          sharedLoaded = true;
           sharedFromCache = snapshot.metadata.fromCache;
           sharedPending = snapshot.metadata.hasPendingWrites;
+          const removedCandidates: string[] = [];
+          snapshot.docChanges().forEach((change) => {
+            if (change.type === 'removed') {
+              const rawId = stripDocPrefix(change.doc.id, activeUserId);
+              const d = change.doc.data() as Record<string, any> | undefined;
+              const logicalId = String(d?.id || d?.key || rawId || '').trim();
+              if (logicalId) removedCandidates.push(logicalId);
+            }
+          });
           sharedMap.clear();
+          sharedDocIds.clear();
           snapshot.forEach((docSnap) => {
             const rawId = stripDocPrefix(docSnap.id, activeUserId);
             const mapped = mapDoc(rawId, docSnap.data());
-            if (mapped) sharedMap.set(mapped.logicalId, mapped.item);
+            if (mapped) {
+              sharedMap.set(mapped.logicalId, mapped.item);
+              let set = sharedDocIds.get(mapped.logicalId);
+              if (!set) {
+                set = new Set<string>();
+                sharedDocIds.set(mapped.logicalId, set);
+              }
+              set.add(docSnap.id);
+            }
           });
-          emitMerged();
+          emitMerged(removedCandidates);
           setLoadedQueries((prev) => ({ ...prev, [loadedKey]: true }));
         },
         (error) => {
+          sharedLoaded = true;
           reportListenerError(colName, OperationType.LIST, error);
           setLoadedQueries((prev) => ({ ...prev, [loadedKey]: true }));
         }
@@ -956,20 +1059,41 @@ export function useFirebase() {
         legacyQuery,
         { includeMetadataChanges: true },
         (snapshot) => {
+          legacyLoaded = true;
           legacyFromCache = snapshot.metadata.fromCache;
           legacyPending = snapshot.metadata.hasPendingWrites;
+          const removedCandidates: string[] = [];
+          snapshot.docChanges().forEach((change) => {
+            if (change.type === 'removed') {
+              const rawId = stripDocPrefix(change.doc.id, activeUserId);
+              const d = change.doc.data() as Record<string, any> | undefined;
+              const logicalId = String(d?.id || d?.key || rawId || '').trim();
+              if (logicalId) removedCandidates.push(logicalId);
+            }
+          });
           legacyMap.clear();
+          legacyDocIds.clear();
           snapshot.forEach((docSnap) => {
             const rawData = docSnap.data() as Record<string, any>;
             // Skip docs already carrying another shopId; include docs with no shopId or our shared shopId
             if (rawData?.shopId && rawData.shopId !== SHARED_SHOP_ID) return;
             const rawId = stripDocPrefix(docSnap.id, activeUserId);
             const mapped = mapDoc(rawId, rawData);
-            if (mapped) legacyMap.set(mapped.logicalId, mapped.item);
+            if (mapped) {
+              legacyMap.set(mapped.logicalId, mapped.item);
+              let set = legacyDocIds.get(mapped.logicalId);
+              if (!set) {
+                set = new Set<string>();
+                legacyDocIds.set(mapped.logicalId, set);
+              }
+              set.add(docSnap.id);
+            }
           });
-          emitMerged();
+          emitMerged(removedCandidates);
         },
         (error) => {
+          legacyLoaded = true;
+          legacyFromCache = false;
           // Legacy fallback query should never break primary shared workspace sync or spam offline warnings
           if (isTransientOfflineError(error)) {
             setFbOfflineDegraded(true);
@@ -1291,6 +1415,71 @@ export function useFirebase() {
 
     listeners.push(unsubSharedProfile, unsubLegacyProfile, unsubShopSettings);
 
+    // 10b. Central Multi-Device Cloud Tombstones (`deleted_records` collection)
+    const applyCloudTombstoneSnapshot = (docs: Array<{ id: string; data: () => any }>) => {
+      const list: CloudDeletedRecord[] = [];
+      const byCol: Record<string, Set<string>> = {};
+      const allIds = new Set<string>();
+      docs.forEach((docSnap) => {
+        const data = (docSnap.data() || {}) as Partial<CloudDeletedRecord>;
+        const rawId = cleanStr(data.id || docSnap.id, 160);
+        const strippedId = stripDocPrefix(rawId, activeUserId);
+        const col = cleanStr(data.collection, 64);
+        if (!rawId || !col) return;
+        const deletedAt = Number(data.deletedAt) || Date.now();
+        list.push({
+          id: strippedId || rawId,
+          collection: col,
+          shopId: cleanStr(data.shopId, 80, SHARED_SHOP_ID),
+          deletedAt
+        });
+        if (!byCol[col]) byCol[col] = new Set<string>();
+        byCol[col].add(rawId);
+        if (strippedId) byCol[col].add(strippedId);
+        allIds.add(rawId);
+        if (strippedId) allIds.add(strippedId);
+      });
+      fbDeletedByCollectionRef.current = byCol;
+      fbDeletedIdSetRef.current = allIds;
+      setFbDeletedRecords(list);
+    };
+
+    const deletedRecordsQuery = query(
+      collection(db, 'deleted_records'),
+      where('shopId', '==', SHARED_SHOP_ID),
+      limit(2500)
+    );
+    // Initial explicit fetch on startup/login in addition to real-time onSnapshot
+    getDocs(deletedRecordsQuery)
+      .then((snap) => {
+        if (!isSessionStillActive()) return;
+        const mapped: Array<{ id: string; data: () => any }> = [];
+        snap.forEach((d) => mapped.push({ id: d.id, data: () => d.data() }));
+        applyCloudTombstoneSnapshot(mapped);
+      })
+      .catch((err) => {
+        if (!isTransientOfflineError(err) && !isFirestorePermissionError(err)) {
+          console.warn('deleted_records initial fetch skipped:', err?.code || err?.message);
+        }
+      });
+
+    const unsubDeletedRecords = onSnapshot(
+      deletedRecordsQuery,
+      (snapshot) => {
+        if (!isSessionStillActive()) return;
+        const mapped: Array<{ id: string; data: () => any }> = [];
+        snapshot.forEach((d) => mapped.push({ id: d.id, data: () => d.data() }));
+        applyCloudTombstoneSnapshot(mapped);
+      },
+      (error) => {
+        if (isTransientOfflineError(error) || isFirestorePermissionError(error)) {
+          return;
+        }
+        console.warn('deleted_records listener skipped:', error?.code || error?.message);
+      }
+    );
+    listeners.push(unsubDeletedRecords);
+
     // 11. Role-Specific Zero-Trust Staff Watchers
     if (currentRole === 'owner') {
       const staffListQuery = query(collection(db, 'allowed_staff'), limit(100));
@@ -1532,7 +1721,8 @@ export function useFirebase() {
     localGallaClosings?: GallaClosing[],
     localRepairJobs?: RepairJob[],
     localShopProfile?: ShopProfile,
-    localBrandingSettings?: ShopBrandingSettings
+    localBrandingSettings?: ShopBrandingSettings,
+    isLocallyDeleted?: (collection: string, docId: string) => boolean
   ): Promise<PushSyncResult> => {
     const activeUser =
       user && !user.isAnonymous
@@ -1550,7 +1740,51 @@ export function useFirebase() {
       };
     }
 
+    // Refresh cloud deleted_records tombstones before pushing so deleted IDs NEVER resurrect
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      try {
+        const delSnap = await getDocs(
+          query(collection(db, 'deleted_records'), where('shopId', '==', SHARED_SHOP_ID), limit(2500))
+        );
+        const byCol: Record<string, Set<string>> = { ...fbDeletedByCollectionRef.current };
+        const allIds = new Set<string>(fbDeletedIdSetRef.current);
+        delSnap.forEach((d) => {
+          const data = d.data() as Partial<CloudDeletedRecord>;
+          const rawId = cleanStr(data?.id || d.id, 160);
+          const strippedId = stripDocPrefix(rawId, activeUser.uid);
+          const col = cleanStr(data?.collection, 64);
+          if (col && rawId) {
+            if (!byCol[col]) byCol[col] = new Set<string>();
+            byCol[col].add(rawId);
+            if (strippedId) byCol[col].add(strippedId);
+            allIds.add(rawId);
+            if (strippedId) allIds.add(strippedId);
+          }
+        });
+        fbDeletedByCollectionRef.current = byCol;
+        fbDeletedIdSetRef.current = allIds;
+      } catch {
+        // Ignore transient offline or rules restriction on deleted_records
+      }
+    }
+
     const activeUserId = activeUser.uid;
+    const isTombstoned = (colName: string, docId: string): boolean => {
+      if (!docId) return true;
+      if (isLocallyDeleted?.(colName, docId)) return true;
+      const stripped = stripDocPrefix(docId, activeUserId);
+      const colSet = fbDeletedByCollectionRef.current[colName];
+      if (
+        colSet &&
+        (colSet.has(docId) ||
+          colSet.has(stripped) ||
+          colSet.has(`${SHARED_SHOP_ID}_${stripped}`))
+      ) {
+        return true;
+      }
+      return false;
+    };
+
     const actorEmail = authorizedEmail || resolveActorEmail(activeUser);
     type SyncOp = { ref: ReturnType<typeof doc>; data: Record<string, any>; label: string };
     const buckets: { name: string; ops: SyncOp[] }[] = [];
@@ -1564,6 +1798,7 @@ export function useFirebase() {
       addBucket(
         'categories',
         localCategories
+          .filter((cat) => !isTombstoned('categories', cat.key))
           .map((cat) => {
             const data = sanitizeCategoryPayload(cat, activeUserId, actorEmail);
             if (!data) return null;
@@ -1576,6 +1811,7 @@ export function useFirebase() {
       addBucket(
         'products',
         localProducts
+          .filter((prod) => !isTombstoned('products', prod.id))
           .map((prod) => {
             const data = sanitizeProductPayload(prod, activeUserId, actorEmail);
             if (!data) return null;
@@ -1589,6 +1825,13 @@ export function useFirebase() {
     addBucket(
       'transactions',
       localTransactions
+        .filter((tx) => {
+          if (isTombstoned('transactions', tx.id)) return false;
+          const linkedFrpId =
+            tx.frpRecordId || (tx.id.startsWith('tx_frp_') ? tx.id.slice('tx_frp_'.length) : '');
+          if (linkedFrpId && isTombstoned('frp_records', linkedFrpId)) return false;
+          return true;
+        })
         .map((tx) => {
           const data = sanitizeTransactionPayload(tx, activeUserId, actorEmail);
           if (!data) return null;
@@ -1602,6 +1845,7 @@ export function useFirebase() {
       addBucket(
         'frp_records',
         localFrpRecords
+          .filter((frp) => !isTombstoned('frp_records', frp.id))
           .map((frp) => {
             const data = sanitizeFrpRecordPayload(frp, activeUserId, actorEmail);
             if (!data) return null;
@@ -1616,6 +1860,7 @@ export function useFirebase() {
       addBucket(
         'khata_parties',
         localKhataParties
+          .filter((party) => !isTombstoned('khata_parties', party.id))
           .map((party) => {
             const data = sanitizeKhataPartyPayload(party, activeUserId, actorEmail);
             if (!data) return null;
@@ -1630,6 +1875,11 @@ export function useFirebase() {
       addBucket(
         'khata_entries',
         localKhataEntries
+          .filter(
+            (entry) =>
+              !isTombstoned('khata_entries', entry.id) &&
+              !isTombstoned('khata_parties', entry.partyId)
+          )
           .map((entry) => {
             const data = sanitizeKhataEntryPayload(entry, activeUserId, actorEmail);
             if (!data) return null;
@@ -1644,6 +1894,7 @@ export function useFirebase() {
       addBucket(
         'shop_expenses',
         localShopExpenses
+          .filter((exp) => !isTombstoned('shop_expenses', exp.id))
           .map((exp) => {
             const data = sanitizeShopExpensePayload(exp, activeUserId, actorEmail);
             if (!data) return null;
@@ -1658,6 +1909,7 @@ export function useFirebase() {
       addBucket(
         'galla_closings',
         localGallaClosings
+          .filter((gc) => !isTombstoned('galla_closings', gc.id))
           .map((gc) => {
             const data = sanitizeGallaClosingPayload(gc, activeUserId, actorEmail);
             if (!data) return null;
@@ -1672,6 +1924,7 @@ export function useFirebase() {
       addBucket(
         'repair_jobs',
         localRepairJobs
+          .filter((rj) => !isTombstoned('repair_jobs', rj.id))
           .map((rj) => {
             const data = sanitizeRepairJobPayload(rj, activeUserId, actorEmail);
             if (!data) return null;
@@ -1749,7 +2002,11 @@ export function useFirebase() {
         try {
           const batch = writeBatch(db);
           chunk.forEach(({ ref, data }) => {
-            batch.set(ref, data, { merge: true });
+            if (bucket.name === 'frp_records') {
+              batch.set(ref, data);
+            } else {
+              batch.set(ref, data, { merge: true });
+            }
           });
           await batch.commit();
           pushedCount += chunk.length;
@@ -1770,7 +2027,11 @@ export function useFirebase() {
           let consecutivePermErrors = 0;
           for (const op of chunk) {
             try {
-              await setDoc(op.ref, op.data, { merge: true });
+              if (bucket.name === 'frp_records') {
+                await setDoc(op.ref, op.data);
+              } else {
+                await setDoc(op.ref, op.data, { merge: true });
+              }
               pushedCount += 1;
               consecutivePermErrors = 0;
             } catch (docErr: any) {
@@ -1780,7 +2041,7 @@ export function useFirebase() {
                 break;
               }
               bucketHadHardFailure = true;
-              handleFirestoreError(docErr, OperationType.WRITE, `${bucket.name}/${op.label}`);
+              handleFirestoreError(docErr, OperationType.WRITE, op.ref.path);
               if (isFirestorePermissionError(docErr)) {
                 permissionDenied = true;
                 consecutivePermErrors += 1;
@@ -1850,6 +2111,8 @@ export function useFirebase() {
     fbRepairJobs,
     fbShopProfile,
     fbShopBranding,
+    fbDeletedRecords,
+    fbRemovedEvents,
     dbLoaded,
     isOnline,
     fbFromCache,
@@ -1858,6 +2121,7 @@ export function useFirebase() {
     login,
     logout,
     pushLocalToCloud,
+    getCloudDocIds,
     isConfigured
   };
 }

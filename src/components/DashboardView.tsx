@@ -1851,6 +1851,7 @@ _Visit again soon!_`;
 
     // Process transactions sequentially (allocate partial Jama cleanly across items to avoid double-counting)
     let remainingPaidToAllocate = balanceDueAmount > 0 && paidNowAmount > 0 ? paidNowAmount : 0;
+    const createdTxIds: string[] = [];
     cart.forEach((item, idx) => {
       const itemTotal = Math.round((item.quantity * item.unitPrice) * 100) / 100;
       let itemPaid = 0;
@@ -1884,7 +1885,7 @@ _Visit again soon!_`;
         ? `${item.productName} (${displayPaymentLabel})`
         : (saleNotes || `POS Terminal Sale via ${displayPaymentLabel}`);
 
-      addTransaction({
+      const createdTx = addTransaction({
         type: 'sale',
         productId: item.productId,
         productName: item.productName,
@@ -1903,6 +1904,9 @@ _Visit again soon!_`;
         folderVariantIndex: item.folderVariantIndex,
         folderBrandName: item.folderBrandName
       });
+      if (createdTx?.id) {
+        createdTxIds.push(createdTx.id);
+      }
 
       // Keep linked FRP / Software Register entry's paymentMode in sync with POS checkout (e.g. Pending for Udhaar)
       if (item.frpRecordId && updateFrpRecord) {
@@ -1928,7 +1932,7 @@ _Visit again soon!_`;
         paidNow: paidNowAmount,
         paidNowMode: partialPaidMode,
         description: `POS Bill ${generatedId}: ${receiptItems.map(i => `${i.productName} (x${i.quantity})`).join(', ')}`,
-        referenceTxId: generatedId,
+        referenceTxId: createdTxIds[0] || generatedId,
         recordedBy: activeUserName || 'Counter'
       });
     }

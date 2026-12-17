@@ -5,7 +5,7 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { AppDialogProvider } from './components/AppDialogProvider';
 
-export const APP_VERSION = 'v3.0.0';
+export const APP_VERSION = 'v3.0.1';
 const APP_VERSION_STORAGE_KEY = 'shivaji_app_version';
 const VERSION_RELOAD_GUARD_KEY = `shivaji_version_reloaded_${APP_VERSION}`;
 const SW_RECOVERY_KEY = 'shivaji_sw_css_recovery_v1';

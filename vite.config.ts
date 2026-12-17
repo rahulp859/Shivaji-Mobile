@@ -320,10 +320,30 @@ function geminiBoxOcrMiddlewarePlugin(mode: string): Plugin {
   };
 }
 
+function disableHmrSafeClientPlugin(): Plugin {
+  return {
+    name: 'shivaji-disable-hmr-safe-client',
+    apply: 'serve',
+    transform(code, id) {
+      if (process.env.DISABLE_HMR !== 'true') return null;
+      if (!id.replace(/\\/g, '/').endsWith('/vite/dist/client/client.mjs')) return null;
+      if (!code.includes('ws.send(JSON.stringify(data))')) return null;
+      return {
+        code: code.replace(
+          'ws.send(JSON.stringify(data));',
+          'if (ws && ws.readyState === 1) ws.send(JSON.stringify(data));'
+        ),
+        map: null
+      };
+    }
+  };
+}
+
 export default defineConfig(({ mode }) => {
   return {
     base: './', // Relative asset path for Electron file://, Capacitor APK, and Vercel builds
     plugins: [
+      disableHmrSafeClientPlugin(),
       react(),
       tailwindcss(),
       geminiBoxOcrMiddlewarePlugin(mode),
