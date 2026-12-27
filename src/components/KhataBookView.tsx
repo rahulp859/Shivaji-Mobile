@@ -9,7 +9,11 @@ import {
   DEFAULT_SHOP_BRANDING
 } from '../types';
 import { escapeHtml } from '../utils/security';
-import { BrandedReceiptCard, BrandedReceiptCardData } from './BrandedReceiptCard';
+import {
+  BrandedReceiptCard,
+  BrandedReceiptCardData,
+  DEFAULT_MASTER_LOGO_SRC
+} from './BrandedReceiptCard';
 import {
   buildWhatsAppTextUrl,
   downloadElementAsPng,
@@ -133,6 +137,458 @@ const getStoredMerchantName = (fallback?: string): string => {
   return (fallback || 'Shivaji Mobile').trim();
 };
 
+const isDealerParty = (party?: KhataParty | null): boolean =>
+  Boolean(party && (party.partyType === 'dealer' || party.partyType === 'shopkeeper'));
+
+const formatShortStatementDate = (iso: string): string => {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+};
+
+interface DealerMaalLiyaRow {
+  id: string;
+  name: string;
+  qty: string;
+  rate: string;
+}
+
+const makeEmptyMaalRow = (): DealerMaalLiyaRow => ({
+  id: `mrow_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  name: '',
+  qty: '1',
+  rate: ''
+});
+
+const formatMaalNum = (value: number): string => {
+  const rounded = Math.round((Number(value) || 0) * 100) / 100;
+  return rounded.toLocaleString('en-IN', {
+    maximumFractionDigits: 2
+  });
+};
+
+const getMaalRowsTotal = (rows: DealerMaalLiyaRow[]): number => {
+  const sum = rows.reduce((acc, row) => {
+    const qty = Math.max(0, parseFloat(row.qty) || 0);
+    const rate = Math.max(0, parseFloat(row.rate) || 0);
+    return acc + qty * rate;
+  }, 0);
+  return Math.round(sum * 100) / 100;
+};
+
+const buildMaalLiyaDescription = (rows: DealerMaalLiyaRow[], optionalNote: string): string => {
+  const lines: string[] = [];
+  rows.forEach((row) => {
+    const cleanName = row.name.trim();
+    const qty = Math.max(0, parseFloat(row.qty) || 0);
+    const rate = Math.max(0, parseFloat(row.rate) || 0);
+    if (!cleanName) return;
+    if (qty > 0 && rate > 0) {
+      const lineTotal = Math.round(qty * rate * 100) / 100;
+      lines.push(`${cleanName} (${formatMaalNum(qty)} × ₹${formatMaalNum(rate)}) — ₹${formatMaalNum(lineTotal)}`);
+    } else {
+      lines.push(cleanName);
+    }
+  });
+  const extra = optionalNote.trim();
+  if (extra) lines.push(extra);
+  return lines.join('\n');
+};
+
+const parseMaalLiyaDescription = (
+  raw?: string
+): { rows: DealerMaalLiyaRow[]; note: string } => {
+  const text = (raw || '').trim();
+  if (!text) return { rows: [makeEmptyMaalRow()], note: '' };
+
+  const parsedRows: DealerMaalLiyaRow[] = [];
+  const otherLines: string[] = [];
+  const lineRegex =
+    /^(.+?)\s*\((\d+(?:\.\d+)?)\s*[×xX]\s*₹?\s*([0-9,]+(?:\.[0-9]+)?)\)\s*(?:—|-)\s*₹?\s*[0-9,]+(?:\.[0-9]+)?$/;
+
+  text.split(/\r?\n/).forEach((rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    const match = line.match(lineRegex);
+    if (match) {
+      parsedRows.push({
+        id: `mrow_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: match[1].trim(),
+        qty: match[2].trim(),
+        rate: match[3].replace(/,/g, '').trim()
+      });
+    } else {
+      otherLines.push(line);
+    }
+  });
+
+  if (parsedRows.length === 0) {
+    return { rows: [makeEmptyMaalRow()], note: otherLines.join(' ') };
+  }
+  return { rows: parsedRows, note: otherLines.join(' ') };
+};
+
+interface DealerStatementCardProps {
+  id?: string;
+  summary: PartySummaryItem;
+  shopProfile?: ShopProfile;
+  brandingSettings?: ShopBrandingSettings;
+  offscreen?: boolean;
+}
+
+const DealerStatementCard: React.FC<DealerStatementCardProps> = ({
+  id = 'shivaji-dealer-statement-capture',
+  summary,
+  shopProfile,
+  brandingSettings,
+  offscreen = false
+}) => {
+  const { party, totalUdhaar, totalPaid, balance, entries } = summary;
+  const shopName = (shopProfile?.shopName || 'SHIVAJI MOBILE').trim().toUpperCase();
+  const addressText =
+    (shopProfile?.address || '').trim() &&
+    (shopProfile?.address || '').trim().toLowerCase() !== 'chhatarpur chowk, main road, bagdona'
+      ? (shopProfile?.address || '').trim()
+      : 'Chhatarpur Chowk, Main Road, Bagdona, Betul (M.P.)';
+  const shopPhoneText = ((shopProfile?.phone || '9926557638, 8602574418').trim()).replace(
+    /8602574148/g,
+    '8602574418'
+  );
+  const rawInsta = (shopProfile?.instagramHandle || '@shivaji_mobile_').trim();
+  const instaHandle = rawInsta.startsWith('@') ? rawInsta : `@${rawInsta}`;
+  const hasCustomLogo = Boolean((brandingSettings?.customLogoDataUrl || '').trim());
+  const logoSrc = hasCustomLogo ? (brandingSettings?.customLogoDataUrl || '') : DEFAULT_MASTER_LOGO_SRC;
+
+  const chronoEntries = [...entries].sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+  );
+
+  const statementDate = formatShortStatementDate(new Date().toISOString());
+
+  const cardNode = (
+    <div
+      id={id}
+      style={{
+        width: '720px',
+        backgroundColor: '#F7F5F0',
+        padding: '28px',
+        boxSizing: 'border-box',
+        color: '#0F172A',
+        fontFamily:
+          '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+        WebkitFontSmoothing: 'antialiased'
+      }}
+    >
+      <div
+        style={{
+          backgroundColor: '#FFFFFF',
+          borderRadius: '24px',
+          border: '1px solid #EAE6DD',
+          boxShadow:
+            '0 18px 40px -10px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06)',
+          padding: '28px 30px 24px 30px',
+          boxSizing: 'border-box'
+        }}
+      >
+        {/* Header */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '16px'
+          }}
+        >
+          <div
+            style={{
+              width: '66px',
+              height: '66px',
+              borderRadius: hasCustomLogo ? '14px' : '9999px',
+              overflow: 'hidden',
+              backgroundColor: '#FFFFFF',
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              border: hasCustomLogo ? '1px solid #E2E8F0' : 'none'
+            }}
+          >
+            <img
+              src={logoSrc}
+              alt={shopName}
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
+          </div>
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: '26px', fontWeight: 900, letterSpacing: '0.02em', color: '#0F172A', lineHeight: 1.08 }}>
+              {shopName}
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px', fontWeight: 500 }}>
+              {addressText}
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#334155', marginTop: '2px', fontWeight: 600 }}>
+              Mo: {shopPhoneText} &nbsp;|&nbsp; {instaHandle}
+            </div>
+          </div>
+        </div>
+
+        {/* Badge & Dealer Meta */}
+        <div style={{ textAlign: 'center', marginTop: '16px', marginBottom: '14px' }}>
+          <span
+            style={{
+              display: 'inline-block',
+              padding: '5px 16px',
+              borderRadius: '9999px',
+              backgroundColor: '#FEF3C7',
+              color: '#92400E',
+              border: '1px solid #FCD34D',
+              fontSize: '11px',
+              fontWeight: 800,
+              letterSpacing: '0.08em',
+              textTransform: 'uppercase'
+            }}
+          >
+            DEALER / WHOLESALE STATEMENT (DENA HAI)
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            padding: '12px 16px',
+            borderRadius: '14px',
+            backgroundColor: '#F8FAFC',
+            border: '1px solid #E2E8F0',
+            fontSize: '12.5px',
+            marginBottom: '14px'
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: '#64748B', letterSpacing: '0.05em' }}>
+              Dealer / Supplier
+            </div>
+            <div style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>
+              {party.name}
+            </div>
+            {party.shopName && (
+              <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '1px' }}>{party.shopName}</div>
+            )}
+            {party.phone && (
+              <div style={{ fontSize: '11.5px', color: '#334155', marginTop: '2px', fontFamily: 'monospace' }}>
+                {party.phone}
+              </div>
+            )}
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: '#64748B', letterSpacing: '0.05em' }}>
+              Statement Date
+            </div>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A', marginTop: '2px' }}>
+              {statementDate}
+            </div>
+            <div style={{ fontSize: '11px', color: '#64748B', marginTop: '3px' }}>
+              {chronoEntries.length} total entr{chronoEntries.length === 1 ? 'y' : 'ies'}
+            </div>
+          </div>
+        </div>
+
+        {/* Summary 3-Box */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr 1fr',
+            gap: '10px',
+            marginBottom: '16px'
+          }}
+        >
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: '12px',
+              backgroundColor: '#FFF1F2',
+              border: '1px solid #FECDD3'
+            }}
+          >
+            <div style={{ fontSize: '10px', fontWeight: 700, color: '#9F1239', textTransform: 'uppercase' }}>
+              Total Maal Liya
+            </div>
+            <div style={{ fontSize: '17px', fontWeight: 900, color: '#BE123C', marginTop: '3px', fontFamily: 'monospace' }}>
+              ₹{totalUdhaar.toLocaleString('en-IN')}
+            </div>
+          </div>
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: '12px',
+              backgroundColor: '#ECFDF5',
+              border: '1px solid #A7F3D0'
+            }}
+          >
+            <div style={{ fontSize: '10px', fontWeight: 700, color: '#065F46', textTransform: 'uppercase' }}>
+              Total Diya
+            </div>
+            <div style={{ fontSize: '17px', fontWeight: 900, color: '#047857', marginTop: '3px', fontFamily: 'monospace' }}>
+              ₹{totalPaid.toLocaleString('en-IN')}
+            </div>
+          </div>
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: '12px',
+              backgroundColor: balance > 0 ? '#FEF3C7' : '#F0FDF4',
+              border: balance > 0 ? '1px solid #FCD34D' : '1px solid #BBF7D0'
+            }}
+          >
+            <div style={{ fontSize: '10px', fontWeight: 700, color: balance > 0 ? '#92400E' : '#166534', textTransform: 'uppercase' }}>
+              {balance > 0 ? 'Baaki Dena' : balance < 0 ? 'Advance' : 'Settled'}
+            </div>
+            <div
+              style={{
+                fontSize: '17px',
+                fontWeight: 900,
+                color: balance > 0 ? '#B45309' : '#15803D',
+                marginTop: '3px',
+                fontFamily: 'monospace'
+              }}
+            >
+              ₹{Math.abs(balance).toLocaleString('en-IN')}
+            </div>
+          </div>
+        </div>
+
+        {/* Date-wise Item Ledger Table */}
+        <table
+          style={{
+            width: '100%',
+            borderCollapse: 'collapse',
+            fontSize: '11.5px',
+            borderRadius: '10px',
+            overflow: 'hidden',
+            border: '1px solid #E2E8F0'
+          }}
+        >
+          <thead>
+            <tr style={{ backgroundColor: '#0F172A', color: '#FFFFFF' }}>
+              <th style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 700, width: '96px' }}>Date</th>
+              <th style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 700, width: '108px' }}>Type</th>
+              <th style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 700 }}>Item Note</th>
+              <th style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, width: '96px' }}>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {chronoEntries.length === 0 ? (
+              <tr>
+                <td colSpan={4} style={{ padding: '16px', textAlign: 'center', color: '#64748B' }}>
+                  No entries recorded yet.
+                </td>
+              </tr>
+            ) : (
+              chronoEntries.map((entry, idx) => {
+                const isPurchase = entry.entryType === 'udhaar';
+                return (
+                  <tr
+                    key={entry.id}
+                    style={{
+                      backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC',
+                      borderTop: '1px solid #E2E8F0'
+                    }}
+                  >
+                    <td style={{ padding: '8px 10px', color: '#334155', verticalAlign: 'top', fontFamily: 'monospace', fontSize: '11px' }}>
+                      {formatShortStatementDate(entry.date)}
+                    </td>
+                    <td style={{ padding: '8px 10px', verticalAlign: 'top' }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '2px 7px',
+                          borderRadius: '6px',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          backgroundColor: isPurchase ? '#FFE4E6' : '#D1FAE5',
+                          color: isPurchase ? '#BE123C' : '#047857'
+                        }}
+                      >
+                        {isPurchase ? 'Maal Liya' : `Paid${entry.paymentMode ? ` (${entry.paymentMode})` : ''}`}
+                      </span>
+                    </td>
+                    <td
+                      style={{
+                        padding: '8px 10px',
+                        color: '#0F172A',
+                        verticalAlign: 'top',
+                        whiteSpace: 'pre-line',
+                        lineHeight: 1.4
+                      }}
+                    >
+                      {entry.description || (isPurchase ? 'Parts / Stock Purchase' : 'Payment Paid')}
+                      {entry.referenceTxId ? ` (Bill #${entry.referenceTxId})` : ''}
+                    </td>
+                    <td
+                      style={{
+                        padding: '8px 10px',
+                        textAlign: 'right',
+                        verticalAlign: 'top',
+                        fontFamily: 'monospace',
+                        fontWeight: 800,
+                        color: isPurchase ? '#BE123C' : '#047857'
+                      }}
+                    >
+                      {isPurchase ? '+' : '-'}₹{Number(entry.amount || 0).toLocaleString('en-IN')}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+
+        {/* Footer */}
+        <div
+          style={{
+            marginTop: '16px',
+            paddingTop: '12px',
+            borderTop: '1px dashed #CBD5E1',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '11px',
+            color: '#64748B'
+          }}
+        >
+          <span>Generated by {shopName}</span>
+          <span>Follow us on Instagram: {instaHandle}</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (offscreen) {
+    return (
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          left: '-99999px',
+          top: '0',
+          pointerEvents: 'none',
+          opacity: 1,
+          zIndex: -1
+        }}
+      >
+        {cardNode}
+      </div>
+    );
+  }
+
+  return cardNode;
+};
+
 export const KhataBookView: React.FC<KhataBookViewProps> = ({
   isAdmin,
   activeUserName,
@@ -196,6 +652,8 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   const [entryBillNo, setEntryBillNo] = useState('');
   const [entryPromiseDate, setEntryPromiseDate] = useState('');
   const [entryDate, setEntryDate] = useState('');
+  const [maalRows, setMaalRows] = useState<DealerMaalLiyaRow[]>([makeEmptyMaalRow()]);
+  const [maalOptionalNote, setMaalOptionalNote] = useState('');
 
   // View / Share Receipt Modal
   const [receiptPreviewPartyId, setReceiptPreviewPartyId] = useState<string | null>(null);
@@ -211,6 +669,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   // Quick 1-Click Card WhatsApp Reminder Target (for offscreen QR receipt capture)
   const [quickReminderPartyId, setQuickReminderPartyId] = useState<string | null>(null);
   const [quickReminderBusyId, setQuickReminderBusyId] = useState<string | null>(null);
+  const [isDealerStatementBusy, setIsDealerStatementBusy] = useState(false);
 
   useModalBackHandler(showQrSetupModal, () => setShowQrSetupModal(false), 'khata-qr-setup-modal');
   useModalBackHandler(showPartyModal, () => setShowPartyModal(false), 'khata-party-modal');
@@ -438,6 +897,90 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
     ].join('\n');
   };
 
+  // Build Dealer / Wholesale statement WhatsApp text (Dena Hai)
+  const buildDealerStatementWhatsAppText = (summary: PartySummaryItem): string => {
+    const { party, totalUdhaar, totalPaid, balance, entries } = summary;
+    const chronoEntries = [...entries].sort(
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+    );
+    const entryLines =
+      chronoEntries.length > 0
+        ? chronoEntries.flatMap((e) => {
+            const dStr = formatShortStatementDate(e.date);
+            const tag =
+              e.entryType === 'udhaar'
+                ? 'Maal Liya (+)'
+                : `Payment Diya (-)${e.paymentMode ? ` [${e.paymentMode}]` : ''}`;
+            const header = `• ${dStr} | ${tag} | ₹${Number(e.amount || 0).toLocaleString('en-IN')}`;
+            const rawLines = (e.description || '')
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean);
+            if (rawLines.length === 0) return [header];
+            if (rawLines.length === 1) return [`${header}\n  - ${rawLines[0]}`];
+            return [header, ...rawLines.map((l) => `  - ${l}`)];
+          })
+        : ['• No entries recorded yet.'];
+
+    const balanceLabel =
+      balance > 0
+        ? `*Baaki Dena: ₹${balance.toLocaleString('en-IN')}*`
+        : balance < 0
+          ? `*Advance: ₹${Math.abs(balance).toLocaleString('en-IN')}*`
+          : `*Settled (₹0 Baaki)*`;
+
+    return [
+      `*Shivaji Mobile* — Dealer Statement`,
+      `Dealer: *${party.name}*${party.shopName ? ` (${party.shopName})` : ''}`,
+      `Date: ${formatShortStatementDate(new Date().toISOString())}`,
+      ``,
+      `Total Maal Liya: ₹${totalUdhaar.toLocaleString('en-IN')}`,
+      `Total Diya: ₹${totalPaid.toLocaleString('en-IN')}`,
+      balanceLabel,
+      ``,
+      `*Date-wise Ledger:*`,
+      ...entryLines,
+      ``,
+      `Shivaji Mobile, Bagdona`,
+      `📞 9926557638, 8602574418 | IG: @shivaji_mobile_`
+    ].join('\n');
+  };
+
+  const handleDownloadDealerStatementPng = async (summary: PartySummaryItem) => {
+    setIsDealerStatementBusy(true);
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      const safeDealerName = summary.party.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+      await downloadElementAsPng({
+        elementId: 'shivaji-dealer-statement-capture',
+        fileName: `Shivaji_Mobile_Dealer_${safeDealerName}.png`
+      });
+      notify('Dealer Statement PNG downloaded!', 'success');
+      showFeedback('Dealer statement PNG saved.');
+    } catch (err: any) {
+      showFeedback(err?.message || 'Could not download dealer statement PNG.', 'error');
+    } finally {
+      setIsDealerStatementBusy(false);
+    }
+  };
+
+  const handleWhatsAppDealerStatement = async (summary: PartySummaryItem) => {
+    let targetPhone = summary.party.phone;
+    if (!isValidWhatsAppPhone(targetPhone)) {
+      const entered = await promptPhoneNumber({
+        title: 'Enter Dealer WhatsApp Number',
+        message: 'Enter a valid 10-digit WhatsApp number to send this dealer statement directly.',
+        initialValue: targetPhone,
+        confirmLabel: 'Open WhatsApp'
+      });
+      if (!entered) return;
+      targetPhone = entered;
+    }
+    const text = buildDealerStatementWhatsAppText(summary);
+    openSafeUrl(buildWhatsAppTextUrl(targetPhone, text));
+    showFeedback('Opened dealer statement in WhatsApp.');
+  };
+
   // Build BrandedReceiptCardData for any party summary (preserves existing Shivaji Mobile receipt layout)
   const buildKhataReceiptCardData = (summary: PartySummaryItem): BrandedReceiptCardData => {
     const recentUdhaar = summary.entries.filter((e) => e.entryType === 'udhaar').slice(0, 8);
@@ -608,9 +1151,21 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
   };
 
   // Add / Edit Entry Modal handlers
+  const updateMaalRowsAndTotal = (nextRows: DealerMaalLiyaRow[]) => {
+    setMaalRows(nextRows);
+    const total = getMaalRowsTotal(nextRows);
+    if (total > 0) {
+      setEntryAmount(String(total));
+    } else if (nextRows.every((r) => !r.rate.trim())) {
+      // Allow manual amount editing when no rates are filled
+    }
+  };
+
   const openEntryModal = (mode: 'udhaar' | 'payment', existing?: KhataEntry) => {
+    const resolvedMode = existing ? existing.entryType : mode;
+    const isDealer = isDealerParty(activePartySummary?.party);
     setEditingEntry(existing || null);
-    setEntryModalMode(existing ? existing.entryType : mode);
+    setEntryModalMode(resolvedMode);
     setEntryAmount(
       existing
         ? String(existing.amount)
@@ -619,7 +1174,16 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
           : ''
     );
     setEntryMode(existing?.paymentMode || 'Cash');
-    setEntryDesc(existing?.description || '');
+    if (isDealer && resolvedMode === 'udhaar') {
+      const parsed = parseMaalLiyaDescription(existing?.description);
+      setMaalRows(parsed.rows);
+      setMaalOptionalNote(parsed.note);
+      setEntryDesc(existing?.description || '');
+    } else {
+      setMaalRows([makeEmptyMaalRow()]);
+      setMaalOptionalNote('');
+      setEntryDesc(existing?.description || '');
+    }
     setEntryBillNo(existing?.referenceTxId || '');
     setEntryPromiseDate(activePartySummary?.party.dueDate || '');
     setEntryDate(existing ? getLocalDateKey(existing.date) : getLocalDateKey());
@@ -629,7 +1193,10 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
     e.preventDefault();
     if (!activePartySummary || !entryModalMode) return;
 
-    const amt = parseFloat(entryAmount);
+    const isDealer = isDealerParty(activePartySummary.party);
+    const rowsSum = isDealer && entryModalMode === 'udhaar' ? getMaalRowsTotal(maalRows) : 0;
+    const parsedManualAmt = parseFloat(entryAmount);
+    const amt = !isNaN(parsedManualAmt) && parsedManualAmt > 0 ? parsedManualAmt : rowsSum;
     if (isNaN(amt) || amt <= 0) {
       showFeedback('Enter a valid amount greater than ₹0.', 'error');
       return;
@@ -644,11 +1211,21 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
       }
     }
 
-    const cleanDescription =
-      entryDesc.trim() ||
-      (entryModalMode === 'payment'
-        ? `Payment received via ${entryMode}`
-        : 'Udhaar / Credit Given');
+    const structuredDealerDesc =
+      isDealer && entryModalMode === 'udhaar'
+        ? buildMaalLiyaDescription(maalRows, maalOptionalNote)
+        : '';
+
+    const cleanDescription = (
+      isDealer && entryModalMode === 'udhaar'
+        ? structuredDealerDesc || 'Parts / Maal purchased on credit'
+        : entryDesc.trim() ||
+          (isDealer
+            ? `Payment paid via ${entryMode}`
+            : entryModalMode === 'payment'
+              ? `Payment received via ${entryMode}`
+              : 'Udhaar / Credit Given')
+    ).slice(0, 400);
     const cleanBillNo = entryBillNo.trim().slice(0, 100);
     const cleanPromiseDate = entryPromiseDate.trim();
 
@@ -689,11 +1266,17 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
         activePartySummary.balance - amt <= 0.01;
 
       showFeedback(
-        isFullySettled
-          ? `₹${amt.toLocaleString('en-IN')} received (${entryMode}) — Account settled! Linked bills marked Paid.`
-          : entryModalMode === 'payment'
-            ? `₹${amt.toLocaleString('en-IN')} payment recorded (${entryMode}).`
-            : `₹${amt.toLocaleString('en-IN')} udhaar added.`
+        isDealer
+          ? isFullySettled
+            ? `₹${amt.toLocaleString('en-IN')} paid (${entryMode}) — Dealer balance settled!`
+            : entryModalMode === 'payment'
+              ? `₹${amt.toLocaleString('en-IN')} payment diya (${entryMode}) recorded.`
+              : `₹${amt.toLocaleString('en-IN')} maal liya added to dealer khata.`
+          : isFullySettled
+            ? `₹${amt.toLocaleString('en-IN')} received (${entryMode}) — Account settled! Linked bills marked Paid.`
+            : entryModalMode === 'payment'
+              ? `₹${amt.toLocaleString('en-IN')} payment recorded (${entryMode}).`
+              : `₹${amt.toLocaleString('en-IN')} udhaar added.`
       );
     }
 
@@ -1459,79 +2042,269 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                 </div>
 
                 {/* Balance Summary & Primary Action Buttons */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-4 text-xs">
-                    <div>
-                      <div className="text-slate-500 dark:text-slate-400">Net Balance</div>
+                {isDealerParty(activePartySummary.party) ? (
+                  <div className="space-y-3 pt-1">
+                    {/* Clear Dealer Totals Row */}
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-xl p-2.5 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-300">
+                          Total Maal Liya
+                        </div>
+                        <div className="mt-0.5 text-sm sm:text-base font-bold font-mono tabular-nums text-rose-700 dark:text-rose-300">
+                          ₹{activePartySummary.totalUdhaar.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="rounded-xl p-2.5 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                          Total Diya
+                        </div>
+                        <div className="mt-0.5 text-sm sm:text-base font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
+                          ₹{activePartySummary.totalPaid.toLocaleString('en-IN')}
+                        </div>
+                      </div>
                       <div
-                        className={`text-xl font-bold font-mono tabular-nums ${
+                        className={`rounded-xl p-2.5 border ${
                           activePartySummary.balance > 0
-                            ? 'text-rose-700 dark:text-rose-400'
-                            : activePartySummary.balance < 0
-                              ? 'text-teal-700 dark:text-teal-300'
-                              : 'text-emerald-700 dark:text-emerald-400'
+                            ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/40'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
                         }`}
                       >
-                        ₹{Math.abs(activePartySummary.balance).toLocaleString('en-IN')}{' '}
-                        <span className="text-xs font-sans font-medium">
+                        <div
+                          className={`text-[10px] font-semibold uppercase tracking-wide ${
+                            activePartySummary.balance > 0
+                              ? 'text-amber-800 dark:text-amber-300'
+                              : 'text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
                           {activePartySummary.balance > 0
-                            ? 'Due'
+                            ? 'Baaki Dena'
                             : activePartySummary.balance < 0
                               ? 'Advance'
-                              : 'Clear'}
-                        </span>
+                              : 'Settled'}
+                        </div>
+                        <div
+                          className={`mt-0.5 text-sm sm:text-base font-bold font-mono tabular-nums ${
+                            activePartySummary.balance > 0
+                              ? 'text-amber-800 dark:text-amber-300'
+                              : activePartySummary.balance < 0
+                                ? 'text-teal-700 dark:text-teal-300'
+                                : 'text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          ₹{Math.abs(activePartySummary.balance).toLocaleString('en-IN')}
+                        </div>
                       </div>
                     </div>
-                    <div className="h-8 w-px bg-slate-200 dark:bg-slate-800" />
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5 font-mono tabular-nums">
-                      <div>Billed: ₹{activePartySummary.totalUdhaar.toLocaleString('en-IN')}</div>
-                      <div>Paid: ₹{activePartySummary.totalPaid.toLocaleString('en-IN')}</div>
+
+                    {/* Dealer Action Row */}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => openEntryModal('udhaar')}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                      >
+                        <Plus size={14} />
+                        <span>Maal Liya</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEntryModal('payment')}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                      >
+                        <ArrowDownLeft size={14} />
+                        <span>- Payment Diya</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isDealerStatementBusy}
+                        onClick={() => handleDownloadDealerStatementPng(activePartySummary)}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Download size={14} />
+                        <span>{isDealerStatementBusy ? 'Saving...' : 'Download PNG Statement'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleWhatsAppDealerStatement(activePartySummary)}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-[#25D366] hover:bg-[#20BD5A] text-[#0F1117] text-xs font-extrabold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <MessageCircle size={14} />
+                        <span>WhatsApp Share</span>
+                      </button>
                     </div>
                   </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                    <div className="flex items-center gap-4 text-xs">
+                      <div>
+                        <div className="text-slate-500 dark:text-slate-400">Net Balance</div>
+                        <div
+                          className={`text-xl font-bold font-mono tabular-nums ${
+                            activePartySummary.balance > 0
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : activePartySummary.balance < 0
+                                ? 'text-teal-700 dark:text-teal-300'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          ₹{Math.abs(activePartySummary.balance).toLocaleString('en-IN')}{' '}
+                          <span className="text-xs font-sans font-medium">
+                            {activePartySummary.balance > 0
+                              ? 'Due'
+                              : activePartySummary.balance < 0
+                                ? 'Advance'
+                                : 'Clear'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="h-8 w-px bg-slate-200 dark:bg-slate-800" />
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5 font-mono tabular-nums">
+                        <div>Billed: ₹{activePartySummary.totalUdhaar.toLocaleString('en-IN')}</div>
+                        <div>Paid: ₹{activePartySummary.totalPaid.toLocaleString('en-IN')}</div>
+                      </div>
+                    </div>
 
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => openEntryModal('udhaar')}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <ArrowUpRight size={14} />
-                      <span>Udhaar Given (+)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEntryModal('payment')}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <ArrowDownLeft size={14} />
-                      <span>Payment Received (-)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReceiptPreviewPartyId(activePartySummary.party.id)}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/35 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Receipt size={14} />
-                      <span>Receipt & QR</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={openEditableReminderModal}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/40 text-emerald-800 dark:text-[#25D366] text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <MessageCircle size={14} />
-                      <span>WhatsApp</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => openEntryModal('udhaar')}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <ArrowUpRight size={14} />
+                        <span>Udhaar Given (+)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEntryModal('payment')}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <ArrowDownLeft size={14} />
+                        <span>Payment Received (-)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReceiptPreviewPartyId(activePartySummary.party.id)}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/35 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Receipt size={14} />
+                        <span>Receipt & QR</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openEditableReminderModal}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/40 text-emerald-800 dark:text-[#25D366] text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <MessageCircle size={14} />
+                        <span>WhatsApp</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               {/* Statement Table */}
               <div className="flex-1 overflow-x-auto max-h-[450px] overflow-y-auto">
                 {activePartyStatement.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                    No udhaar or payment entries yet. Use "Udhaar Given (+)" or "Payment Received (-)" above.
+                    {isDealerParty(activePartySummary.party)
+                      ? 'No purchases or payments yet. Use "+ Maal Liya" or "- Payment Diya" above.'
+                      : 'No udhaar or payment entries yet. Use "Udhaar Given (+)" or "Payment Received (-)" above.'}
                   </div>
+                ) : isDealerParty(activePartySummary.party) ? (
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 bg-slate-100/95 dark:bg-[#090D16] border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                      <tr>
+                        <th className="py-2.5 px-3 font-medium whitespace-nowrap">Date</th>
+                        <th className="py-2.5 px-3 font-medium whitespace-nowrap">Type</th>
+                        <th className="py-2.5 px-3 font-medium">Item Note</th>
+                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Amount</th>
+                        <th className="py-2.5 px-2 w-16 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                      {activePartyStatement.map((entry) => {
+                        const isPurchase = entry.entryType === 'udhaar';
+                        return (
+                          <tr key={entry.id} className="hover:bg-slate-100/70 dark:hover:bg-slate-800/60">
+                            <td className="py-2.5 px-3 align-top font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {formatShortStatementDate(entry.date)}
+                            </td>
+                            <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                  isPurchase
+                                    ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                    : 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {isPurchase ? '+ Maal Liya' : `- Paid${entry.paymentMode ? ` (${entry.paymentMode})` : ''}`}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="font-medium text-slate-800 dark:text-slate-100 whitespace-pre-line leading-relaxed">
+                                {entry.description}
+                              </div>
+                              {entry.referenceTxId && (
+                                <span className="mt-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                                  <Hash size={9} />
+                                  {entry.referenceTxId}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 align-top text-right whitespace-nowrap">
+                              <div
+                                className={`font-mono tabular-nums font-bold ${
+                                  isPurchase
+                                    ? 'text-rose-700 dark:text-rose-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {isPurchase ? '+' : '-'}₹{entry.amount.toLocaleString('en-IN')}
+                              </div>
+                              <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                Bal: ₹{entry.runningBalance.toLocaleString('en-IN')}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2 align-top text-right">
+                              <div className="inline-flex items-center gap-1">
+                                {onUpdateEntry && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEntryModal(entry.entryType, entry)}
+                                    className="p-1 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                                    title="Edit entry"
+                                  >
+                                    <Edit3 size={13} />
+                                  </button>
+                                )}
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const ok = await confirmAction({
+                                        title: isPurchase ? 'Delete Maal Liya Entry?' : 'Delete Payment Diya Entry?',
+                                        message: `Permanently delete this ₹${entry.amount.toLocaleString('en-IN')} ${isPurchase ? 'Maal Liya' : 'Payment Diya'} entry (${entry.description || 'Khata entry'}) for "${activePartySummary.party.name}"? This removes it from local SQLite & Firebase Firestore and recalculates the dealer balance.`,
+                                        confirmLabel: 'Delete Entry',
+                                        destructive: true
+                                      });
+                                      if (ok) {
+                                        onDeleteEntry(entry.id);
+                                        showFeedback('Entry removed.');
+                                      }
+                                    }}
+                                    className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-rose-100 dark:hover:bg-rose-500/20 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                                    title="Delete entry"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 ) : (
                   <table className="w-full text-left border-collapse">
                     <thead className="sticky top-0 bg-slate-100/90 dark:bg-[#090D16] border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1897,17 +2670,30 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
         </div>
       )}
 
-      {/* ADD / EDIT ENTRY MODAL (Udhaar Given + / Payment Received -) */}
-      {entryModalMode && activePartySummary && (
+      {/* ADD / EDIT ENTRY MODAL (Udhaar/+ Maal Liya vs Payment Received/- Payment Diya) */}
+      {entryModalMode && activePartySummary && (() => {
+        const isDealer = isDealerParty(activePartySummary.party);
+        const isDealerMaalLiya = isDealer && entryModalMode === 'udhaar';
+        const liveMaalTotal = isDealerMaalLiya ? getMaalRowsTotal(maalRows) : 0;
+        const liveMaalDesc = isDealerMaalLiya ? buildMaalLiyaDescription(maalRows, maalOptionalNote) : '';
+        return (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl">
+          <div
+            className={`bg-white dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl ${
+              isDealerMaalLiya ? 'max-w-xl' : 'max-w-md'
+            }`}
+          >
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {editingEntry
                   ? `Edit Entry — ${activePartySummary.party.name}`
-                  : entryModalMode === 'payment'
-                    ? `Payment Received (-) — ${activePartySummary.party.name}`
-                    : `Udhaar Given (+) — ${activePartySummary.party.name}`}
+                  : isDealer
+                    ? entryModalMode === 'payment'
+                      ? `- Payment Diya (Paid) — ${activePartySummary.party.name}`
+                      : `+ Maal Liya (Purchase / Credit) — ${activePartySummary.party.name}`
+                    : entryModalMode === 'payment'
+                      ? `Payment Received (-) — ${activePartySummary.party.name}`
+                      : `Udhaar Given (+) — ${activePartySummary.party.name}`}
               </h3>
               <button
                 type="button"
@@ -1922,7 +2708,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveEntry} className="p-4 space-y-3.5 text-xs">
-              {/* Toggle Udhaar Given (+) vs Payment Received (-) */}
+              {/* Toggle Udhaar/Maal Liya vs Payment Received/Payment Diya */}
               <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-[#111827] p-1 rounded-xl border border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
@@ -1934,7 +2720,7 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                   }`}
                 >
                   <ArrowUpRight size={14} />
-                  <span>Udhaar Given (+)</span>
+                  <span>{isDealer ? '+ Maal Liya' : 'Udhaar Given (+)'}</span>
                 </button>
                 <button
                   type="button"
@@ -1946,58 +2732,86 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                   }`}
                 >
                   <ArrowDownLeft size={14} />
-                  <span>Payment Received (-)</span>
+                  <span>{isDealer ? '- Payment Diya' : 'Payment Received (-)'}</span>
                 </button>
               </div>
 
               <div className="flex items-center justify-between px-3 py-2 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg">
-                <span className="text-slate-500 dark:text-slate-400">Current Pending Balance</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {isDealer ? 'Current Baaki Dena' : 'Current Pending Balance'}
+                </span>
                 <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                   ₹{activePartySummary.balance.toLocaleString('en-IN')}
                 </span>
               </div>
 
-              <div>
-                <label className="block text-slate-500 dark:text-slate-400 mb-1">
-                  {entryModalMode === 'payment' ? 'Amount Received (₹) *' : 'Udhaar Amount (₹) *'}
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  step="0.01"
-                  autoFocus
-                  value={entryAmount}
-                  onChange={(e) => setEntryAmount(e.target.value)}
-                  placeholder="Enter amount in ₹"
-                  className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2.5 text-base font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                />
-                {entryModalMode === 'payment' && activePartySummary.balance > 0 && !editingEntry && (
-                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                    {[
-                      { label: 'Full', val: activePartySummary.balance },
-                      { label: '50%', val: Math.round(activePartySummary.balance / 2) },
-                      { label: '₹500', val: 500 },
-                      { label: '₹1,000', val: 1000 }
-                    ].map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => setEntryAmount(String(preset.val))}
-                        className="px-2 py-1 bg-slate-50 dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded text-[11px] font-mono text-slate-700 dark:text-slate-300 cursor-pointer"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
+              <div className={isDealer ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+                <div>
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                    {isDealer
+                      ? entryModalMode === 'payment'
+                        ? 'Amount Paid (₹) *'
+                        : 'Purchase Amount (₹) *'
+                      : entryModalMode === 'payment'
+                        ? 'Amount Received (₹) *'
+                        : 'Udhaar Amount (₹) *'}
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    step="0.01"
+                    autoFocus
+                    value={entryAmount}
+                    onChange={(e) => setEntryAmount(e.target.value)}
+                    placeholder="Enter amount in ₹"
+                    className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2.5 text-base font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                {isDealer && (
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 mb-1">Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={entryDate}
+                      onChange={(e) => setEntryDate(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2.5 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                    />
                   </div>
                 )}
               </div>
 
+              {entryModalMode === 'payment' && activePartySummary.balance > 0 && !editingEntry && (
+                <div className="-mt-1.5 flex items-center gap-1.5 flex-wrap">
+                  {[
+                    { label: 'Full', val: activePartySummary.balance },
+                    { label: '50%', val: Math.round(activePartySummary.balance / 2) },
+                    { label: '₹500', val: 500 },
+                    { label: '₹1,000', val: 1000 }
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setEntryAmount(String(preset.val))}
+                      className="px-2 py-1 bg-slate-50 dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded text-[11px] font-mono text-slate-700 dark:text-slate-300 cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {entryModalMode === 'payment' && (
                 <div>
-                  <label className="block text-slate-500 dark:text-slate-400 mb-1">Payment Mode</label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    {(['Cash', 'UPI', 'Bank Transfer', 'Card'] as KhataPaymentMode[]).map((mode) => (
+                  <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                    {isDealer ? 'Mode (Cash / UPI / Bank)' : 'Payment Mode'}
+                  </label>
+                  <div className={`grid gap-1.5 ${isDealer ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
+                    {(isDealer
+                      ? (['Cash', 'UPI', 'Bank Transfer'] as KhataPaymentMode[])
+                      : (['Cash', 'UPI', 'Bank Transfer', 'Card'] as KhataPaymentMode[])
+                    ).map((mode) => (
                       <button
                         key={mode}
                         type="button"
@@ -2008,64 +2822,231 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                             : 'bg-slate-50 dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
-                        {mode}
+                        {mode === 'Bank Transfer' && isDealer ? 'Bank' : mode}
                       </button>
                     ))}
                   </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Cash payments automatically add to Today's Daily Galla drawer balance.
-                  </p>
+                  {!isDealer && (
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Cash payments automatically add to Today's Daily Galla drawer balance.
+                    </p>
+                  )}
                 </div>
               )}
 
-              <div>
-                <label className="block text-slate-500 dark:text-slate-400 mb-1">Item / Repair Note</label>
-                <input
-                  type="text"
-                  value={entryDesc}
-                  onChange={(e) => setEntryDesc(e.target.value)}
-                  placeholder={
-                    entryModalMode === 'payment' ? 'e.g. Part UPI received' : 'e.g. Vivo Y20 Folder + Tempered'
-                  }
-                  className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                />
-              </div>
+              {isDealerMaalLiya ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-slate-600 dark:text-slate-300 font-semibold">
+                      Items List (Optional — auto-fills total)
+                    </label>
+                    {liveMaalTotal > 0 && (
+                      <span className="font-mono text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                        Items Total: ₹{formatMaalNum(liveMaalTotal)}
+                      </span>
+                    )}
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Column labels on desktop */}
+                  <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <div className="col-span-5">Item Name</div>
+                    <div className="col-span-2">Qty</div>
+                    <div className="col-span-2">Rate (₹)</div>
+                    <div className="col-span-2 text-right">Total</div>
+                    <div className="col-span-1" />
+                  </div>
+
+                  <div className="space-y-2">
+                    {maalRows.map((row, idx) => {
+                      const q = Math.max(0, parseFloat(row.qty) || 0);
+                      const r = Math.max(0, parseFloat(row.rate) || 0);
+                      const lineTotal = Math.round(q * r * 100) / 100;
+                      return (
+                        <div
+                          key={row.id}
+                          className="p-2 rounded-xl bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 grid grid-cols-12 gap-2 items-center"
+                        >
+                          <div className="col-span-12 sm:col-span-5">
+                            <input
+                              type="text"
+                              value={row.name}
+                              onChange={(e) => {
+                                const next = maalRows.map((it) =>
+                                  it.id === row.id ? { ...it, name: e.target.value } : it
+                                );
+                                setMaalRows(next);
+                              }}
+                              placeholder={idx === 0 ? 'e.g. Folder Y20' : 'Item name'}
+                              className="w-full bg-white dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                          <div className="col-span-3 sm:col-span-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.qty}
+                              onChange={(e) => {
+                                const next = maalRows.map((it) =>
+                                  it.id === row.id ? { ...it, qty: e.target.value } : it
+                                );
+                                updateMaalRowsAndTotal(next);
+                              }}
+                              placeholder="Qty"
+                              aria-label="Qty"
+                              className="w-full bg-white dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                          <div className="col-span-4 sm:col-span-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.rate}
+                              onChange={(e) => {
+                                const next = maalRows.map((it) =>
+                                  it.id === row.id ? { ...it, rate: e.target.value } : it
+                                );
+                                updateMaalRowsAndTotal(next);
+                              }}
+                              placeholder="Rate ₹"
+                              aria-label="Rate"
+                              className="w-full bg-white dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                          <div className="col-span-4 sm:col-span-2 text-right font-mono font-bold text-xs text-slate-800 dark:text-slate-100 tabular-nums">
+                            {lineTotal > 0 ? `₹${formatMaalNum(lineTotal)}` : '—'}
+                          </div>
+                          <div className="col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (maalRows.length === 1) {
+                                  const reset = [makeEmptyMaalRow()];
+                                  setMaalRows(reset);
+                                  return;
+                                }
+                                const next = maalRows.filter((it) => it.id !== row.id);
+                                updateMaalRowsAndTotal(next);
+                              }}
+                              title="Remove item"
+                              aria-label="Remove item"
+                              className="p-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setMaalRows((prev) => [...prev, makeEmptyMaalRow()])}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-blue-400 dark:border-blue-500/60 bg-blue-50/70 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Add Another Item</span>
+                  </button>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-slate-500 dark:text-slate-400">
+                        Extra / Lump-Sum Note (Optional)
+                      </label>
+                      <span
+                        className={`text-[10px] font-mono ${
+                          liveMaalDesc.length > 400
+                            ? 'text-rose-600 dark:text-rose-400 font-bold'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {liveMaalDesc.length}/400
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={maalOptionalNote}
+                      onChange={(e) => setMaalOptionalNote(e.target.value)}
+                      placeholder="Optional remark or lump-sum note"
+                      className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              ) : (
                 <div>
                   <label className="block text-slate-500 dark:text-slate-400 mb-1">
-                    Collection / Promise Date
+                    {isDealer ? 'Note (Optional)' : 'Item / Repair Note'}
                   </label>
                   <input
-                    type="date"
-                    value={entryPromiseDate}
-                    onChange={(e) => setEntryPromiseDate(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                    type="text"
+                    value={entryDesc}
+                    onChange={(e) => setEntryDesc(e.target.value)}
+                    placeholder={
+                      isDealer
+                        ? 'e.g. Cash paid to boy / PhonePe UPI ref'
+                        : entryModalMode === 'payment'
+                          ? 'e.g. Part UPI received'
+                          : 'e.g. Vivo Y20 Folder + Tempered'
+                    }
+                    className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
+              )}
+
+              {!isDealer ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                        Collection / Promise Date
+                      </label>
+                      <input
+                        type="date"
+                        value={entryPromiseDate}
+                        onChange={(e) => setEntryPromiseDate(e.target.value)}
+                        className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-500 dark:text-slate-400 mb-1">
+                        Bill No Reference (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={entryBillNo}
+                        onChange={(e) => setEntryBillNo(e.target.value)}
+                        placeholder="e.g. INV-1042"
+                        className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-500 dark:text-slate-400 mb-1">Entry Date</label>
+                    <input
+                      type="date"
+                      value={entryDate}
+                      onChange={(e) => setEntryDate(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </>
+              ) : (
                 <div>
                   <label className="block text-slate-500 dark:text-slate-400 mb-1">
-                    Bill No Reference (Optional)
+                    Bill / Slip No (Optional)
                   </label>
                   <input
                     type="text"
                     value={entryBillNo}
                     onChange={(e) => setEntryBillNo(e.target.value)}
-                    placeholder="e.g. INV-1042"
+                    placeholder="e.g. W-104"
                     className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-500 dark:text-slate-400 mb-1">Entry Date</label>
-                <input
-                  type="date"
-                  value={entryDate}
-                  onChange={(e) => setEntryDate(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500"
-                />
-              </div>
+              )}
 
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button
@@ -2088,15 +3069,20 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
                 >
                   {editingEntry
                     ? 'Update Entry'
-                    : entryModalMode === 'payment'
-                      ? 'Save Payment'
-                      : 'Save Udhaar'}
+                    : isDealer
+                      ? entryModalMode === 'payment'
+                        ? 'Save Payment Diya'
+                        : 'Save Maal Liya'
+                      : entryModalMode === 'payment'
+                        ? 'Save Payment'
+                        : 'Save Udhaar'}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* VIEW / SHARE RECEIPT MODAL (Existing Shivaji Mobile Receipt Layout + Uploaded QR Code) */}
       {receiptPreviewSummary && (() => {
@@ -2500,6 +3486,17 @@ export const KhataBookView: React.FC<KhataBookViewProps> = ({
         <BrandedReceiptCard
           id="shivaji-khata-quick-receipt"
           data={buildKhataReceiptCardData(quickReminderSummary)}
+          shopProfile={shopProfile}
+          brandingSettings={brandingSettings}
+          offscreen
+        />
+      )}
+
+      {/* Offscreen Branded Dealer / Wholesale Statement Card for PNG Export */}
+      {activePartySummary && isDealerParty(activePartySummary.party) && (
+        <DealerStatementCard
+          id="shivaji-dealer-statement-capture"
+          summary={activePartySummary}
           shopProfile={shopProfile}
           brandingSettings={brandingSettings}
           offscreen

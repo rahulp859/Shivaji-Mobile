@@ -176,6 +176,7 @@ interface DashboardViewProps {
   updateFrpRecord?: (id: string, updates: Partial<FrpRecord>) => void;
   khataParties?: KhataParty[];
   khataEntries?: KhataEntry[];
+  onAddKhataEntry?: (entry: Omit<KhataEntry, 'id' | 'date'> & { date?: string }) => KhataEntry | null;
   addNewCategory?: (
     name: string,
     icon: string,
@@ -243,6 +244,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   updateFrpRecord,
   khataParties = [],
   khataEntries = [],
+  onAddKhataEntry,
   addNewCategory,
   updateCategory,
   deleteCategory,
@@ -582,6 +584,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     frpTokenNo?: string;
     folderVariantIndex?: number;
     folderBrandName?: string;
+    dealerPartyId?: string;
+    dealerPartyName?: string;
+    isStockItem: boolean;
   }[]>([]);
 
   const [paymentMode, setPaymentMode] = useState<string>('Cash');
@@ -619,6 +624,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState<string>('');
   const [customReceiptText, setCustomReceiptText] = useState<string>('');
   const [repairWork, setRepairWork] = useState<string>('');
+  const [oneOffCostInput, setOneOffCostInput] = useState<string>('');
+  const [oneOffDealerId, setOneOffDealerId] = useState<string>('');
+  const [folderOneOffMode, setFolderOneOffMode] = useState<boolean>(false);
+  const [folderOneOffName, setFolderOneOffName] = useState<string>('');
+
+  const denaHaiDealers = useMemo(
+    () => khataParties.filter((p) => p.partyType === 'dealer' || p.partyType === 'shopkeeper'),
+    [khataParties]
+  );
 
   // Generate UPI QR code 100% offline whenever digital receipt opens
   useEffect(() => {
@@ -644,35 +658,43 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const salePrice = parseFloat(salePriceInput) || 0;
     if (isRepairingCategory && repairPosMode === 'service') {
       if (!repairWork.trim()) {
-        notify("Please describe what repair work was done (काम का विवरण लिखें).", 'warning');
+        notify("Please enter an Item Name (e.g. Charging PCB, Middle, Labour Charge).", 'warning');
         return;
       }
       if (salePrice <= 0) {
-        notify("Please enter a valid repairing charge (रिपेयरिंग चार्ज दर्ज करें).", 'warning');
+        notify("Please enter a valid Sale Price (₹).", 'warning');
         return;
       }
-      
-      const cartItemId = `repair_${Date.now()}`;
+
+      const parsedCost = Math.max(0, parseFloat(oneOffCostInput) || 0);
+      const matchedDealer = oneOffDealerId
+        ? denaHaiDealers.find((d) => d.id === oneOffDealerId)
+        : undefined;
+
+      const cartItemId = `repair_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       setCart((prev) => [
         ...prev,
         {
           id: cartItemId,
           productId: 'repair_service',
-          productName: `Repairing: ${repairWork.trim()}`,
+          productName: repairWork.trim(),
           categoryKey: activeCategoryKey,
           quantity: 1,
           unitPrice: salePrice,
-          purchaseCost: 0,
-          isRepair: true
+          purchaseCost: parsedCost,
+          isRepair: true,
+          isStockItem: false,
+          dealerPartyId: matchedDealer && parsedCost > 0 ? matchedDealer.id : undefined,
+          dealerPartyName: matchedDealer && parsedCost > 0 ? matchedDealer.name : undefined
         }
       ]);
-      
-      // Clear repair inputs
+
+      // Clear manual item inputs so user can immediately add the next item into the same cart
       setRepairWork('');
       setSalePriceInput('');
-      window.setTimeout(() => {
-        document.getElementById('pos-final-bill-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 60);
+      setOneOffCostInput('');
+      setOneOffDealerId('');
+      notify(`Added "${repairWork.trim()}" (₹${salePrice.toLocaleString('en-IN')}) to bill.`, 'success');
     } else {
       if (!selectedProduct) {
         notify("Please select a product first.", 'warning');
@@ -724,7 +746,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             purchaseCost: selectedProduct.purchaseCost,
             warrantyMonths: selectedProduct.warrantyMonths,
             serialNumber: cleanSerial || undefined,
-            isRepair: false
+            isRepair: false,
+            isStockItem: true
           }
         ]);
       }
@@ -735,6 +758,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setSaleQty(1);
       setSaleSerialNumber('');
     }
+  };
+
+  const addOneOffFolderToCart = () => {
+    const cleanName = folderOneOffName.trim();
+    const salePrice = parseFloat(salePriceInput) || 0;
+    if (!cleanName) {
+      notify('Please enter folder / model name (e.g. Vivo Y20 Folder).', 'warning');
+      return;
+    }
+    if (salePrice <= 0) {
+      notify('Please enter a valid selling price (₹).', 'warning');
+      return;
+    }
+    const parsedCost = Math.max(0, parseFloat(oneOffCostInput) || 0);
+    const matchedDealer = oneOffDealerId
+      ? denaHaiDealers.find((d) => d.id === oneOffDealerId)
+      : undefined;
+
+    setCart((prev) => [
+      ...prev,
+      {
+        id: `oneoff_folder_${Date.now()}`,
+        productId: 'one_off_folder',
+        productName: cleanName.toLowerCase().includes('folder') ? cleanName : `${cleanName} Folder`,
+        categoryKey: activeCategoryKey || 'folder',
+        quantity: 1,
+        unitPrice: salePrice,
+        purchaseCost: parsedCost,
+        isRepair: true,
+        isStockItem: false,
+        dealerPartyId: matchedDealer && parsedCost > 0 ? matchedDealer.id : undefined,
+        dealerPartyName: matchedDealer && parsedCost > 0 ? matchedDealer.name : undefined
+      }
+    ]);
+
+    setFolderOneOffName('');
+    setSalePriceInput('');
+    setOneOffCostInput('');
+    setOneOffDealerId('');
+    window.setTimeout(() => {
+      document.getElementById('pos-final-bill-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
   };
 
   const getFolderModelLabel = (p: Product): string => {
@@ -804,6 +869,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           warrantyMonths: product.warrantyMonths,
           serialNumber: cleanSerial || undefined,
           isRepair: false,
+          isStockItem: true,
           folderVariantIndex: variantIdx,
           folderBrandName: brandName
         }
@@ -1760,7 +1826,8 @@ _Visit again soon!_`;
                          categories.find(c => c.key === t.categoryKey)?.name.toLowerCase().includes('repair') ||
                          categories.find(c => c.key === t.categoryKey)?.name.toLowerCase().includes('software');
         if (isRepair) {
-          purchaseCost = 0;
+          const costMatch = (t.notes || '').match(/\|\s*Cost:\s*₹?([0-9]+(?:\.[0-9]+)?)/i);
+          purchaseCost = costMatch ? Math.max(0, parseFloat(costMatch[1]) || 0) : 0;
         } else {
           const procs = transactions.filter(pt => pt.type === 'procurement' && pt.productId === t.productId);
           if (procs.length > 0) {
@@ -1908,10 +1975,16 @@ _Visit again soon!_`;
         ? computeWarrantyExpiry(warrantyMonthsClean)
         : undefined;
 
-      const baseNote = item.isRepair
+      const baseNote = !item.isStockItem
         ? `${item.productName} (${displayPaymentLabel})`
         : (saleNotes || `POS Terminal Sale via ${displayPaymentLabel}`);
       const serialNoteSuffix = item.serialNumber ? ` | SN: ${item.serialNumber}` : '';
+      // Internal-only cost marker on manual non-stock tx notes so cross-device profit stays accurate
+      // without changing firestore.rules and strictly excluded from customer PNG/WhatsApp receipts.
+      const internalCostSuffix =
+        !item.isStockItem && item.purchaseCost > 0
+          ? ` | Cost: ₹${Math.round(item.purchaseCost * 100) / 100}`
+          : '';
 
       const createdTx = addTransaction({
         type: 'sale',
@@ -1920,7 +1993,7 @@ _Visit again soon!_`;
         categoryKey: item.categoryKey,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        notes: `${baseNote}${serialNoteSuffix}${itemSplitNoteSuffix}`.slice(0, 480),
+        notes: `${baseNote}${serialNoteSuffix}${itemSplitNoteSuffix}${internalCostSuffix}`.slice(0, 480),
         paymentMode: effectiveTxPaymentMode,
         customerPhone: customerPhone.trim() || undefined,
         customerName: customerName.trim() || undefined,
@@ -1928,12 +2001,30 @@ _Visit again soon!_`;
         warrantyExpiry: warrantyExpiryDate,
         frpRecordId: item.frpRecordId,
         frpTokenNo: item.frpTokenNo,
-        skipProductQuantityUpdate: item.isRepair,
+        skipProductQuantityUpdate: !item.isStockItem,
         folderVariantIndex: item.folderVariantIndex,
         folderBrandName: item.folderBrandName
       });
       if (createdTx?.id) {
         createdTxIds.push(createdTx.id);
+      }
+
+      // Auto-link strictly for MANUAL non-stock items bought on dealer credit.
+      // Stock items (isStockItem: true) NEVER auto-add to dealer khata so bulk stock is never double-counted.
+      if (!item.isStockItem && item.dealerPartyId && item.purchaseCost > 0 && onAddKhataEntry) {
+        onAddKhataEntry({
+          partyId: item.dealerPartyId,
+          partyName:
+            item.dealerPartyName ||
+            denaHaiDealers.find((d) => d.id === item.dealerPartyId)?.name ||
+            'Dealer',
+          entryType: 'udhaar',
+          amount: Math.round(item.purchaseCost * 100) / 100,
+          description: `${item.productName}${generatedId ? ` (Bill ${generatedId})` : ''}`,
+          referenceTxId: createdTx?.id || generatedId,
+          date: new Date().toISOString(),
+          recordedBy: activeUserName || 'Counter'
+        });
       }
 
       // Keep linked FRP / Software Register entry's paymentMode in sync with POS checkout (e.g. Pending for Udhaar)
@@ -1965,9 +2056,9 @@ _Visit again soon!_`;
       });
     }
 
-    // Silent background Google Sheets Daily Sales & Net Profit auto-log
+    // Silent background Google Sheets Daily Sales & Net Profit auto-log across ALL items (Stock + Manual)
     const totalSalePurchaseCost = cart.reduce(
-      (sum, item) => sum + (item.isRepair ? 0 : (Number(item.purchaseCost) || 0) * item.quantity),
+      (sum, item) => sum + (Number(item.purchaseCost) || 0) * item.quantity,
       0
     );
     logSaleToGoogleSheet({
@@ -2027,6 +2118,10 @@ _Visit again soon!_`;
     setSaleNotes('');
     setSaleSerialNumber('');
     setRepairWork('');
+    setOneOffCostInput('');
+    setOneOffDealerId('');
+    setFolderOneOffMode(false);
+    setFolderOneOffName('');
     setPaymentMode('Cash');
     setPartialPaidInput('');
     setPartialPaidMode('Cash');
@@ -2142,9 +2237,6 @@ _Visit again soon!_`;
             type="button"
             onClick={() => {
               document.getElementById('quick-sales-terminal-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              window.setTimeout(() => {
-                document.getElementById('pos-terminal-search-input')?.focus();
-              }, 350);
             }}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#5B8DEF] to-[#2DD4BF] text-[#0F1117] text-[10px] font-bold uppercase tracking-wide shadow-sm hover:opacity-95 active:scale-95 transition-all cursor-pointer shrink-0"
             title="Jump to Quick Sales Terminal"
@@ -2729,83 +2821,12 @@ _Visit again soon!_`;
         </div>
 
         <form onSubmit={handleProcessSale} className="space-y-4 min-w-0 max-w-full">
-          {/* GLOBAL SMART SEARCH */}
-          <div className="space-y-2">
-            <label className="block text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
-              🔍 Smart Product Search (Name, Model, or Compatibility)
-            </label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
-                <input
-                  id="pos-terminal-search-input"
-                  type="text"
-                  placeholder="Search Model or Scan Barcode (e.g. Realme C3, Oppo A5s, Battery...)"
-                  value={globalSearchQuery}
-                  onChange={(e) => {
-                    setGlobalSearchQuery(e.target.value);
-                    if (e.target.value.trim()) {
-                      setActiveCategoryKey(''); // Temporarily disable category filter
-                    } else {
-                      setActiveCategoryKey(categories[0]?.key || '');
-                    }
-                    setSelectedProductId('');
-                  }}
-                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
-                />
-                {globalSearchQuery && (
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      setGlobalSearchQuery('');
-                      setActiveCategoryKey(categories[0]?.key || '');
-                    }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-              <OcrLensButton
-                compact
-                label="OCR"
-                title="Scan Box / OCR Lens to search matching tempered glass or folder offline"
-                onResult={(res) => {
-                  if (res.models.length > 0) {
-                    setGlobalSearchQuery(res.models[0]);
-                    setActiveCategoryKey('');
-                    setSelectedProductId('');
-                    notify(
-                      res.models.length > 1
-                        ? `OCR searching "${res.models[0]}" (+${res.models.length - 1} more on box)`
-                        : `OCR searching "${res.models[0]}"`,
-                      'success'
-                    );
-                  } else {
-                    notify('No clear model text found on photo. Try a sharper close-up.', 'warning');
-                  }
-                }}
-                onError={(msg) => notify(msg, 'error')}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPosBarcodeScanner(true)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 text-xs font-semibold transition-colors cursor-pointer shrink-0"
-                title="Scan product barcode with camera or USB scanner"
-              >
-                <ScanBarcode size={15} />
-                <span className="hidden sm:inline">Scan</span>
-              </button>
-            </div>
-          </div>
-
           {/* CATEGORY GRID SELECTION */}
-          {!globalSearchQuery && (
-            <div className="space-y-2 min-w-0 max-w-full">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
-                  1. Browse by Category
-                </label>
+          <div className="space-y-2 min-w-0 max-w-full">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
+                1. Browse by Category
+              </label>
                 {isAdmin && addNewCategory && updateCategory && deleteCategory && (
                   <button
                     type="button"
@@ -2837,6 +2858,7 @@ _Visit again soon!_`;
                         return;
                       }
                       setActiveCategoryKey(cat.key);
+                      setGlobalSearchQuery('');
                       setSelectedProductId('');
                     }}
                     className={`p-2 sm:p-2.5 rounded-xl flex items-center gap-2 sm:gap-2.5 transition-all text-left active:scale-[0.97] border cursor-pointer min-w-0 w-full ${
@@ -2867,18 +2889,45 @@ _Visit again soon!_`;
               })}
             </div>
           </div>
-        )}
 
-          {/* BRAND SELECTION FOR FOLDERS */}
+          {/* BRAND SELECTION / ONE-OFF NON-STOCK TOGGLE FOR FOLDERS */}
           {!globalSearchQuery && activeCategoryKey === 'folder' && (
-            <div className="space-y-2 animate-in fade-in slide-in-from-left-2">
-              <div className="flex justify-between items-center">
-                <label className="block text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
-                  2. Browse Brand
-                </label>
-                {selectedBrand && (
-                  <button 
-                    type="button" 
+            <div className="space-y-2.5 animate-in fade-in slide-in-from-left-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex w-full sm:w-auto sm:inline-flex items-center bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolderOneOffMode(false);
+                      setSelectedProductId('');
+                    }}
+                    className={`flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] font-bold cursor-pointer text-center transition-colors ${
+                      !folderOneOffMode
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Stock Folders
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolderOneOffMode(true);
+                      setGlobalSearchQuery('');
+                      setSelectedProductId('');
+                    }}
+                    className={`flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] font-bold cursor-pointer text-center transition-colors ${
+                      folderOneOffMode
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    + One-off Folder (Not in Stock)
+                  </button>
+                </div>
+                {!folderOneOffMode && selectedBrand && (
+                  <button
+                    type="button"
                     onClick={() => setSelectedBrand('')}
                     className="text-[9px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                   >
@@ -2886,31 +2935,39 @@ _Visit again soon!_`;
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {MOBILE_BRANDS.map((brand) => {
-                  const isBrandActive = selectedBrand === brand;
-                  const brandCount = products.filter(p => p.categoryKey === 'folder' && p.brand === brand).length;
-                  if (brandCount === 0) return null;
-                  return (
-                    <button
-                      key={brand}
-                      type="button"
-                      onClick={() => {
-                        setSelectedBrand(isBrandActive ? '' : brand);
-                        setSelectedProductId('');
-                      }}
-                      className={`px-2 py-2 rounded-xl text-[10px] font-bold transition-all border ${
-                        isBrandActive 
-                          ? 'bg-blue-600 border-blue-600 text-white' 
-                          : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      {brand}
-                      <span className={`block text-[8px] font-mono mt-0.5 opacity-70`}>{brandCount} Items</span>
-                    </button>
-                  );
-                })}
-              </div>
+
+              {!folderOneOffMode && (
+                <>
+                  <label className="block text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
+                    2. Browse Brand
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {MOBILE_BRANDS.map((brand) => {
+                      const isBrandActive = selectedBrand === brand;
+                      const brandCount = products.filter(p => p.categoryKey === 'folder' && p.brand === brand).length;
+                      if (brandCount === 0) return null;
+                      return (
+                        <button
+                          key={brand}
+                          type="button"
+                          onClick={() => {
+                            setSelectedBrand(isBrandActive ? '' : brand);
+                            setSelectedProductId('');
+                          }}
+                          className={`px-2 py-2 rounded-xl text-[10px] font-bold transition-all border ${
+                            isBrandActive
+                              ? 'bg-blue-600 border-blue-600 text-white'
+                              : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {brand}
+                          <span className="block text-[8px] font-mono mt-0.5 opacity-70">{brandCount} Items</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -2948,19 +3005,107 @@ _Visit again soon!_`;
                   )}
                 </div>
               </div>
+            ) : activeCategoryKey === 'folder' && !globalSearchQuery && folderOneOffMode ? (
+              <div className="space-y-3 pt-1">
+                <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                      One-Off Folder (Not in Stock)
+                    </span>
+                    <span className="text-[9px] font-mono text-amber-700 dark:text-amber-300">
+                      Zero Stock Deduction
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      Folder / Model Name *
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Vivo Y20 OG Folder"
+                      value={folderOneOffName}
+                      onChange={(e) => setFolderOneOffName(e.target.value)}
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Selling Price (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="e.g. 1200"
+                        value={salePriceInput}
+                        onChange={(e) => setSalePriceInput(e.target.value)}
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Cost Price (₹) <span className="opacity-70">(Optional)</span>
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="e.g. 700"
+                        value={oneOffCostInput}
+                        onChange={(e) => setOneOffCostInput(e.target.value)}
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      Bought from Dealer (Credit)? <span className="opacity-70">(Optional)</span>
+                    </label>
+                    <select
+                      value={oneOffDealerId}
+                      onChange={(e) => setOneOffDealerId(e.target.value)}
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="">No — Paid Cash / Not Credit</option>
+                      {denaHaiDealers.map((dealer) => (
+                        <option key={dealer.id} value={dealer.id}>
+                          {dealer.name}{dealer.shopName ? ` (${dealer.shopName})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {oneOffDealerId && (parseFloat(oneOffCostInput) || 0) > 0 && (
+                      <p className="mt-1 text-[10px] text-amber-800 dark:text-amber-300">
+                        Will auto-add ₹{parseFloat(oneOffCostInput).toLocaleString('en-IN')} as <strong>+ Maal Liya</strong> in dealer khata when billed.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={addOneOffFolderToCart}
+                  disabled={!folderOneOffName.trim() || !salePriceInput || parseFloat(salePriceInput) <= 0 || !canSell}
+                  className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer"
+                >
+                  <PlusCircle size={14} /> {!canSell ? 'Permission Denied' : 'Add One-Off Folder to Bill'}
+                </button>
+              </div>
             ) : isRepairingCategory && !globalSearchQuery && repairPosMode === 'service' ? (
-              <div className="space-y-3.5 pt-1">
+              <div className="space-y-3 pt-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex w-full sm:w-auto sm:inline-flex items-center bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-0.5">
                     <button
                       type="button"
                       onClick={() => {
                         setRepairPosMode('service');
+                        setGlobalSearchQuery('');
                         setSelectedProductId('');
                       }}
                       className="flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] font-bold bg-blue-600 text-white shadow-xs cursor-pointer text-center"
                     >
-                      🔧 Repair Service Charge
+                      🔧 Repairing Service Charges
                     </button>
                     <button
                       type="button"
@@ -2973,43 +3118,47 @@ _Visit again soon!_`;
                       🔩 Spare Parts ({products.filter((p) => p.categoryKey === activeCategoryKey).length})
                     </button>
                   </div>
-                  <span className="text-[9px] text-emerald-700 dark:text-emerald-400 font-mono">Zero Stock Deduction</span>
+                  <span className="text-[9px] text-emerald-700 dark:text-emerald-400 font-mono">Manual Items • Zero Stock Deduct</span>
                 </div>
 
                 <div className="space-y-3 bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
                   <div>
-                    <textarea
-                      rows={2}
-                      placeholder="Describe work (e.g. IC change, Charging socket replacement, Display glass change, Speaker repaired...)"
+                    <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      Item Name *
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Charging PCB, Middle, On-Off Patta, Labour Charge"
                       value={repairWork}
                       onChange={(e) => setRepairWork(e.target.value)}
                       className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                     />
                   </div>
 
-                  {/* Popular quick presets */}
+                  {/* Quick item chips */}
                   <div>
-                    <span className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-2">
-                      ⚡ Quick Presets
+                    <span className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1.5">
+                      ⚡ Quick Items
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       {[
+                        'Charging PCB',
+                        'Middle',
+                        'On-Off Patta',
+                        'Supply Patta',
+                        'Labour Charge',
                         'IC Change',
-                        'Charging Connector',
-                        'Display Combo Replace',
-                        'Mic & Speaker Repaired',
-                        'Battery Change',
-                        'Software Flashing',
-                        'FRP / Unlocking'
+                        'Mic & Speaker',
+                        'Battery Change'
                       ].map((preset) => (
                         <button
                           key={preset}
                           type="button"
                           onClick={() => setRepairWork(preset)}
-                          className={`px-2.5 py-1 text-[10px] rounded-lg transition-all border ${
+                          className={`px-2.5 py-1 text-[10px] rounded-lg transition-all border cursor-pointer ${
                             repairWork === preset
                               ? 'bg-teal-50 dark:bg-teal-500/15 border-[#2DD4BF] text-teal-700 dark:text-teal-300 font-semibold'
-                              : 'bg-white dark:bg-[#111827] hover:bg-gray-800 text-gray-400 border-slate-200 dark:border-slate-800'
+                              : 'bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
                           }`}
                         >
                           {preset}
@@ -3017,47 +3166,85 @@ _Visit again soon!_`;
                       ))}
                     </div>
                   </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-slate-200 dark:border-slate-800">
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Sale Price (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="Customer rate (e.g. 300)"
+                        value={salePriceInput}
+                        onChange={(e) => setSalePriceInput(e.target.value)}
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                        Cost Price (₹) <span className="opacity-70">(Optional • Private)</span>
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Wholesale rate (e.g. 110)"
+                        value={oneOffCostInput}
+                        onChange={(e) => setOneOffCostInput(e.target.value)}
+                        className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      Bought from Dealer (Credit)? <span className="opacity-70">(Optional • Private)</span>
+                    </label>
+                    <select
+                      value={oneOffDealerId}
+                      onChange={(e) => setOneOffDealerId(e.target.value)}
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="">No — Own Service / Paid Cash</option>
+                      {denaHaiDealers.map((dealer) => (
+                        <option key={dealer.id} value={dealer.id}>
+                          {dealer.name}{dealer.shopName ? ` (${dealer.shopName})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {oneOffDealerId && (parseFloat(oneOffCostInput) || 0) > 0 && (
+                      <p className="mt-1 text-[10px] text-amber-800 dark:text-amber-300">
+                        Will auto-add ₹{parseFloat(oneOffCostInput).toLocaleString('en-IN')} as <strong>+ Maal Liya</strong> in dealer khata on checkout (hidden from customer receipt).
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                {/* Repair Service Charge Input directly */}
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
-                    Repairing Charges (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="Enter repairing cost (e.g. 350)"
-                    value={salePriceInput}
-                    onChange={(e) => setSalePriceInput(e.target.value)}
-                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
-                  />
-                </div>
-
-                {/* ADD REPAIR TO BILL BUTTON */}
+                {/* + ADD TO BILL BUTTON */}
                 <button
                   type="button"
                   onClick={addToCart}
                   disabled={!repairWork.trim() || !salePriceInput || parseFloat(salePriceInput) <= 0 || !canSell}
-                  className="mt-3 w-full bg-slate-100 dark:bg-slate-800 hover:bg-[#252C3D] border border-slate-200 dark:border-slate-800 text-emerald-700 dark:text-emerald-400 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer shadow-xs"
                 >
-                  <PlusCircle size={14} /> {!canSell ? 'Permission Denied' : 'Add Repair to Bill'}
+                  <PlusCircle size={14} /> {!canSell ? 'Permission Denied' : '+ Add to Bill'}
                 </button>
               </div>
             ) : (
               <div className="space-y-2.5 pt-1 min-w-0 max-w-full">
-                {isRepairingCategory && !globalSearchQuery && (
+                {isRepairingCategory && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex w-full sm:w-auto sm:inline-flex items-center bg-slate-100 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-0.5">
                       <button
                         type="button"
                         onClick={() => {
                           setRepairPosMode('service');
+                          setGlobalSearchQuery('');
                           setSelectedProductId('');
                         }}
                         className="flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer text-center"
                       >
-                        🔧 Repair Service Charge
+                        🔧 Repairing Service Charges
                       </button>
                       <button
                         type="button"
@@ -3073,6 +3260,77 @@ _Visit again soon!_`;
                     <span className="text-[9px] text-blue-600 dark:text-blue-400 font-mono">Auto Stock Deduct</span>
                   </div>
                 )}
+
+                <div className="bg-slate-50/70 dark:bg-[#090D16]/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2.5 min-w-0 max-w-full">
+                  {/* STOCK / INVENTORY SEARCH */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="pos-terminal-search-input"
+                      className="block text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold"
+                    >
+                      Search Stock / Inventory (Name, Model, or Compatibility)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
+                        <input
+                          id="pos-terminal-search-input"
+                          type="text"
+                          placeholder="Search stock model or barcode (e.g. Realme C3, Oppo A5s, Battery...)"
+                          value={globalSearchQuery}
+                          onChange={(e) => {
+                            setGlobalSearchQuery(e.target.value);
+                            setSelectedProductId('');
+                          }}
+                          className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                        />
+                        {globalSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGlobalSearchQuery('');
+                              setSelectedProductId('');
+                            }}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                            aria-label="Clear stock search"
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                      <OcrLensButton
+                        compact
+                        label="OCR"
+                        title="Scan Box / OCR Lens to search matching tempered glass or folder offline"
+                        onResult={(res) => {
+                          if (res.models.length > 0) {
+                            setGlobalSearchQuery(res.models[0]);
+                            setFolderOneOffMode(false);
+                            setRepairPosMode('parts');
+                            setSelectedProductId('');
+                            notify(
+                              res.models.length > 1
+                                ? `OCR searching "${res.models[0]}" (+${res.models.length - 1} more on box)`
+                                : `OCR searching "${res.models[0]}"`,
+                              'success'
+                            );
+                          } else {
+                            notify('No clear model text found on photo. Try a sharper close-up.', 'warning');
+                          }
+                        }}
+                        onError={(msg) => notify(msg, 'error')}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPosBarcodeScanner(true)}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                        title="Scan product barcode with camera or USB scanner"
+                      >
+                        <ScanBarcode size={15} />
+                        <span className="hidden sm:inline">Scan</span>
+                      </button>
+                    </div>
+                  </div>
 
                 {/* 1-TAP HORIZONTAL SUB-TAG FILTER CHIPS + OWNER MANAGE TAGS */}
                 {!globalSearchQuery &&
@@ -3276,6 +3534,7 @@ _Visit again soon!_`;
                   })
                 )}
               </div>
+                </div>
             </div>
             )
           )}
@@ -3512,23 +3771,35 @@ _Visit again soon!_`;
                 </button>
               </div>
 
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                 {cart.map((item) => (
-                  <div key={item.id} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-2.5 rounded-lg flex justify-between items-center">
-                    <div className="min-w-0 pr-2">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{item.productName}</p>
+                  <div key={item.id} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-2.5 rounded-lg flex justify-between items-center gap-2">
+                    <div className="min-w-0 pr-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{item.productName}</p>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold shrink-0 ${
+                            item.isStockItem
+                              ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-500/30'
+                              : 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-500/30'
+                          }`}
+                        >
+                          {item.isStockItem ? 'Stock' : 'Manual'}
+                        </span>
+                      </div>
                       <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                         {item.quantity} x {formatCurrency(item.unitPrice)} 
                         {item.warrantyMonths ? ` | 🛡️ ${formatWarrantyDuration(item.warrantyMonths)} Warranty` : ''}
                         {item.serialNumber ? ` | SN: ${item.serialNumber}` : ''}
+                        {!item.isStockItem && item.dealerPartyId && isAdmin ? ' | Dealer Credit' : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-2.5 shrink-0">
                       <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">{formatCurrency(item.quantity * item.unitPrice)}</span>
                       <button
                         type="button"
                         onClick={() => removeFromCart(item.id)}
-                        className="p-1 text-slate-500 dark:text-slate-400 hover:text-rose-400 transition-colors"
+                        className="p-1 text-slate-500 dark:text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
                         title="Remove Item"
                       >
                         <Trash2 size={13} />
@@ -3538,12 +3809,32 @@ _Visit again soon!_`;
                 ))}
               </div>
 
-              <div className="flex justify-between items-center bg-white dark:bg-[#111827] p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 font-mono text-xs">
-                <span className="text-slate-500 dark:text-slate-400">Total Bill Amount:</span>
-                <span className="text-sm font-bold text-teal-700 dark:text-teal-300">
-                  {formatCurrency(cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0))}
-                </span>
-              </div>
+              {(() => {
+                const cartRevenue = cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+                const cartCost = cart.reduce((sum, item) => sum + (Number(item.purchaseCost) || 0) * item.quantity, 0);
+                const cartProfit = Math.round((cartRevenue - cartCost) * 100) / 100;
+                const hasAnyCost = cart.some((item) => (Number(item.purchaseCost) || 0) > 0);
+                return (
+                  <div className="bg-white dark:bg-[#111827] p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 font-mono text-xs space-y-1.5">
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500 dark:text-slate-400">Total Bill Amount:</span>
+                      <span className="text-sm font-bold text-teal-700 dark:text-teal-300">
+                        {formatCurrency(cartRevenue)}
+                      </span>
+                    </div>
+                    {isAdmin && hasAnyCost && (
+                      <div className="flex justify-between items-center pt-1 border-t border-dashed border-slate-200 dark:border-slate-800 text-[10px]">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          Internal Profit (hidden from receipt) · Cost {formatCurrency(cartCost)}
+                        </span>
+                        <span className={`font-bold ${cartProfit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                          {formatCurrency(cartProfit)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -4573,6 +4864,8 @@ _Visit again soon!_`;
           );
           if (exactMatch) {
             setGlobalSearchQuery('');
+            setFolderOneOffMode(false);
+            setRepairPosMode('parts');
             setActiveCategoryKey(exactMatch.categoryKey);
             setSelectedProductId(exactMatch.id);
             setSaleQty(1);
@@ -4583,7 +4876,8 @@ _Visit again soon!_`;
             window.setTimeout(() => setSaleSuccessMessage(''), 3500);
           } else {
             setGlobalSearchQuery(code.trim());
-            setActiveCategoryKey('');
+            setFolderOneOffMode(false);
+            setRepairPosMode('parts');
             setSelectedProductId('');
           }
         }}

@@ -1843,6 +1843,7 @@ export default function App() {
                 updateFrpRecord={updateFrpRecord}
                 khataParties={khataParties}
                 khataEntries={khataEntries}
+                onAddKhataEntry={addKhataEntry}
                 addNewCategory={addNewCategory}
                 updateCategory={updateCategory}
                 deleteCategory={deleteCategory}
