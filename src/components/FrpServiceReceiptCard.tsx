@@ -19,6 +19,7 @@ interface FrpServiceReceiptCardProps {
   /** Strictly pass ONLY a dedicated captured/uploaded customer/dealer live photo — NEVER document proofs. */
   livePhotoUrl?: string;
   documentProofLabel: string;
+  technicalNotes?: string;
   dealerLedgerBalance?: number | null;
   shopProfile?: ShopProfile;
   brandingSettings?: ShopBrandingSettings;
@@ -93,6 +94,7 @@ export const FrpServiceReceiptCard: React.FC<FrpServiceReceiptCardProps> = ({
   record,
   livePhotoUrl,
   documentProofLabel,
+  technicalNotes,
   dealerLedgerBalance = null,
   shopProfile,
   brandingSettings,
@@ -108,6 +110,13 @@ export const FrpServiceReceiptCard: React.FC<FrpServiceReceiptCardProps> = ({
   const formattedDateTime = formatCounterDateTime(record.date);
   const resolvedPhotoSrc = livePhotoUrl ? getDriveDisplayImageUrl(livePhotoUrl) : '';
   const customerDetailsValue = resolveCustomerDetailsDisplay(record);
+  const resolvedTechnicalNotes = (
+    technicalNotes ??
+    record.technicianNotes ??
+    (record as FrpRecord & { technicalNotes?: string; notes?: string }).technicalNotes ??
+    (record as FrpRecord & { technicalNotes?: string; notes?: string }).notes ??
+    ''
+  ).trim();
 
   const detailRows: { label: string; value: string; mono?: boolean }[] = [];
 
@@ -404,6 +413,44 @@ export const FrpServiceReceiptCard: React.FC<FrpServiceReceiptCardProps> = ({
             ))}
           </div>
         </div>
+
+        {/* Optional Technical Notes (shown only when non-empty) */}
+        {resolvedTechnicalNotes && (
+          <div
+            style={{
+              marginTop: '12px',
+              backgroundColor: '#F8FAFC',
+              border: '1px dashed #CBD5E1',
+              borderRadius: '12px',
+              padding: '10px 14px',
+              fontSize: '12.5px',
+              lineHeight: 1.45
+            }}
+          >
+            <div
+              style={{
+                fontSize: '10.5px',
+                fontWeight: 700,
+                color: '#64748B',
+                letterSpacing: '0.04em',
+                textTransform: 'uppercase',
+                marginBottom: '2px'
+              }}
+            >
+              Technical Notes:
+            </div>
+            <div
+              style={{
+                color: '#1E293B',
+                fontWeight: 600,
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word'
+              }}
+            >
+              {resolvedTechnicalNotes}
+            </div>
+          </div>
+        )}
 
         {/* 3. AMOUNT & PAYMENT STATUS SUMMARY BAR */}
         <div

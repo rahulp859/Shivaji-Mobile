@@ -85,9 +85,7 @@ import {
 import {
   captureElementAsCompressedJpeg,
   downloadElementAsPng,
-  isValidWhatsAppPhone,
-  shareElementViaSystemSheet,
-  shareReceiptCardViaWhatsApp
+  shareElementViaSystemSheet
 } from '../utils/shareReceiptImage';
 import {
   compressFrpDocumentToJpeg,
@@ -764,6 +762,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     hasLegalSlip: boolean;
   } | null>(null);
   const [whatsAppSharingId, setWhatsAppSharingId] = useState<string | null>(null);
+  const [downloadingPngId, setDownloadingPngId] = useState<string | null>(null);
   const [ledgerShareRecord, setLedgerShareRecord] = useState<FrpRecord | null>(null);
 
   // Form State
@@ -1802,6 +1801,28 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     return Math.max(0, Math.round(balance));
   };
 
+  const getRecordTechnicalNotes = (record: FrpRecord): string => {
+    const ext = record as FrpRecord & { technicalNotes?: string; notes?: string };
+    return (record.technicianNotes ?? ext.technicalNotes ?? ext.notes ?? '').trim();
+  };
+
+  const cleanIndianTenDigits = (rawPhone?: string): string => {
+    let digits = (rawPhone || '').replace(/\D/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+    if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+    if (digits.length > 12 && digits.startsWith('91')) digits = digits.slice(-10);
+    return digits.length === 10 ? digits : '';
+  };
+
+  const openDirectFrpWhatsAppChat = (rawPhone: string, message: string): boolean => {
+    const clean10 = cleanIndianTenDigits(rawPhone);
+    if (!clean10) return false;
+    const waUrl = `https://wa.me/91${clean10}?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    return true;
+  };
+
   const buildFrpWhatsAppBillMessage = (record: FrpRecord, pendingLedgerBalance: number | null): string => {
     const resolvedShopName = (shopProfile?.shopName || DEFAULT_SHOP_PROFILE.shopName || 'Shivaji Mobile').trim();
     const resolvedCity = (shopProfile?.city || 'Bagdona').trim();
@@ -1826,6 +1847,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       hour12: true
     });
 
+    const techNotes = getRecordTechnicalNotes(record);
+
     const lines: string[] = [
       `*${resolvedShopName.toUpperCase()}, ${resolvedCity.toUpperCase()}*`,
       `_FRP / Software Service Receipt_`,
@@ -1836,10 +1859,17 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       `Mobile Model: *${record.mobileBrand} ${record.modelName}*`,
       `IMEI: ${record.imei1}${record.imei2 ? ` / ${record.imei2}` : ''}`,
       `Service: ${record.workType || 'FRP / Software Unlock'}`,
-      `Document Proof: *${record.documentProofType || inferDocProofFromRecord(record)}*`,
+      `Document Proof: *${record.documentProofType || inferDocProofFromRecord(record)}*`
+    ];
+
+    if (techNotes) {
+      lines.push(`Technical Notes: ${techNotes}`);
+    }
+
+    lines.push(
       `Amount: *₹${Number(record.charge || 0).toLocaleString('en-IN')}*`,
       `Payment Status: *${paymentLabel}*`
-    ];
+    );
 
     if (isDealer && pendingLedgerBalance !== null) {
       lines.push(
@@ -1870,58 +1900,58 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
     return `Shivaji_Receipt_${record.tokenNo}_${safeName || 'Bill'}.png`;
   };
 
-  const handleSendConfirmedBillWhatsApp = async (
-    record: FrpRecord,
-    elementId: string = 'shivaji-frp-confirmed-receipt-export'
-  ) => {
+  const handleSendConfirmedBillWhatsApp = async (record: FrpRecord) => {
     if (whatsAppSharingId) return;
     let targetPhone =
       record.customerType === 'other_shop'
         ? record.shopkeeperMobile || record.customerMobile
         : record.customerMobile;
 
-    if (!isValidWhatsAppPhone(targetPhone)) {
+    if (!cleanIndianTenDigits(targetPhone)) {
       const entered = await promptPhoneNumber({
         title: record.customerType === 'other_shop' ? 'Enter Dealer WhatsApp Number' : 'Enter Customer WhatsApp Number',
-        message: 'Enter a valid 10-digit mobile number to share the Shivaji Mobile Receipt image on WhatsApp.',
+        message: 'Enter a valid 10-digit mobile number to open the direct WhatsApp chat with this bill.',
         initialValue: targetPhone,
-        confirmLabel: 'Send Bill on WhatsApp'
+        confirmLabel: 'Send WhatsApp'
       });
       if (!entered) return;
       targetPhone = entered;
+    }
+
+    if (!cleanIndianTenDigits(targetPhone)) {
+      notify('Please enter a valid 10-digit Indian WhatsApp number.', 'error');
+      return;
     }
 
     setWhatsAppSharingId(record.id);
     try {
       const dealerBalance = getDealerPendingLedgerBalance(record);
       const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
-      const result = await shareReceiptCardViaWhatsApp({
-        elementId,
-        fileName: buildReceiptPngFileName(record),
-        phone: targetPhone,
-        text: msg,
-        title: `Shivaji Mobile Receipt - ${record.tokenNo}`,
-        pixelRatio: 2.5,
-        backgroundColor: '#F7F5F0'
-      });
-      if (result.method !== 'cancelled') {
-        notify(result.message, 'success');
-      }
-    } catch (err: any) {
-      // Fallback to text WhatsApp link if image capture fails unexpectedly
-      const dealerBalance = getDealerPendingLedgerBalance(record);
-      const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
-      const digits = targetPhone.replace(/\D/g, '');
-      const waPhone =
-        digits.length === 10
-          ? `91${digits}`
-          : digits.startsWith('91') && digits.length === 12
-          ? digits
-          : `91${digits.slice(-10)}`;
-      openSafeUrl(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`);
-      notify(err?.message || 'Opened WhatsApp chat with bill details.', 'info');
+      openDirectFrpWhatsAppChat(targetPhone, msg);
+      notify('Opened WhatsApp chat with FRP bill details.', 'success');
     } finally {
       setWhatsAppSharingId(null);
+    }
+  };
+
+  const handleDownloadConfirmedReceiptPng = async (
+    record: FrpRecord,
+    elementId: string = 'shivaji-frp-confirmed-receipt-export'
+  ) => {
+    if (downloadingPngId) return;
+    setDownloadingPngId(record.id);
+    try {
+      await downloadElementAsPng({
+        elementId,
+        fileName: buildReceiptPngFileName(record),
+        pixelRatio: 3,
+        backgroundColor: '#F7F5F0'
+      });
+      notify(`Receipt PNG downloaded for ${record.tokenNo}!`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Could not download receipt PNG.', 'error');
+    } finally {
+      setDownloadingPngId(null);
     }
   };
 
@@ -1932,41 +1962,51 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
         ? record.shopkeeperMobile || record.customerMobile
         : record.customerMobile;
 
-    if (!isValidWhatsAppPhone(targetPhone)) {
+    if (!cleanIndianTenDigits(targetPhone)) {
       const entered = await promptPhoneNumber({
         title: record.customerType === 'other_shop' ? 'Enter Dealer WhatsApp Number' : 'Enter Customer WhatsApp Number',
-        message: 'Enter a valid 10-digit mobile number to share the Shivaji Mobile Receipt image on WhatsApp.',
+        message: 'Enter a valid 10-digit mobile number to open the direct WhatsApp chat with this bill.',
         initialValue: targetPhone,
-        confirmLabel: 'Send Bill on WhatsApp'
+        confirmLabel: 'Send WhatsApp'
       });
       if (!entered) return;
       targetPhone = entered;
     }
 
+    if (!cleanIndianTenDigits(targetPhone)) {
+      notify('Please enter a valid 10-digit Indian WhatsApp number.', 'error');
+      return;
+    }
+
     setWhatsAppSharingId(record.id);
-    setLedgerShareRecord(record);
     try {
-      // Allow off-screen FrpServiceReceiptCard to mount cleanly before html-to-image capture
-      await new Promise((resolve) => window.setTimeout(resolve, 200));
       const dealerBalance = getDealerPendingLedgerBalance(record);
       const msg = buildFrpWhatsAppBillMessage(record, dealerBalance);
-      const result = await shareReceiptCardViaWhatsApp({
+      openDirectFrpWhatsAppChat(targetPhone, msg);
+      notify('Opened WhatsApp chat with FRP bill details.', 'success');
+    } finally {
+      setWhatsAppSharingId(null);
+    }
+  };
+
+  const handleDownloadLedgerReceiptPng = async (record: FrpRecord) => {
+    if (downloadingPngId) return;
+    setDownloadingPngId(record.id);
+    setLedgerShareRecord(record);
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 180));
+      await downloadElementAsPng({
         elementId: 'shivaji-frp-ledger-receipt-export',
         fileName: buildReceiptPngFileName(record),
-        phone: targetPhone,
-        text: msg,
-        title: `Shivaji Mobile Receipt - ${record.tokenNo}`,
-        pixelRatio: 2.5,
+        pixelRatio: 3,
         backgroundColor: '#F7F5F0'
       });
-      if (result.method !== 'cancelled') {
-        notify(result.message, 'success');
-      }
+      notify(`Receipt PNG downloaded for ${record.tokenNo}!`, 'success');
     } catch (err: any) {
-      notify(err?.message || 'Could not capture receipt image for WhatsApp.', 'error');
+      notify(err?.message || 'Could not download receipt PNG.', 'error');
     } finally {
       setLedgerShareRecord(null);
-      setWhatsAppSharingId(null);
+      setDownloadingPngId(null);
     }
   };
 
@@ -1986,10 +2026,26 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       : `Shivaji_Undertaking_${record.tokenNo}_${safeName || 'Slip'}.png`;
   };
 
-  const buildSlipSummaryText = (record: FrpRecord) =>
-    printTemplateKind === 'receipt'
-      ? buildFrpWhatsAppBillMessage(record, getDealerPendingLedgerBalance(record))
-      : `SHIVAJI MOBILE — Undertaking & Service Slip\nJob ID: ${record.tokenNo}\nDevice: ${record.mobileBrand} ${record.modelName}\nWork: ${record.workType}\nCharge: ₹${record.charge} (${record.paymentMode})\nThank you for visiting Shivaji Mobile, Bagdona!`;
+  const buildSlipSummaryText = (record: FrpRecord) => {
+    if (printTemplateKind === 'receipt') {
+      return buildFrpWhatsAppBillMessage(record, getDealerPendingLedgerBalance(record));
+    }
+    const techNotes = getRecordTechnicalNotes(record);
+    const lines = [
+      `SHIVAJI MOBILE — Undertaking & Service Slip`,
+      `Job ID: ${record.tokenNo}`,
+      `Device: ${record.mobileBrand} ${record.modelName}`,
+      `Work: ${record.workType}`
+    ];
+    if (techNotes) {
+      lines.push(`Technical Notes: ${techNotes}`);
+    }
+    lines.push(
+      `Charge: ₹${record.charge} (${record.paymentMode})`,
+      `Thank you for visiting Shivaji Mobile, Bagdona!`
+    );
+    return lines.join('\n');
+  };
 
   const handleShareSlipWhatsApp = async (record: FrpRecord) => {
     if (slipActionBusy) return;
@@ -1998,33 +2054,26 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
         ? record.shopkeeperMobile || record.customerMobile
         : record.customerMobile;
 
-    if (!isValidWhatsAppPhone(targetPhone)) {
+    if (!cleanIndianTenDigits(targetPhone)) {
       const entered = await promptPhoneNumber({
         title: record.customerType === 'other_shop' ? 'Enter Dealer WhatsApp Number' : 'Enter Customer WhatsApp Number',
-        message: 'Enter a valid 10-digit mobile number to share the Shivaji Mobile receipt/slip image on WhatsApp.',
+        message: 'Enter a valid 10-digit mobile number to open the direct WhatsApp chat with this bill.',
         initialValue: targetPhone,
-        confirmLabel: 'Send Bill on WhatsApp'
+        confirmLabel: 'Send WhatsApp'
       });
       if (!entered) return;
       targetPhone = entered;
     }
 
+    if (!cleanIndianTenDigits(targetPhone)) {
+      notify('Please enter a valid 10-digit Indian WhatsApp number.', 'error');
+      return;
+    }
+
     setSlipActionBusy('whatsapp');
     try {
-      const result = await shareReceiptCardViaWhatsApp({
-        elementId: 'shivaji-legal-slip-export',
-        fileName: buildSlipFileName(record),
-        phone: targetPhone,
-        text: buildSlipSummaryText(record),
-        title: `Shivaji Mobile ${printTemplateKind === 'receipt' ? 'Receipt' : 'Undertaking Slip'} - ${record.tokenNo}`,
-        pixelRatio: 2.5,
-        backgroundColor: '#F7F5F0'
-      });
-      if (result.method !== 'cancelled') {
-        notify(result.message, 'success');
-      }
-    } catch (err: any) {
-      notify(err?.message || 'Could not share receipt image.', 'error');
+      openDirectFrpWhatsAppChat(targetPhone, buildSlipSummaryText(record));
+      notify('Opened WhatsApp chat with FRP bill details.', 'success');
     } finally {
       setSlipActionBusy(null);
     }
@@ -3033,22 +3082,36 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {/* 1-Click Send Receipt Image on WhatsApp */}
+                      {/* 1-Click Direct WhatsApp Chat */}
                       <button
                         type="button"
                         disabled={whatsAppSharingId !== null}
                         onClick={() => handleShareLedgerRecordWhatsApp(record)}
                         className="flex items-center gap-1 px-2.5 py-2 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-xs disabled:opacity-60"
-                        title="Send Receipt Template Image on WhatsApp"
+                        title="Send WhatsApp Bill Directly"
                       >
                         {whatsAppSharingId === record.id ? (
                           <Loader2 size={14} className="animate-spin" />
                         ) : (
                           <MessageCircle size={14} />
                         )}
-                        <span className="hidden sm:inline">
-                          {whatsAppSharingId === record.id ? 'Preparing...' : 'Send Bill'}
-                        </span>
+                        <span className="hidden sm:inline">Send WhatsApp</span>
+                      </button>
+
+                      {/* Compact Download Receipt PNG */}
+                      <button
+                        type="button"
+                        disabled={downloadingPngId !== null}
+                        onClick={() => handleDownloadLedgerReceiptPng(record)}
+                        className="p-2 bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all cursor-pointer disabled:opacity-60"
+                        title="Download Receipt PNG"
+                        aria-label="Download Receipt PNG"
+                      >
+                        {downloadingPngId === record.id ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Download size={14} />
+                        )}
                       </button>
 
                       {/* Copy WhatsApp / Police Text */}
@@ -4122,6 +4185,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         record={liveRec}
                         livePhotoUrl={dedicatedCustomerPhoto}
                         documentProofLabel={docProofLabel}
+                        technicalNotes={getRecordTechnicalNotes(liveRec)}
                         dealerLedgerBalance={dealerBalance}
                         shopProfile={shopProfile}
                         brandingSettings={brandingSettings}
@@ -4133,23 +4197,37 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
 
               {/* Bottom Action Bar */}
               <div className="flex-shrink-0 px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090D16] space-y-2">
-                <button
-                  type="button"
-                  disabled={whatsAppSharingId !== null}
-                  onClick={() => handleSendConfirmedBillWhatsApp(liveRec, 'shivaji-frp-confirmed-receipt-export')}
-                  className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#1ebe5d] active:scale-[0.99] text-white font-extrabold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-60"
-                >
-                  {whatsAppSharingId === liveRec.id ? (
-                    <Loader2 size={18} className="animate-spin" />
-                  ) : (
-                    <MessageCircle size={18} />
-                  )}
-                  <span>
-                    {whatsAppSharingId === liveRec.id
-                      ? 'Preparing Receipt Image...'
-                      : 'Send Bill on WhatsApp'}
-                  </span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={whatsAppSharingId !== null}
+                    onClick={() => handleSendConfirmedBillWhatsApp(liveRec)}
+                    className="flex-1 py-3 px-4 bg-[#25D366] hover:bg-[#1ebe5d] active:scale-[0.99] text-white font-extrabold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    {whatsAppSharingId === liveRec.id ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <MessageCircle size={18} />
+                    )}
+                    <span>Send WhatsApp</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={downloadingPngId !== null}
+                    onClick={() => handleDownloadConfirmedReceiptPng(liveRec, 'shivaji-frp-confirmed-receipt-export')}
+                    title="Download Receipt PNG"
+                    aria-label="Download Receipt PNG"
+                    className="py-3 px-3.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    {downloadingPngId === liveRec.id ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <Download size={18} />
+                    )}
+                    <span className="hidden sm:inline">Download PNG</span>
+                  </button>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {showLegalSlipAction && (
@@ -4198,6 +4276,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               record={liveRec}
               livePhotoUrl={dedicatedCustomerPhoto}
               documentProofLabel={docProofLabel}
+              technicalNotes={getRecordTechnicalNotes(liveRec)}
               dealerLedgerBalance={dealerBalance}
               shopProfile={shopProfile}
               brandingSettings={brandingSettings}
@@ -4578,6 +4657,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                         record={slipRecord}
                         livePhotoUrl={slipPhoto}
                         documentProofLabel={docProofLabel}
+                        technicalNotes={getRecordTechnicalNotes(slipRecord)}
                         dealerLedgerBalance={dealerBalance}
                         shopProfile={shopProfile}
                         brandingSettings={brandingSettings}
@@ -4611,7 +4691,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                     ) : (
                       <MessageCircle size={15} />
                     )}
-                    <span>{slipActionBusy === 'whatsapp' ? 'Preparing...' : 'Send Bill on WhatsApp'}</span>
+                    <span>{slipActionBusy === 'whatsapp' ? 'Opening...' : 'Send WhatsApp'}</span>
                   </button>
 
                   <button
@@ -4680,6 +4760,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
                 record={slipRecord}
                 livePhotoUrl={slipPhoto}
                 documentProofLabel={docProofLabel}
+                technicalNotes={getRecordTechnicalNotes(slipRecord)}
                 dealerLedgerBalance={dealerBalance}
                 shopProfile={shopProfile}
                 brandingSettings={brandingSettings}
@@ -5087,6 +5168,7 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
           record={ledgerShareRecord}
           livePhotoUrl={resolveCustomerLivePhoto(ledgerShareRecord)}
           documentProofLabel={ledgerShareRecord.documentProofType || inferDocProofFromRecord(ledgerShareRecord)}
+          technicalNotes={getRecordTechnicalNotes(ledgerShareRecord)}
           dealerLedgerBalance={getDealerPendingLedgerBalance(ledgerShareRecord)}
           shopProfile={shopProfile}
           brandingSettings={brandingSettings}
