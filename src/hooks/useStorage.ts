@@ -315,7 +315,11 @@ function parseTimestampMs(val?: string): number {
 function mergeRecordsById<T extends { id: string }>(
   primary: T[],
   secondary: T[],
-  getTs: (item: T) => number
+  getTs: (item: T) => number,
+  options?: {
+    hasDiff?: (existing: T, incoming: T) => boolean;
+    preferSecondaryOnEqualTs?: boolean;
+  }
 ): { merged: T[]; addedOrUpdatedFromSecondary: T[] } {
   const map = new Map<string, T>();
   primary.forEach((item) => {
@@ -328,9 +332,20 @@ function mergeRecordsById<T extends { id: string }>(
     if (!existing) {
       map.set(item.id, item);
       addedOrUpdatedFromSecondary.push(item);
-    } else if (getTs(item) > getTs(existing)) {
-      map.set(item.id, item);
-      addedOrUpdatedFromSecondary.push(item);
+    } else {
+      const incomingTs = getTs(item);
+      const existingTs = getTs(existing);
+      if (incomingTs > existingTs) {
+        map.set(item.id, item);
+        addedOrUpdatedFromSecondary.push(item);
+      } else if (
+        incomingTs === existingTs &&
+        options?.preferSecondaryOnEqualTs &&
+        options?.hasDiff?.(existing, item)
+      ) {
+        map.set(item.id, item);
+        addedOrUpdatedFromSecondary.push(item);
+      }
     }
   });
   return { merged: Array.from(map.values()), addedOrUpdatedFromSecondary };
@@ -774,7 +789,9 @@ export function useStorage(
               tCode.includes('deadline')
             ) {
               primaryFailedTransient = true;
-            } else if (!tCode.includes('permission')) {
+            } else if (tCode.includes('permission') || tCode.includes('unauthorized-domain')) {
+              handleFirestoreError(tombErr, OperationType.WRITE, `deleted_records/${validTombstoneId}`);
+            } else {
               console.warn(`deleted_records write skipped for ${validTombstoneId}:`, tombErr?.message);
             }
           }
@@ -1205,6 +1222,7 @@ export function useStorage(
     readMirroredShopBranding()
   );
   const [isDbInitialized, setIsDbInitialized] = useState<boolean>(false);
+  const [isSqliteActive, setIsSqliteActive] = useState<boolean>(true);
 
   // 2. Database Stats & Snapshots
   const [snapshots, setSnapshots] = useState<LocalSnapshot[]>([]);
@@ -1252,6 +1270,20 @@ export function useStorage(
       try {
         console.log('📦 Starting AccessoryPro SQLite Engine...');
         await sqliteDb.init();
+        const sqliteReady = sqliteDb.isAvailable();
+        if (isMounted) {
+          setIsSqliteActive(sqliteReady);
+        }
+
+        // If SQLite/WASM fell back, skip migrations/queries and hydrate directly from local mirror + Firestore
+        if (!sqliteReady) {
+          console.warn('⚠️ SQLite unavailable in this runtime — continuing seamlessly with Firestore + local mirror.');
+          if (isMounted) {
+            setIsDbInitialized(true);
+            refreshDbStats();
+          }
+          return;
+        }
 
         // 1. Run migration from legacy LocalStorage if needed
         await DbRepository.migrateFromLocalStorageIfFirstRun();
@@ -1566,6 +1598,7 @@ export function useStorage(
       } catch (err) {
         console.error('SQLite initialization failed:', err);
         if (isMounted) {
+          setIsSqliteActive(false);
           setIsDbInitialized(true);
         }
       }
@@ -1632,19 +1665,19 @@ export function useStorage(
               data: sanitizeCategoryForCloud(cat, user.uid)
             });
           });
-          products.forEach((prod) => {
+          products.filter((p) => !isRecordDeleted('products', p.id)).forEach((prod) => {
             ops.push({
               ref: doc(db, 'products', `${SHARED_SHOP_ID}_${prod.id}`),
               data: cleanFirestoreData({ ...prod, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: prod.createdBy || actorEmail })
             });
           });
-          transactions.forEach((tx) => {
+          transactions.filter((t) => !isRecordDeleted('transactions', t.id)).forEach((tx) => {
             ops.push({
               ref: doc(db, 'transactions', `${SHARED_SHOP_ID}_${tx.id}`),
               data: cleanFirestoreData({ ...tx, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: tx.createdBy || actorEmail })
             });
           });
-          frpRecords.forEach((frp) => {
+          frpRecords.filter((f) => !isRecordDeleted('frp_records', f.id)).forEach((frp) => {
             ops.push({
               ref: doc(db, 'frp_records', `${SHARED_SHOP_ID}_${frp.id}`),
               data: cleanFirestoreData({
@@ -1655,19 +1688,21 @@ export function useStorage(
               })
             });
           });
-          khataParties.forEach((party) => {
+          khataParties.filter((p) => !isRecordDeleted('khata_parties', p.id)).forEach((party) => {
             ops.push({
               ref: doc(db, 'khata_parties', `${SHARED_SHOP_ID}_${party.id}`),
               data: cleanFirestoreData({ ...party, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: party.createdBy || actorEmail })
             });
           });
-          khataEntries.forEach((entry) => {
-            ops.push({
-              ref: doc(db, 'khata_entries', `${SHARED_SHOP_ID}_${entry.id}`),
-              data: cleanFirestoreData({ ...entry, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: entry.createdBy || actorEmail })
+          khataEntries
+            .filter((e) => !isRecordDeleted('khata_entries', e.id) && !isRecordDeleted('khata_parties', e.partyId))
+            .forEach((entry) => {
+              ops.push({
+                ref: doc(db, 'khata_entries', `${SHARED_SHOP_ID}_${entry.id}`),
+                data: cleanFirestoreData({ ...entry, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: entry.createdBy || actorEmail })
+              });
             });
-          });
-          shopExpenses.forEach((exp) => {
+          shopExpenses.filter((e) => !isRecordDeleted('shop_expenses', e.id)).forEach((exp) => {
             ops.push({
               ref: doc(db, 'shop_expenses', `${SHARED_SHOP_ID}_${exp.id}`),
               data: cleanFirestoreData({ ...exp, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: exp.createdBy || actorEmail })
@@ -1677,6 +1712,12 @@ export function useStorage(
             ops.push({
               ref: doc(db, 'galla_closings', `${SHARED_SHOP_ID}_${gc.id}`),
               data: cleanFirestoreData({ ...gc, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: gc.createdBy || actorEmail })
+            });
+          });
+          repairJobs.filter((j) => !isRecordDeleted('repair_jobs', j.id)).forEach((rj) => {
+            ops.push({
+              ref: doc(db, 'repair_jobs', `${SHARED_SHOP_ID}_${rj.id}`),
+              data: cleanFirestoreData({ ...rj, shopId: SHARED_SHOP_ID, userId: user.uid, createdBy: rj.createdBy || actorEmail })
             });
           });
           if (shopProfile && shopProfile.shopName?.trim()) {
@@ -2628,6 +2669,20 @@ export function useStorage(
         setRepairJobs(nextJobs);
       }
       jobIds.forEach((jid) => DbRepository.deleteRepairJob(jid).catch(console.error));
+    }
+
+    const gallaIds = Array.from(byCol.get('galla_closings') || []);
+    if (gallaIds.length > 0) {
+      const gallaSet = new Set(gallaIds);
+      setGallaClosings((prev) => {
+        const next = prev.filter((g) => !gallaSet.has(g.id));
+        if (next.length !== prev.length) {
+          mirrorLocalState('accessories_galla_closings', next);
+          return next;
+        }
+        return prev;
+      });
+      gallaIds.forEach((gid) => DbRepository.deleteGallaClosing(gid).catch(console.error));
     }
   }, [isDbInitialized, fbDeletedRecords, fbRemovedEvents]);
 
@@ -5878,15 +5933,32 @@ export function useStorage(
         }
       } catch {}
 
+      const preferCloudOnEqualTs = fbFromCache === false;
+
       if (cloudCategories && cloudCategories.length > 0) {
         setCategories((prev) => {
           const next = [...prev];
           const toSave: Category[] = [];
           cloudCategories.forEach((fc) => {
             if (!fc?.key || !fc?.name || deletedKeys.has(fc.key)) return;
-            if (!next.some((lc) => lc.key === fc.key)) {
+            const existingIdx = next.findIndex((lc) => lc.key === fc.key);
+            if (existingIdx === -1) {
               next.push(fc);
               toSave.push(fc);
+            } else if (preferCloudOnEqualTs) {
+              const lc = next[existingIdx];
+              const isDiff =
+                lc.name !== fc.name ||
+                lc.icon !== fc.icon ||
+                lc.gradientFrom !== fc.gradientFrom ||
+                lc.gradientTo !== fc.gradientTo ||
+                JSON.stringify(lc.subTags || []) !== JSON.stringify(fc.subTags || []) ||
+                Boolean(lc.isServiceOnly) !== Boolean(fc.isServiceOnly) ||
+                (lc.sortOrder ?? 99) !== (fc.sortOrder ?? 99);
+              if (isDiff) {
+                next[existingIdx] = fc;
+                toSave.push(fc);
+              }
             }
           });
           if (toSave.length === 0) return prev;
@@ -5904,7 +5976,23 @@ export function useStorage(
             const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
               prev,
               safeCloudProducts,
-              (p) => parseTimestampMs(p.lastUpdated)
+              (p) => parseTimestampMs(p.lastUpdated),
+              {
+                preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+                hasDiff: (a, b) =>
+                  a.quantity !== b.quantity ||
+                  a.purchaseCost !== b.purchaseCost ||
+                  a.recommendedSellPrice !== b.recommendedSellPrice ||
+                  (a.minSellPrice ?? null) !== (b.minSellPrice ?? null) ||
+                  a.name !== b.name ||
+                  a.categoryKey !== b.categoryKey ||
+                  (a.subTag || '') !== (b.subTag || '') ||
+                  (a.warrantyMonths || 0) !== (b.warrantyMonths || 0) ||
+                  (a.defectiveQuantity || 0) !== (b.defectiveQuantity || 0) ||
+                  (a.boxCode || '') !== (b.boxCode || '') ||
+                  (a.glassType || '') !== (b.glassType || '') ||
+                  (a.compatibleModels || '') !== (b.compatibleModels || '')
+              }
             );
             if (addedOrUpdatedFromSecondary.length === 0) return prev;
             productsRef.current = merged;
@@ -5932,7 +6020,20 @@ export function useStorage(
             const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
               prev,
               safeCloudTransactions,
-              (t) => parseTimestampMs(t.date)
+              (t) => parseTimestampMs(t.date),
+              {
+                preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+                hasDiff: (a, b) =>
+                  a.unitPrice !== b.unitPrice ||
+                  a.quantity !== b.quantity ||
+                  a.productName !== b.productName ||
+                  (a.paymentMode || '') !== (b.paymentMode || '') ||
+                  (a.notes || '') !== (b.notes || '') ||
+                  (a.customerName || '') !== (b.customerName || '') ||
+                  (a.customerPhone || '') !== (b.customerPhone || '') ||
+                  (a.warrantyMonths || 0) !== (b.warrantyMonths || 0) ||
+                  (a.warrantyExpiry || '') !== (b.warrantyExpiry || '')
+              }
             );
             if (addedOrUpdatedFromSecondary.length === 0) return prev;
             merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
@@ -5961,7 +6062,28 @@ export function useStorage(
             const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
               prev,
               safeCloudFrpRecords,
-              (r) => parseTimestampMs(r.date)
+              (r) => parseTimestampMs(r.date),
+              {
+                preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+                hasDiff: (a, b) =>
+                  a.paymentMode !== b.paymentMode ||
+                  a.charge !== b.charge ||
+                  a.status !== b.status ||
+                  a.customerName !== b.customerName ||
+                  (a.customerMobile || '') !== (b.customerMobile || '') ||
+                  a.workType !== b.workType ||
+                  (a.technicianNotes || '') !== (b.technicianNotes || '') ||
+                  a.mobileBrand !== b.mobileBrand ||
+                  a.modelName !== b.modelName ||
+                  a.imei1 !== b.imei1 ||
+                  (a.imei2 || '') !== (b.imei2 || '') ||
+                  (a.documentProofType || '') !== (b.documentProofType || '') ||
+                  (a.slipDriveUrl || '') !== (b.slipDriveUrl || '') ||
+                  (a.docDriveUrl || '') !== (b.docDriveUrl || '') ||
+                  (a.fileUrl || '') !== (b.fileUrl || '') ||
+                  (a.sheetUrl || '') !== (b.sheetUrl || '') ||
+                  (a.driveSyncStatus || '') !== (b.driveSyncStatus || '')
+              }
             );
             if (addedOrUpdatedFromSecondary.length === 0) return prev;
             merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
@@ -5981,7 +6103,18 @@ export function useStorage(
             const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
               prev,
               safeCloudKhataParties,
-              (p) => parseTimestampMs(p.updatedAt)
+              (p) => parseTimestampMs(p.updatedAt),
+              {
+                preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+                hasDiff: (a, b) =>
+                  a.name !== b.name ||
+                  (a.phone || '') !== (b.phone || '') ||
+                  a.partyType !== b.partyType ||
+                  (a.shopName || '') !== (b.shopName || '') ||
+                  (a.address || '') !== (b.address || '') ||
+                  (a.notes || '') !== (b.notes || '') ||
+                  (a.dueDate || '') !== (b.dueDate || '')
+              }
             );
             if (addedOrUpdatedFromSecondary.length === 0) return prev;
             merged.sort((a, b) => parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt));
@@ -6004,7 +6137,17 @@ export function useStorage(
             const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
               prev,
               safeCloudKhataEntries,
-              (e) => parseTimestampMs(e.date)
+              (e) => parseTimestampMs(e.date),
+              {
+                preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+                hasDiff: (a, b) =>
+                  a.amount !== b.amount ||
+                  a.entryType !== b.entryType ||
+                  (a.paymentMode || '') !== (b.paymentMode || '') ||
+                  (a.description || '') !== (b.description || '') ||
+                  a.partyId !== b.partyId ||
+                  a.partyName !== b.partyName
+              }
             );
             if (addedOrUpdatedFromSecondary.length === 0) return prev;
             merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
@@ -6025,7 +6168,16 @@ export function useStorage(
             const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
               prev,
               safeCloudExpenses,
-              (e) => parseTimestampMs(e.date)
+              (e) => parseTimestampMs(e.date),
+              {
+                preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+                hasDiff: (a, b) =>
+                  a.title !== b.title ||
+                  a.category !== b.category ||
+                  a.amount !== b.amount ||
+                  a.paymentMode !== b.paymentMode ||
+                  (a.notes || '') !== (b.notes || '')
+              }
             );
             if (addedOrUpdatedFromSecondary.length === 0) return prev;
             merged.sort((a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date));
@@ -6042,7 +6194,18 @@ export function useStorage(
           const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
             prev,
             cloudGallaClosings,
-            (c) => parseTimestampMs(c.closedAt)
+            (c) => parseTimestampMs(c.closedAt),
+            {
+              preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+              hasDiff: (a, b) =>
+                a.openingCash !== b.openingCash ||
+                a.cashSales !== b.cashSales ||
+                a.upiSales !== b.upiSales ||
+                a.creditSales !== b.creditSales ||
+                a.actualCashCounted !== b.actualCashCounted ||
+                a.difference !== b.difference ||
+                (a.notes || '') !== (b.notes || '')
+            }
           );
           if (addedOrUpdatedFromSecondary.length === 0) return prev;
           merged.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
@@ -6059,7 +6222,19 @@ export function useStorage(
             const { merged, addedOrUpdatedFromSecondary } = mergeRecordsById(
               prev,
               safeCloudJobs,
-              (j) => parseTimestampMs(j.updatedAt || j.createdAt)
+              (j) => parseTimestampMs(j.updatedAt || j.createdAt),
+              {
+                preferSecondaryOnEqualTs: preferCloudOnEqualTs,
+                hasDiff: (a, b) =>
+                  a.status !== b.status ||
+                  a.finalCost !== b.finalCost ||
+                  a.estimatedCost !== b.estimatedCost ||
+                  a.advancePaid !== b.advancePaid ||
+                  (a.technicianNotes || '') !== (b.technicianNotes || '') ||
+                  (a.deliveredAt || '') !== (b.deliveredAt || '') ||
+                  (a.billedTransactionId || '') !== (b.billedTransactionId || '') ||
+                  a.problemDescription !== b.problemDescription
+              }
             );
             if (addedOrUpdatedFromSecondary.length === 0) return prev;
             merged.sort((a, b) => parseTimestampMs(b.createdAt) - parseTimestampMs(a.createdAt));
@@ -6077,11 +6252,22 @@ export function useStorage(
             prev.shopName === DEFAULT_SHOP_PROFILE.shopName &&
             !prev.upiId &&
             prev.phone === DEFAULT_SHOP_PROFILE.phone;
-          if (!isLocalDefault) return prev;
+          if (!isLocalDefault && !preferCloudOnEqualTs) return prev;
           const mergedProfile: ShopProfile = {
             ...DEFAULT_SHOP_PROFILE,
             ...cloudShopProfile
           };
+          const changed =
+            prev.shopName !== mergedProfile.shopName ||
+            prev.tagline !== mergedProfile.tagline ||
+            prev.address !== mergedProfile.address ||
+            prev.phone !== mergedProfile.phone ||
+            prev.gstin !== mergedProfile.gstin ||
+            prev.upiId !== mergedProfile.upiId ||
+            prev.receiptFooter !== mergedProfile.receiptFooter ||
+            prev.instagramHandle !== mergedProfile.instagramHandle ||
+            prev.instagramUrl !== mergedProfile.instagramUrl;
+          if (!changed) return prev;
           setShopUpiIdState(mergedProfile.upiId || '');
           mirrorLocalState('accessories_shop_profile', mergedProfile);
           DbRepository.setShopProfile(mergedProfile).catch(console.error);
@@ -6095,7 +6281,7 @@ export function useStorage(
       console.error('Non-destructive cloud merge error:', err);
       return false;
     }
-  }, [refreshDbStats, isRecordDeleted]);
+  }, [refreshDbStats, isRecordDeleted, fbFromCache]);
 
   return {
     categories,
@@ -6160,7 +6346,7 @@ export function useStorage(
     isRecordDeleted,
     // SQLite Desktop Engine & Backup Tools
     isLocalDesktopDB: true,
-    isSqliteActive: true,
+    isSqliteActive,
     dbStats,
     snapshots,
     autoBackupConfig,

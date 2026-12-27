@@ -27,6 +27,8 @@ import {
   isConfigured,
   handleFirestoreError,
   isTransientOfflineError,
+  isPermissionDeniedError,
+  isUnauthorizedDomainError,
   OperationType,
   cleanFirestoreData
 } from '../lib/firebase';
@@ -578,6 +580,31 @@ export function useFirebase() {
     };
   }, []);
 
+  // Surface permission-denied & auth/unauthorized-domain errors from any Firestore write in the app
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleGlobalFirebaseError = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        code?: string;
+        path?: string;
+        operationType?: string;
+        message?: string;
+      }>).detail;
+      if (!detail) return;
+      if (detail.code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname;
+        setSyncError(`Unauthorized domain (${host}) — add to Firebase Authorized Domains.`);
+      } else if (detail.code === 'permission-denied') {
+        const target = detail.path ? detail.path.split('/')[0] : 'Firestore';
+        setSyncError(
+          `Permission denied (${target}) — check Firestore Rules & signed-in account.`
+        );
+      }
+    };
+    window.addEventListener('shivaji-firebase-error', handleGlobalFirebaseError);
+    return () => window.removeEventListener('shivaji-firebase-error', handleGlobalFirebaseError);
+  }, []);
+
   // Legacy Sync Code state kept for backward compatibility
   const [syncCode, setSyncCodeState] = useState<string>(() => {
     const saved = localStorage.getItem('accessories_sync_code');
@@ -815,11 +842,16 @@ export function useFirebase() {
         }
       })
       .catch((err: any) => {
-        console.error('Firebase redirect result error:', err);
-        if (!isMounted) return;
-        if (err?.code === 'auth/unauthorized-domain') {
-          setAuthError(`Domain unauthorized: ${window.location.hostname}. Please add it to Firebase Console > Authentication > Settings > Authorized domains.`);
+        if (err?.code === 'auth/unauthorized-domain' || isUnauthorizedDomainError(err)) {
+          const msg = `Domain unauthorized: ${window.location.hostname}. Please add it to Firebase Console > Authentication > Settings > Authorized domains.`;
+          console.warn('[Shivaji Cloud Sync] auth/unauthorized-domain:', msg);
+          if (isMounted) {
+            setAuthError(msg);
+            setSyncError(`Unauthorized domain (${window.location.hostname})`);
+          }
+          return;
         }
+        console.error('Firebase redirect result error:', err);
       })
       .finally(() => {
         redirectSettled = true;
@@ -935,10 +967,17 @@ export function useFirebase() {
         return;
       }
       handleFirestoreError(error, op, collectionLabel);
-      if (isFirestorePermissionError(error)) {
+      if (isUnauthorizedDomainError(error)) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'domain';
+        console.warn(`[Shivaji Cloud Sync] auth/unauthorized-domain on ${collectionLabel} (${host}).`);
+        setSyncError(`Unauthorized domain (${host}) — add to Firebase Authorized Domains.`);
+      } else if (isFirestorePermissionError(error) || isPermissionDeniedError(error)) {
         deniedCollections.add(collectionLabel);
+        console.warn(
+          `[Shivaji Cloud Sync] permission-denied on ${collectionLabel}. Publish updated Firestore Rules for shivaji-20469.`
+        );
         setSyncError(
-          `Firebase Firestore Rules blocked (${Array.from(deniedCollections).join(', ')}). Firebase Console (shivaji-20469) > Firestore Database > Rules publish karein.`
+          `Permission denied (${Array.from(deniedCollections).join(', ')}) — publish Firestore Rules in Firebase Console.`
         );
       } else {
         setSyncError(`Firebase sync error (${collectionLabel}): ${error?.message || 'Connection failed'}`);
@@ -1050,6 +1089,8 @@ export function useFirebase() {
         },
         (error) => {
           sharedLoaded = true;
+          sharedFromCache = false;
+          emitMerged();
           reportListenerError(colName, OperationType.LIST, error);
           setLoadedQueries((prev) => ({ ...prev, [loadedKey]: true }));
         }
@@ -1094,12 +1135,20 @@ export function useFirebase() {
         (error) => {
           legacyLoaded = true;
           legacyFromCache = false;
-          // Legacy fallback query should never break primary shared workspace sync or spam offline warnings
+          // Emit immediately so a denied/unavailable legacy fallback query never traps fbFromCache === true
+          emitMerged();
           if (isTransientOfflineError(error)) {
             setFbOfflineDegraded(true);
             return;
           }
-          console.warn(`Legacy Owner query skipped for ${colName}:`, error?.code || error?.message);
+          if (isFirestorePermissionError(error)) {
+            console.warn(
+              `[Shivaji Cloud Sync] Legacy query permission-denied for ${colName} (primary shopId listener remains active):`,
+              error?.code || error?.message
+            );
+          } else {
+            console.warn(`Legacy Owner query skipped for ${colName}:`, error?.code || error?.message);
+          }
         }
       );
 
@@ -1359,6 +1408,8 @@ export function useFirebase() {
         setLoadedQueries((prev) => ({ ...prev, shopProfile: true }));
       },
       (error) => {
+        syncMeta.shop_profiles.fromCache = false;
+        updateAggregatedSyncMeta();
         reportListenerError('shop_profiles', OperationType.GET, error);
         setLoadedQueries((prev) => ({ ...prev, shopProfile: true }));
       }
@@ -1405,6 +1456,8 @@ export function useFirebase() {
         }
       },
       (error) => {
+        syncMeta.shop_settings.fromCache = false;
+        updateAggregatedSyncMeta();
         if (isTransientOfflineError(error)) {
           setFbOfflineDegraded(true);
           return;
@@ -1458,9 +1511,15 @@ export function useFirebase() {
         applyCloudTombstoneSnapshot(mapped);
       })
       .catch((err) => {
-        if (!isTransientOfflineError(err) && !isFirestorePermissionError(err)) {
-          console.warn('deleted_records initial fetch skipped:', err?.code || err?.message);
+        if (isTransientOfflineError(err)) {
+          setFbOfflineDegraded(true);
+          return;
         }
+        if (isFirestorePermissionError(err) || isUnauthorizedDomainError(err)) {
+          reportListenerError('deleted_records', OperationType.LIST, err);
+          return;
+        }
+        console.warn('[Shivaji Cloud Sync] deleted_records initial fetch skipped:', err?.code || err?.message);
       });
 
     const unsubDeletedRecords = onSnapshot(
@@ -1472,10 +1531,15 @@ export function useFirebase() {
         applyCloudTombstoneSnapshot(mapped);
       },
       (error) => {
-        if (isTransientOfflineError(error) || isFirestorePermissionError(error)) {
+        if (isTransientOfflineError(error)) {
+          setFbOfflineDegraded(true);
           return;
         }
-        console.warn('deleted_records listener skipped:', error?.code || error?.message);
+        if (isFirestorePermissionError(error) || isUnauthorizedDomainError(error)) {
+          reportListenerError('deleted_records', OperationType.LIST, error);
+          return;
+        }
+        console.warn('[Shivaji Cloud Sync] deleted_records listener skipped:', error?.code || error?.message);
       }
     );
     listeners.push(unsubDeletedRecords);
@@ -1586,9 +1650,11 @@ export function useFirebase() {
       console.warn('Popup sign-in failed:', popupError);
       const errorCode = popupError?.code || '';
 
-      if (errorCode === 'auth/unauthorized-domain') {
+      if (errorCode === 'auth/unauthorized-domain' || isUnauthorizedDomainError(popupError)) {
         const errorMsg = `Domain '${window.location.hostname}' is not authorized in Firebase Console > Authentication > Settings > Authorized Domains.`;
+        console.warn('[Shivaji Cloud Sync] auth/unauthorized-domain:', errorMsg);
         setAuthError(errorMsg);
+        setSyncError(`Unauthorized domain (${window.location.hostname})`);
         return { success: false, error: errorMsg };
       }
 
@@ -1763,8 +1829,17 @@ export function useFirebase() {
         });
         fbDeletedByCollectionRef.current = byCol;
         fbDeletedIdSetRef.current = allIds;
-      } catch {
-        // Ignore transient offline or rules restriction on deleted_records
+      } catch (tombErr: any) {
+        if (!isTransientOfflineError(tombErr)) {
+          console.warn(
+            '[Shivaji Cloud Sync] Could not refresh deleted_records before push:',
+            tombErr?.code || tombErr?.message
+          );
+          if (isFirestorePermissionError(tombErr) || isUnauthorizedDomainError(tombErr)) {
+            handleFirestoreError(tombErr, OperationType.LIST, 'deleted_records');
+            setSyncError('Permission denied (deleted_records) — publish Firestore Rules in Firebase Console.');
+          }
+        }
       }
     }
 

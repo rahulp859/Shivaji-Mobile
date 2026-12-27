@@ -456,7 +456,7 @@ export default defineConfig(({ mode }) => {
             if (!id.includes('node_modules')) return;
             if (id.includes('tesseract.js')) return 'vendor-ocr';
             if (id.includes('firebase')) return 'vendor-firebase';
-            if (id.includes('sql.js')) return 'vendor-sqlite';
+            if (id.includes('sql.js')) return undefined;
             if (id.includes('html-to-image')) return 'vendor-html-to-image';
             if (id.includes('html2canvas')) return 'vendor-html2canvas';
             if (id.includes('framer-motion') || id.includes('/motion/')) return 'vendor-motion';

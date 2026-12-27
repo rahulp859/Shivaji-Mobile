@@ -6,6 +6,7 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  memoryLocalCache,
   setLogLevel,
   Firestore
 } from 'firebase/firestore';
@@ -91,7 +92,17 @@ if (isFirebaseConfigured) {
           ? initializeFirestore(app, singleTabSettings, customDatabaseId)
           : initializeFirestore(app, singleTabSettings);
       } catch {
-        db = customDatabaseId ? getFirestore(app, customDatabaseId) : getFirestore(app);
+        try {
+          const memorySettings = {
+            localCache: memoryLocalCache(),
+            experimentalAutoDetectLongPolling: true
+          };
+          db = customDatabaseId
+            ? initializeFirestore(app, memorySettings, customDatabaseId)
+            : initializeFirestore(app, memorySettings);
+        } catch {
+          db = customDatabaseId ? getFirestore(app, customDatabaseId) : getFirestore(app);
+        }
       }
     }
   } catch (error) {
@@ -156,9 +167,34 @@ export function isTransientOfflineError(error: unknown): boolean {
   );
 }
 
+export function isPermissionDeniedError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as any)?.code || '').toLowerCase();
+  const message = String(error instanceof Error ? error.message : error).toLowerCase();
+  return (
+    code.includes('permission-denied') ||
+    code.includes('permission_denied') ||
+    message.includes('missing or insufficient permissions') ||
+    message.includes('permission_denied')
+  );
+}
+
+export function isUnauthorizedDomainError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as any)?.code || '').toLowerCase();
+  const message = String(error instanceof Error ? error.message : error).toLowerCase();
+  return (
+    code.includes('unauthorized-domain') ||
+    message.includes('auth/unauthorized-domain') ||
+    message.includes('domain is not authorized')
+  );
+}
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errMsg = error instanceof Error ? error.message : String(error);
+  const errCode = String((error as any)?.code || '');
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: errMsg,
     authInfo: {
       userId: auth?.currentUser?.uid,
       email: auth?.currentUser?.email,
@@ -176,7 +212,38 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 
   // Suppress noisy raw console logs for transient mobile/offline unavailable states
   if (!isTransientOfflineError(error)) {
-    console.error('Firestore Error: ', JSON.stringify(errInfo));
+    if (isPermissionDeniedError(error)) {
+      console.warn(
+        `[Shivaji Cloud Sync] Firestore permission-denied during ${operationType} on "${path || 'unknown'}". Verify Firestore Rules & signed-in account.`,
+        errMsg
+      );
+    } else if (isUnauthorizedDomainError(error)) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'current domain';
+      console.warn(
+        `[Shivaji Cloud Sync] Firebase auth/unauthorized-domain for "${host}". Add it in Firebase Console > Authentication > Settings > Authorized domains.`,
+        errMsg
+      );
+    } else {
+      console.error('Firestore Error: ', JSON.stringify(errInfo));
+    }
+
+    if (typeof window !== 'undefined' && (isPermissionDeniedError(error) || isUnauthorizedDomainError(error))) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('shivaji-firebase-error', {
+            detail: {
+              code: isUnauthorizedDomainError(error) ? 'auth/unauthorized-domain' : 'permission-denied',
+              operationType,
+              path: path || '',
+              message: errMsg,
+              rawCode: errCode
+            }
+          })
+        );
+      } catch {
+        // Ignore if CustomEvent dispatch fails in restricted WebView
+      }
+    }
   }
   return errInfo;
 }

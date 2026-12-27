@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { useStorage } from './hooks/useStorage';
-import { useFirebase } from './hooks/useFirebase';
+import { useFirebase, SHARED_SHOP_ID } from './hooks/useFirebase';
 import { DEFAULT_CATEGORIES } from './types';
 import { DashboardView } from './components/DashboardView';
 import { PinLockModal } from './components/PinLockModal';
@@ -294,7 +294,6 @@ export default function App() {
   // --- SAFE NON-DESTRUCTIVE LIVE SHARED-WORKSPACE MERGE (Owner & Staff stay synced in real time) ---
   useEffect(() => {
     if (!user || user.isAnonymous || !authRole) return;
-    if (!isDbInitialized || !dbLoaded || fbLoading) return;
 
     const hasCloudData =
       fbCategories.length > 0 ||
@@ -325,9 +324,6 @@ export default function App() {
   }, [
     user,
     authRole,
-    isDbInitialized,
-    dbLoaded,
-    fbLoading,
     fbProducts,
     fbCategories,
     fbTransactions,
@@ -566,19 +562,7 @@ export default function App() {
     const fbCatMap = new Map<string, (typeof fbCategories)[number]>();
     fbCategories.forEach((c) => fbCatMap.set(c.key, c));
     const missingOrModifiedCategories = isOwner
-      ? categories.filter((c) => {
-          const fc = fbCatMap.get(c.key);
-          if (!fc) return true;
-          return (
-            fc.name !== c.name ||
-            fc.icon !== c.icon ||
-            fc.gradientFrom !== c.gradientFrom ||
-            fc.gradientTo !== c.gradientTo ||
-            JSON.stringify(fc.subTags || []) !== JSON.stringify(c.subTags || []) ||
-            Boolean(fc.isServiceOnly) !== Boolean(c.isServiceOnly) ||
-            (fc.sortOrder ?? 99) !== (c.sortOrder ?? 99)
-          );
-        })
+      ? categories.filter((c) => !fbCatMap.has(c.key))
       : [];
 
     const fbProdMap = new Map<string, (typeof fbProducts)[number]>();
@@ -587,21 +571,7 @@ export default function App() {
       if (isRecordDeleted('products', p.id)) return false;
       const fp = fbProdMap.get(p.id);
       if (!fp) return true;
-      const localTs = toMs(p.lastUpdated);
-      const cloudTs = toMs(fp.lastUpdated);
-      if (localTs > cloudTs) return true;
-      if (localTs === cloudTs) {
-        return (
-          fp.quantity !== p.quantity ||
-          fp.purchaseCost !== p.purchaseCost ||
-          fp.recommendedSellPrice !== p.recommendedSellPrice ||
-          fp.name !== p.name ||
-          fp.categoryKey !== p.categoryKey ||
-          (fp.subTag || '') !== (p.subTag || '') ||
-          (fp.warrantyMonths || 0) !== (p.warrantyMonths || 0)
-        );
-      }
-      return false;
+      return toMs(p.lastUpdated) > toMs(fp.lastUpdated);
     });
 
     const fbTxIds = new Set(fbTransactions.map((t) => t.id));
@@ -609,21 +579,10 @@ export default function App() {
       (t) => !isRecordDeleted('transactions', t.id) && !fbTxIds.has(t.id)
     );
 
-    const fbFrpMap = new Map<string, (typeof frpRecords)[number]>();
-    (fbFrpRecords || []).forEach((r) => fbFrpMap.set(r.id, r));
-    const missingFrpRecords = frpRecords.filter((r) => {
-      if (isRecordDeleted('frp_records', r.id)) return false;
-      const fr = fbFrpMap.get(r.id);
-      if (!fr) return true;
-      return (
-        fr.paymentMode !== r.paymentMode ||
-        fr.charge !== r.charge ||
-        fr.status !== r.status ||
-        fr.customerName !== r.customerName ||
-        fr.workType !== r.workType ||
-        (fr.technicianNotes || '') !== (r.technicianNotes || '')
-      );
-    });
+    const fbFrpIds = new Set((fbFrpRecords || []).map((r) => r.id));
+    const missingFrpRecords = frpRecords.filter(
+      (r) => !isRecordDeleted('frp_records', r.id) && !fbFrpIds.has(r.id)
+    );
 
     const fbPartyMap = new Map<string, (typeof khataParties)[number]>();
     (fbKhataParties || []).forEach((p) => fbPartyMap.set(p.id, p));
@@ -664,11 +623,7 @@ export default function App() {
     const needsProfileSync =
       isOwner &&
       !!shopProfile?.shopName?.trim() &&
-      (!fbShopProfile ||
-        fbShopProfile.shopName !== shopProfile.shopName ||
-        fbShopProfile.upiId !== shopProfile.upiId ||
-        fbShopProfile.phone !== shopProfile.phone ||
-        fbShopProfile.address !== shopProfile.address);
+      !fbShopProfile;
 
     const totalPending =
       missingOrModifiedCategories.length +
@@ -793,6 +748,165 @@ export default function App() {
     isRecordDeleted,
     pushLocalToCloud,
     markAsSynced
+  ]);
+
+  // --- ONE-TIME AUTO-PUSH LOCAL SQLITE DATA ON FIRST LOGIN (ensures older AI Studio / local entries reach Vercel & other devices) ---
+  const firstLoginPushAttemptedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!user || user.isAnonymous || !authRole || !isDbInitialized || !dbLoaded || fbLoading || !isOnline) return;
+    if (fbFromCache || fbHasPendingWrites || fbOfflineDegraded) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const flagKey = `shivaji_first_login_autopush_v1_${SHARED_SHOP_ID}_${user.uid}`;
+    if (firstLoginPushAttemptedRef.current.has(flagKey)) return;
+    try {
+      if (window.localStorage.getItem(flagKey) === 'done') return;
+    } catch {}
+
+    const localHasData =
+      products.length > 0 ||
+      transactions.length > 0 ||
+      frpRecords.length > 0 ||
+      khataParties.length > 0 ||
+      khataEntries.length > 0 ||
+      shopExpenses.length > 0 ||
+      gallaClosings.length > 0 ||
+      repairJobs.length > 0;
+    if (!localHasData) return;
+
+    firstLoginPushAttemptedRef.current.add(flagKey);
+
+    const toMs = (v?: string) => {
+      if (!v) return 0;
+      const ms = Date.parse(v);
+      return Number.isFinite(ms) ? ms : 0;
+    };
+
+    const fbCatKeys = new Set(fbCategories.map((c) => c.key));
+    const fbProdMap = new Map<string, (typeof fbProducts)[number]>(fbProducts.map((p) => [p.id, p]));
+    const fbTxIds = new Set(fbTransactions.map((t) => t.id));
+    const fbFrpIds = new Set((fbFrpRecords || []).map((r) => r.id));
+    const fbPartyMap = new Map<string, (typeof fbKhataParties)[number]>((fbKhataParties || []).map((p) => [p.id, p]));
+    const fbEntryIds = new Set((fbKhataEntries || []).map((e) => e.id));
+    const fbExpIds = new Set((fbShopExpenses || []).map((e) => e.id));
+    const fbGallaMap = new Map<string, (typeof fbGallaClosings)[number]>((fbGallaClosings || []).map((g) => [g.id, g]));
+    const fbJobMap = new Map<string, (typeof fbRepairJobs)[number]>((fbRepairJobs || []).map((j) => [j.id, j]));
+
+    const catsToPush = isOwner ? categories.filter((c) => !fbCatKeys.has(c.key)) : [];
+    const prodsToPush = products.filter((p) => {
+      if (isRecordDeleted('products', p.id)) return false;
+      const fp = fbProdMap.get(p.id);
+      return !fp || toMs(p.lastUpdated) > toMs(fp.lastUpdated);
+    });
+    const txsToPush = transactions.filter((t) => !isRecordDeleted('transactions', t.id) && !fbTxIds.has(t.id));
+    const frpsToPush = frpRecords.filter((r) => !isRecordDeleted('frp_records', r.id) && !fbFrpIds.has(r.id));
+    const partiesToPush = khataParties.filter((p) => {
+      if (isRecordDeleted('khata_parties', p.id)) return false;
+      const fp = fbPartyMap.get(p.id);
+      return !fp || toMs(p.updatedAt) > toMs(fp.updatedAt);
+    });
+    const entriesToPush = khataEntries.filter(
+      (e) => !isRecordDeleted('khata_entries', e.id) && !isRecordDeleted('khata_parties', e.partyId) && !fbEntryIds.has(e.id)
+    );
+    const expsToPush = shopExpenses.filter((e) => !isRecordDeleted('shop_expenses', e.id) && !fbExpIds.has(e.id));
+    const gallaToPush = gallaClosings.filter((g) => {
+      const fg = fbGallaMap.get(g.id);
+      return !fg || toMs(g.closedAt) > toMs(fg.closedAt);
+    });
+    const jobsToPush = repairJobs.filter((j) => {
+      if (isRecordDeleted('repair_jobs', j.id)) return false;
+      const fj = fbJobMap.get(j.id);
+      return !fj || toMs(j.updatedAt || j.createdAt) > toMs(fj.updatedAt || fj.createdAt);
+    });
+    const totalToPush =
+      catsToPush.length +
+      prodsToPush.length +
+      txsToPush.length +
+      frpsToPush.length +
+      partiesToPush.length +
+      entriesToPush.length +
+      expsToPush.length +
+      gallaToPush.length +
+      jobsToPush.length;
+
+    if (totalToPush === 0) {
+      try {
+        window.localStorage.setItem(flagKey, 'done');
+      } catch {}
+      return;
+    }
+
+    (async () => {
+      try {
+        setCloudSyncState('syncing');
+        const result = await pushLocalToCloud(
+          catsToPush,
+          prodsToPush,
+          txsToPush,
+          frpsToPush,
+          partiesToPush,
+          entriesToPush,
+          expsToPush,
+          gallaToPush,
+          jobsToPush,
+          isOwner && !fbShopProfile ? shopProfile : undefined,
+          undefined,
+          isRecordDeleted
+        );
+        if (result.failedCollections.length === 0 && !result.offlineDeferred) {
+          try {
+            window.localStorage.setItem(flagKey, 'done');
+          } catch {}
+          setCloudSyncState('synced');
+          setTimeout(() => setCloudSyncState('idle'), 2000);
+        } else if (result.failedCollections.length > 0) {
+          firstLoginPushAttemptedRef.current.delete(flagKey);
+          setCloudSyncState('error');
+        } else {
+          firstLoginPushAttemptedRef.current.delete(flagKey);
+          setCloudSyncState('idle');
+        }
+      } catch (err) {
+        firstLoginPushAttemptedRef.current.delete(flagKey);
+        if (!isTransientOfflineError(err)) {
+          console.warn('[Shivaji Cloud Sync] First-login background auto-push failed:', err);
+          setCloudSyncState('error');
+        }
+      }
+    })();
+  }, [
+    user,
+    authRole,
+    isOwner,
+    isDbInitialized,
+    dbLoaded,
+    fbLoading,
+    isOnline,
+    fbFromCache,
+    fbHasPendingWrites,
+    fbOfflineDegraded,
+    categories,
+    products,
+    transactions,
+    frpRecords,
+    khataParties,
+    khataEntries,
+    shopExpenses,
+    gallaClosings,
+    repairJobs,
+    shopProfile,
+    fbCategories,
+    fbProducts,
+    fbTransactions,
+    fbFrpRecords,
+    fbKhataParties,
+    fbKhataEntries,
+    fbShopExpenses,
+    fbGallaClosings,
+    fbRepairJobs,
+    fbShopProfile,
+    isRecordDeleted,
+    pushLocalToCloud
   ]);
 
   const handleLoginClick = async (selectedRole: ZeroTrustRole = 'owner') => {
@@ -1115,11 +1229,18 @@ export default function App() {
           <div className="flex items-center gap-1.5 2xl:gap-2 shrink-0">
             {/* Live Header Sync Status Pill ('🟢 Cloud Synced' / '🟡 Offline (X Pending)') */}
             {(() => {
-              const hasHardSyncError = cloudSyncState === 'error' || !!syncError;
+              const combinedSyncErr = syncError || authError;
+              const hasHardSyncError = cloudSyncState === 'error' || !!combinedSyncErr;
               const isOfflineOrLocal = !isOnline || fbOfflineDegraded || fbFromCache || !isGoogleAuth;
               const hasQueuedPending = totalPendingSyncCount > 0;
               const isYellowState = isOfflineOrLocal || hasQueuedPending;
               const isSyncing = !isOfflineOrLocal && cloudSyncState === 'syncing';
+              const lowerErr = (combinedSyncErr || '').toLowerCase();
+              const shortErrLabel = lowerErr.includes('unauthorized')
+                ? 'Domain Blocked'
+                : lowerErr.includes('permission')
+                ? 'Permission Denied'
+                : 'Sync Issue — Tap';
 
               const pillStyle: React.CSSProperties = hasHardSyncError
                 ? {
@@ -1141,7 +1262,7 @@ export default function App() {
 
               const statusEmoji = hasHardSyncError ? '🔴' : isYellowState ? '🟡' : '🟢';
               const desktopText = hasHardSyncError
-                ? 'Sync Issue — Tap'
+                ? shortErrLabel
                 : isOfflineOrLocal
                 ? `Offline (${totalPendingSyncCount} Pending)`
                 : isSyncing
@@ -1161,7 +1282,7 @@ export default function App() {
                 : 'Synced';
 
               const tooltipText = hasHardSyncError
-                ? syncError || 'Cloud Sync issue — Tap to retry'
+                ? combinedSyncErr || 'Cloud Sync issue — Tap to retry'
                 : isOfflineOrLocal
                 ? `Offline Mode (${totalPendingSyncCount} pending) — Changes & deletes are queued locally and sync automatically when online`
                 : hasQueuedPending
@@ -1325,10 +1446,17 @@ export default function App() {
         <div className="sm:hidden w-full border-t border-slate-200 dark:border-slate-800 px-2.5 py-1.5 flex items-center justify-between gap-2 bg-slate-50/95 dark:bg-[#090D16]/95">
           {/* Mobile Live Sync Status Pill ('🟢 Cloud Synced' / '🟡 Offline (X Pending)') */}
           {(() => {
-            const hasHardSyncError = cloudSyncState === 'error' || !!syncError;
+            const combinedSyncErr = syncError || authError;
+            const hasHardSyncError = cloudSyncState === 'error' || !!combinedSyncErr;
             const isOfflineOrLocal = !isOnline || fbOfflineDegraded || fbFromCache || !isGoogleAuth;
             const hasQueuedPending = totalPendingSyncCount > 0;
             const isYellowState = isOfflineOrLocal || hasQueuedPending;
+            const lowerErr = (combinedSyncErr || '').toLowerCase();
+            const shortErrLabel = lowerErr.includes('unauthorized')
+              ? 'Domain Blocked'
+              : lowerErr.includes('permission')
+              ? 'Permission Denied'
+              : 'Sync Issue';
             const pillStyle: React.CSSProperties = hasHardSyncError
               ? {
                   backgroundColor: 'var(--theme-negative-soft)',
@@ -1355,7 +1483,9 @@ export default function App() {
                 className="flex items-center gap-1.5 px-2.5 py-1 border rounded-full min-w-0 cursor-pointer text-[10px] font-semibold transition-opacity hover:opacity-90"
                 style={pillStyle}
                 title={
-                  isOfflineOrLocal
+                  hasHardSyncError
+                    ? combinedSyncErr || 'Cloud Sync issue — Tap to retry'
+                    : isOfflineOrLocal
                     ? `Offline (${totalPendingSyncCount} pending) — Auto-syncs when online`
                     : hasQueuedPending
                     ? `${totalPendingSyncCount} pending change(s)/delete(s) — Tap to sync`
@@ -1367,7 +1497,7 @@ export default function App() {
                 </span>
                 <span className="truncate">
                   {hasHardSyncError
-                    ? 'Sync Issue'
+                    ? shortErrLabel
                     : isOfflineOrLocal
                     ? `Offline (${totalPendingSyncCount} Pending)`
                     : cloudSyncState === 'syncing'
@@ -1375,7 +1505,7 @@ export default function App() {
                       ? `Syncing (${totalPendingSyncCount} Pending)`
                       : 'Cloud Syncing...'
                     : hasQueuedPending
-                    ? `Offline (${totalPendingSyncCount} Pending)`
+                    ? `Pending (${totalPendingSyncCount})`
                     : 'Cloud Synced'}
                 </span>
               </button>

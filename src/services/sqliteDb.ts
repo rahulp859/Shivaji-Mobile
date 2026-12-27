@@ -29,6 +29,32 @@ export interface DatabaseStats {
 }
 
 const SQLITE_BINARY_STORAGE_KEY = 'ap_sqlite_shop_db_bin';
+const SQL_JS_VERSION = '1.14.2';
+const SQL_INIT_TIMEOUT_MS = 4000;
+
+function isValidWasmBinary(buf: ArrayBuffer): boolean {
+  if (!buf || buf.byteLength < 8) return false;
+  const header = new Uint8Array(buf, 0, 4);
+  return header[0] === 0x00 && header[1] === 0x61 && header[2] === 0x73 && header[3] === 0x6d;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 // Migration scripts in sequential order
 export const MIGRATIONS = [
@@ -415,95 +441,122 @@ class SqliteEngine {
     this.isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
   }
 
+  public isAvailable(): boolean {
+    return this.isElectron || (!this.isFallbackMode && this.db !== null);
+  }
+
+  private async loadSqlModule(): Promise<any | null> {
+    let localWasmValid = false;
+
+    // Strategy 1: Load local cached ./sql-wasm.wasm (instant from Service Worker cache when offline)
+    for (const wasmUrl of ['./sql-wasm.wasm', '/sql-wasm.wasm']) {
+      try {
+        const resp = await fetch(wasmUrl);
+        if (!resp.ok) continue;
+        const wasmBinary = await resp.arrayBuffer();
+        if (!isValidWasmBinary(wasmBinary)) {
+          console.warn(`WASM binary at ${wasmUrl} is invalid (non-WASM response), skipping.`);
+          continue;
+        }
+        localWasmValid = true;
+        return await withTimeout(initSqlJs({ wasmBinary }), SQL_INIT_TIMEOUT_MS, 'initSqlJs(local wasmBinary)');
+      } catch (err1) {
+        console.warn(`WASM local binary init (${wasmUrl}) skipped:`, err1);
+        // If a valid local WASM binary failed inside initSqlJs, avoid re-running identical runtime init
+        if (localWasmValid) {
+          return null;
+        }
+      }
+    }
+
+    // Strategy 2: Load with relative locateFile
+    try {
+      return await withTimeout(
+        initSqlJs({ locateFile: (file) => `./${file}` }),
+        SQL_INIT_TIMEOUT_MS,
+        'initSqlJs(relative locateFile)'
+      );
+    } catch (err2) {
+      console.warn('WASM locateFile attempt 2 skipped:', err2);
+    }
+
+    // Strategy 3: Version-matched CDN locateFile (only when online so offline boot never stalls)
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      try {
+        return await withTimeout(
+          initSqlJs({
+            locateFile: (file) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/${SQL_JS_VERSION}/${file}`
+          }),
+          SQL_INIT_TIMEOUT_MS,
+          'initSqlJs(CDN locateFile)'
+        );
+      } catch (err3) {
+        console.warn('WASM CDN locateFile attempt 3 skipped:', err3);
+      }
+    }
+
+    return null;
+  }
+
   public async init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
-      if (this.isElectron) {
-        console.log('⚡ Connected to Electron Native SQLite Bridge (%APPDATA%/AccessoryPro/data/shop.db)');
-        try {
-          await (window as any).electronAPI.dbInit();
-          return;
-        } catch (e) {
-          console.warn('Electron dbInit failed, falling back to in-browser storage:', e);
-        }
-      }
-
-      console.log('🔄 Initializing SQLite Engine (sql.js)...');
-      let SQL: any = null;
-
-      // Strategy 1: Load local cached ./sql-wasm.wasm (instant from Service Worker cache when offline)
-      for (const wasmUrl of ['./sql-wasm.wasm', '/sql-wasm.wasm']) {
-        if (SQL) break;
-        try {
-          const resp = await fetch(wasmUrl);
-          if (resp.ok) {
-            const wasmBinary = await resp.arrayBuffer();
-            SQL = await initSqlJs({ wasmBinary });
-          }
-        } catch (err1) {
-          console.warn(`WASM local binary fetch (${wasmUrl}) skipped:`, err1);
-        }
-      }
-
-      // Strategy 2: Load with relative locateFile
-      if (!SQL) {
-        try {
-          SQL = await initSqlJs({
-            locateFile: (file) => `./${file}`
-          });
-        } catch (err2) {
-          console.warn('WASM locateFile attempt 2 skipped:', err2);
-        }
-      }
-
-      // Strategy 3: CDN locateFile (only when online so offline boot never stalls)
-      if (!SQL && (typeof navigator === 'undefined' || navigator.onLine)) {
-        try {
-          SQL = await initSqlJs({
-            locateFile: (file) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.12.0/${file}`
-          });
-        } catch (err3) {
-          console.warn('WASM CDN locateFile attempt 3 skipped:', err3);
-        }
-      }
-
-      if (SQL) {
-        try {
-          // Try to load existing binary snapshot from IndexedDB
-          let binaryData: Uint8Array | null = null;
+      try {
+        if (this.isElectron) {
+          console.log('⚡ Connected to Electron Native SQLite Bridge (%APPDATA%/AccessoryPro/data/shop.db)');
           try {
-            const storedBin = await getIndexedDBItem<Uint8Array | number[]>(SQLITE_BINARY_STORAGE_KEY);
-            if (storedBin) {
-              binaryData = storedBin instanceof Uint8Array ? storedBin : new Uint8Array(storedBin);
-            }
-          } catch (err) {
-            console.warn('Could not read binary SQLite database from IndexedDB:', err);
+            await (window as any).electronAPI.dbInit();
+            return;
+          } catch (e) {
+            console.warn('Electron dbInit failed, falling back to in-browser storage:', e);
           }
-
-          const isFreshDb = !(binaryData && binaryData.length > 0);
-          if (!isFreshDb && binaryData) {
-            this.db = new SQL.Database(binaryData);
-            console.log(`✅ Loaded existing SQLite shop.db from persistent IndexedDB (${Math.round(binaryData.length / 1024)} KB)`);
-          } else {
-            this.db = new SQL.Database();
-            console.log('✨ Created fresh SQLite shop.db database instance');
-          }
-
-          // Run migrations and only persist on startup if fresh or new migrations applied
-          const migrated = await this.runMigrations();
-          if (isFreshDb || migrated) {
-            await this.persist();
-          }
-          this.attachUnloadFlush();
-          return;
-        } catch (dbErr) {
-          console.warn('Failed to initialize SQLite Database instance, falling back to local store:', dbErr);
         }
+
+        console.log('🔄 Initializing SQLite Engine (sql.js)...');
+        const SQL = await this.loadSqlModule();
+
+        if (SQL && typeof SQL.Database === 'function') {
+          try {
+            // Try to load existing binary snapshot from IndexedDB
+            let binaryData: Uint8Array | null = null;
+            try {
+              const storedBin = await getIndexedDBItem<Uint8Array | number[]>(SQLITE_BINARY_STORAGE_KEY);
+              if (storedBin) {
+                binaryData = storedBin instanceof Uint8Array ? storedBin : new Uint8Array(storedBin);
+              }
+            } catch (err) {
+              console.warn('Could not read binary SQLite database from IndexedDB:', err);
+            }
+
+            const isFreshDb = !(binaryData && binaryData.length > 0);
+            if (!isFreshDb && binaryData) {
+              this.db = new SQL.Database(binaryData);
+              console.log(`✅ Loaded existing SQLite shop.db from persistent IndexedDB (${Math.round(binaryData.length / 1024)} KB)`);
+            } else {
+              this.db = new SQL.Database();
+              console.log('✨ Created fresh SQLite shop.db database instance');
+            }
+
+            // Run migrations and only persist on startup if fresh or new migrations applied
+            const migrated = await this.runMigrations();
+            if (isFreshDb || migrated) {
+              await this.persist();
+            }
+            this.attachUnloadFlush();
+            return;
+          } catch (dbErr) {
+            console.warn('Failed to initialize SQLite Database instance, falling back to local/cloud state:', dbErr);
+            this.db = null;
+          }
+        }
+      } catch (outerErr) {
+        console.warn('SQLite engine init encountered an error, activating fallback mode:', outerErr);
+        this.db = null;
       }
 
-      // Fallback mode if WASM is unavailable in current sandbox/browser
-      console.log('🛡️ WebAssembly SQLite unavailable in current runtime. Activating high-performance IndexedDB/LocalStorage storage layer.');
+      // Fallback mode if WASM is unavailable or fails in current browser/production bundle
+      console.warn('🛡️ WebAssembly SQLite unavailable. Continuing with live Firestore + local storage fallback.');
       this.isFallbackMode = true;
     })();
 
@@ -600,7 +653,7 @@ class SqliteEngine {
       return (window as any).electronAPI.dbRun(sql, params);
     }
 
-    if (!this.db) throw new Error('Database not initialized');
+    if (this.isFallbackMode || !this.db) return;
     this.db.run(sql, params);
     await this.persist();
   }
@@ -615,7 +668,7 @@ class SqliteEngine {
       return (window as any).electronAPI.dbQuery(sql, params);
     }
 
-    if (!this.db) throw new Error('Database not initialized');
+    if (this.isFallbackMode || !this.db) return [];
     
     const stmt = this.db.prepare(sql);
     if (params) {
@@ -641,7 +694,7 @@ class SqliteEngine {
       return (window as any).electronAPI.dbTransaction(operations);
     }
 
-    if (!this.db) throw new Error('Database not initialized');
+    if (this.isFallbackMode || !this.db) return false;
 
     try {
       this.db.run('BEGIN TRANSACTION;');
@@ -672,7 +725,9 @@ class SqliteEngine {
       return (window as any).electronAPI.dbIntegrityCheck();
     }
 
-    if (!this.db) throw new Error('Database not initialized');
+    if (this.isFallbackMode || !this.db) {
+      return { ok: true, message: 'Fallback mode active (Firestore Cloud + Local Storage)' };
+    }
     
     try {
       const res = this.db.exec('PRAGMA integrity_check;');
@@ -695,6 +750,22 @@ class SqliteEngine {
 
     if (this.isElectron) {
       return (window as any).electronAPI.dbStats();
+    }
+
+    if (this.isFallbackMode || !this.db) {
+      return {
+        storageType: 'Firestore Cloud + Local Mirror (SQLite Fallback)',
+        dbPath: 'In-memory / Local Storage',
+        databaseSizeKb: 0,
+        productsCount: 0,
+        categoriesCount: 0,
+        salesCount: 0,
+        purchasesCount: 0,
+        customersCount: 0,
+        frpRecordsCount: 0,
+        ledgerCount: 0,
+        isIntegrityOk: true
+      };
     }
 
     const integrity = await this.checkIntegrity();
@@ -737,7 +808,7 @@ class SqliteEngine {
    */
   public async exportDatabaseBinary(): Promise<Uint8Array> {
     await this.init();
-    if (!this.db) throw new Error('Database not initialized');
+    if (this.isFallbackMode || !this.db) throw new Error('SQLite database is unavailable in fallback mode');
     return this.db.export();
   }
 
@@ -749,9 +820,10 @@ class SqliteEngine {
     if (this.db) {
       // Re-create db from provided binary
       try {
-        const SQL = await initSqlJs({
-          locateFile: () => './sql-wasm.wasm'
-        });
+        const SQL = await this.loadSqlModule();
+        if (!SQL || typeof SQL.Database !== 'function') {
+          throw new Error('SQLite WASM runtime unavailable');
+        }
         const tempDb = new SQL.Database(data);
         const check = tempDb.exec('PRAGMA integrity_check;');
         if (check.length === 0 || check[0].values[0][0] !== 'ok') {
