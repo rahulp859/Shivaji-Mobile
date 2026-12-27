@@ -2652,7 +2652,7 @@ export function useStorage(
         : null,
       recommendedSellPrice: Math.min(100000000, Math.max(0, safeNum(prod.recommendedSellPrice, 0))),
       lastUpdated: (prod.lastUpdated || new Date().toISOString()).slice(0, 64),
-      warrantyMonths: Math.max(0, Math.round(safeNum(prod.warrantyMonths, 0))),
+      warrantyMonths: Math.max(0, Math.round(safeNum(prod.warrantyMonths, 0) * 100) / 100),
       defectiveQuantity: Math.max(0, Math.round(safeNum(prod.defectiveQuantity, 0))),
       isFolder: !!prod.isFolder,
       shopId: SHARED_SHOP_ID,

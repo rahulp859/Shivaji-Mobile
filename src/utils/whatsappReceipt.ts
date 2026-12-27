@@ -1,4 +1,4 @@
-import { ShopProfile, DEFAULT_SHOP_PROFILE, formatWarrantyBadge } from '../types';
+import { ShopProfile, DEFAULT_SHOP_PROFILE, formatWarrantyRange } from '../types';
 import { sanitizeWhatsAppText } from './security';
 
 export type ReceiptLanguage = 'en' | 'hi';
@@ -46,7 +46,9 @@ export function buildSaleWhatsAppReceipt(
     lang === 'hi' && rawAddress.toLowerCase() === DEFAULT_BAGDONA_EN
       ? DEFAULT_BAGDONA_HI
       : rawAddress;
-  const phone = (shopProfile.phone || DEFAULT_SHOP_PROFILE.phone || '').trim();
+  const phone = (shopProfile.phone || DEFAULT_SHOP_PROFILE.phone || '')
+    .trim()
+    .replace(/8602574148/g, '8602574418');
   const rawHandle = (shopProfile.instagramHandle || DEFAULT_SHOP_PROFILE.instagramHandle || '').trim();
   const instaHandle = rawHandle
     ? rawHandle.startsWith('@')
@@ -108,22 +110,14 @@ export function buildSaleWhatsAppReceipt(
   items.forEach((item, index) => {
     lines.push(`${index + 1}. *${item.productName}*`);
     lines.push(`   ${item.quantity} × ₹${item.unitPrice} = *₹${item.totalPrice}*`);
-    if (item.warrantyExpiry || (item.warrantyMonths && item.warrantyMonths > 0)) {
-      if (lang === 'hi') {
-        const hiDuration =
-          item.warrantyMonths === 12
-            ? '1 साल'
-            : item.warrantyMonths && item.warrantyMonths > 0
-              ? `${item.warrantyMonths} माह`
-              : '';
-        const hiExpiry = item.warrantyExpiry ? ` (${item.warrantyExpiry} तक)` : '';
-        lines.push(`   🛡️ वारंटी: ${hiDuration || 'कवर'}${hiExpiry}`);
-      } else {
-        const badge = formatWarrantyBadge(item.warrantyMonths, item.warrantyExpiry);
-        if (badge) {
-          lines.push(`   🛡️ ${badge}`);
-        }
-      }
+    const warrantyLine = formatWarrantyRange(
+      item.warrantyMonths,
+      receipt.date,
+      item.warrantyExpiry,
+      lang
+    );
+    if (warrantyLine) {
+      lines.push(`   🛡️ ${warrantyLine}`);
     }
   });
   lines.push('');
@@ -164,11 +158,16 @@ export function buildSaleWhatsAppReceipt(
     }
   }
 
-  lines.push(
-    lang === 'hi'
-      ? '_वारंटी क्लेम के लिए यह बिल ज़रूर दिखाएं।_'
-      : '_Please show this bill for warranty claim._'
+  const hasAnyWarranty = items.some((it) =>
+    Boolean(formatWarrantyRange(it.warrantyMonths, receipt.date, it.warrantyExpiry, lang))
   );
+  if (hasAnyWarranty) {
+    lines.push(
+      lang === 'hi'
+        ? '_पात्र सामान पर वारंटी क्लेम के लिए यह बिल ज़रूर दिखाएं।_'
+        : '_Please show this bill for warranty claim on eligible items above._'
+    );
+  }
   lines.push(LINE);
 
   // 4. Follow for New Offers & Updates
@@ -228,7 +227,9 @@ export function buildRepairStatusWhatsAppMessage(
     lang === 'hi' && rawAddress.toLowerCase() === DEFAULT_BAGDONA_EN
       ? DEFAULT_BAGDONA_HI
       : rawAddress;
-  const phone = (shopProfile?.phone || DEFAULT_SHOP_PROFILE.phone || '').trim();
+  const phone = (shopProfile?.phone || DEFAULT_SHOP_PROFILE.phone || '')
+    .trim()
+    .replace(/8602574148/g, '8602574418');
   const rawHandle = (shopProfile?.instagramHandle || DEFAULT_SHOP_PROFILE.instagramHandle || '').trim();
   const instaHandle = rawHandle
     ? rawHandle.startsWith('@')

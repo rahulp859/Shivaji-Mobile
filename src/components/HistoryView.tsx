@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Transaction, Category, Product, ShopProfile, ShopBrandingSettings, DEFAULT_SHOP_PROFILE, KhataEntry, formatWarrantyBadge, computeWarrantyExpiry } from '../types';
+import { Transaction, Category, Product, ShopProfile, ShopBrandingSettings, DEFAULT_SHOP_PROFILE, KhataEntry, formatWarrantyBadge, computeWarrantyExpiry, extractSerialNumber, getWarrantyStatus } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { escapeHtml } from '../utils/security';
 import { printThermalReceipt, printHtmlViaHiddenIframe } from '../utils/thermalPrint';
@@ -78,6 +78,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [showSwapModal, setShowSwapModal] = useState<boolean>(false);
   const [swapOriginalTx, setSwapOriginalTx] = useState<Transaction | null>(null);
   const [swapReason, setSwapReason] = useState<string>('Defective replacement');
+  const [swapNewSerial, setSwapNewSerial] = useState<string>('');
   const [swapSuccessMessage, setSwapSuccessMessage] = useState<string>('');
   const [showSwapReceiptModal, setShowSwapReceiptModal] = useState<boolean>(false);
   const [swapReceiptDetails, setSwapReceiptDetails] = useState<any | null>(null);
@@ -205,13 +206,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           claimsTimeline
         };
       })
-      .filter(({ originalSale, isExpired, isEndingSoon }) => {
-        const query = warrantySearchQuery.toLowerCase();
+      .filter(({ originalSale, isExpired, isEndingSoon, claimsTimeline }) => {
+        const query = warrantySearchQuery.trim().toLowerCase();
         const matchesSearch = 
+          !query ||
           originalSale.productName.toLowerCase().includes(query) ||
           originalSale.id.toLowerCase().includes(query) ||
           (originalSale.customerName && originalSale.customerName.toLowerCase().includes(query)) ||
-          (originalSale.customerPhone && originalSale.customerPhone.toLowerCase().includes(query));
+          (originalSale.customerPhone && originalSale.customerPhone.toLowerCase().includes(query)) ||
+          (originalSale.notes && originalSale.notes.toLowerCase().includes(query)) ||
+          claimsTimeline.some((c) => c.notes?.toLowerCase().includes(query));
 
         let matchesStatus = true;
         if (warrantyStatusFilter === 'active') {
@@ -268,6 +272,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const handleOpenSwapModal = (tx: Transaction) => {
     setSwapOriginalTx(tx);
     setSwapReason('Defective: Not turning on / Not charging');
+    setSwapNewSerial('');
     setShowSwapModal(true);
   };
 
@@ -292,6 +297,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     const swapId = `CLAIM-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
     const generatedDateString = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+    // Record old serial as Replaced and save new replacement serial inside notes (rules-safe)
+    const oldSerial = extractSerialNumber(swapOriginalTx.notes);
+    const newSerialClean = swapNewSerial.trim();
+    const serialAuditParts: string[] = [];
+    if (oldSerial) serialAuditParts.push(`Old SN: ${oldSerial} (Replaced)`);
+    if (newSerialClean) serialAuditParts.push(`New SN: ${newSerialClean}`);
+    const serialAuditText = serialAuditParts.length > 0 ? ` | ${serialAuditParts.join(' | ')}` : '';
+
     // Log warranty claim transaction
     addTransaction({
       type: 'warranty_claim',
@@ -300,11 +313,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       categoryKey: swapOriginalTx.categoryKey,
       quantity: 1,
       unitPrice: 0, // FREE swap replacement
-      notes: `🔄 Replaced original bill ${swapOriginalTx.id}. Reason: "${swapReason.trim()}"`,
+      notes: `🔄 Replaced original bill ${swapOriginalTx.id}. Reason: "${swapReason.trim()}"${serialAuditText}`.slice(0, 480),
       customerName: swapOriginalTx.customerName || 'Valued Customer',
       customerPhone: swapOriginalTx.customerPhone || undefined,
       paymentMode: 'Free Swap'
     });
+    setSwapNewSerial('');
 
     const resolvedExpiryText =
       formatWarrantyBadge(swapOriginalTx.warrantyMonths, swapOriginalTx.warrantyExpiry) ||
@@ -552,7 +566,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
                 <input
                   type="text"
-                  placeholder="Search order ID, product name, client, phone..."
+                  placeholder="Search mobile no, serial no, order ID, product, client..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500"
@@ -773,14 +787,41 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                               <Calendar size={10} />
                               {dateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                             </span>
-                            {warrantyBadge && (
-                              <>
-                                <span>•</span>
-                                <span className="text-emerald-700 dark:text-emerald-400 font-bold inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-200/80 dark:border-emerald-500/30">
-                                  🛡️ {warrantyBadge}
-                                </span>
-                              </>
-                            )}
+                            {warrantyBadge && (() => {
+                              const wStat = getWarrantyStatus(t.warrantyExpiry, resolvedWarrantyMonths, t.date);
+                              const isExp = wStat ? wStat.isExpired : false;
+                              return (
+                                <>
+                                  <span>•</span>
+                                  <span
+                                    className={`font-bold inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                                      isExp
+                                        ? 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border-rose-200/80 dark:border-rose-500/30'
+                                        : 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200/80 dark:border-emerald-500/30'
+                                    }`}
+                                  >
+                                    🛡️ {warrantyBadge}
+                                    {wStat && (
+                                      <span className="ml-0.5 opacity-90">
+                                        · {wStat.isExpired ? 'Expired' : `Active (${wStat.daysRemaining}d left)`}
+                                      </span>
+                                    )}
+                                  </span>
+                                </>
+                              );
+                            })()}
+                            {(() => {
+                              const sn = extractSerialNumber(t.notes);
+                              if (!sn) return null;
+                              return (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-cyan-700 dark:text-cyan-300 font-bold bg-cyan-50 dark:bg-cyan-500/10 px-1.5 py-0.5 rounded border border-cyan-200/80 dark:border-cyan-500/30">
+                                    SN: {sn}
+                                  </span>
+                                </>
+                              );
+                            })()}
                           </div>
 
                           {/* Customer badge */}
@@ -1027,7 +1068,7 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
               <input
                 type="text"
-                placeholder="Search registered warranty clients, mobile numbers, SKU, or invoice ID..."
+                placeholder="Search mobile number, serial number, client, or invoice ID..."
                 value={warrantySearchQuery}
                 onChange={(e) => setWarrantySearchQuery(e.target.value)}
                 className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500"
@@ -1150,6 +1191,12 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                               <span className="text-slate-500 dark:text-slate-400">({originalSale.customerPhone})</span>
                             )}
                           </p>
+                          {extractSerialNumber(originalSale.notes) && (
+                            <p className="text-[10px] font-mono text-cyan-700 dark:text-cyan-300 mt-1">
+                              SN: {extractSerialNumber(originalSale.notes)}
+                              {claimsTimeline.length > 0 ? ' (Replaced)' : ''}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -1294,6 +1341,25 @@ ${resolvedShop.receiptFooter || 'Thank you for your trust!'} 🙏`;
                   value={swapReason}
                   onChange={(e) => setSwapReason(e.target.value)}
                   className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400 h-18 resize-none font-sans"
+                />
+              </div>
+
+              {/* Input: Replacement Serial / IMEI No */}
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  New Replacement Serial / IMEI No (Optional)
+                </label>
+                {extractSerialNumber(swapOriginalTx.notes) && (
+                  <p className="text-[10px] font-mono text-amber-700 dark:text-amber-400">
+                    Old SN: {extractSerialNumber(swapOriginalTx.notes)} will be marked as Replaced
+                  </p>
+                )}
+                <input
+                  type="text"
+                  placeholder="Enter replacement piece Serial / IMEI / Batch No..."
+                  value={swapNewSerial}
+                  onChange={(e) => setSwapNewSerial(e.target.value)}
+                  className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-400 font-mono"
                 />
               </div>
 

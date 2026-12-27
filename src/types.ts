@@ -54,15 +54,35 @@ export interface Product {
 
 export const WARRANTY_OPTIONS = [
   { value: 0, label: 'No Warranty', hindi: 'कोई वारंटी नहीं' },
+  { value: 0.5, label: '15 Days', hindi: '15 दिन' },
   { value: 1, label: '1 Month', hindi: '1 महीना' },
   { value: 3, label: '3 Months', hindi: '3 महीने' },
   { value: 6, label: '6 Months', hindi: '6 महीने' },
   { value: 12, label: '1 Year', hindi: '1 साल' }
 ] as const;
 
+export function addWarrantyDuration(fromDate: Date, months: number): Date {
+  const end = new Date(fromDate.getTime());
+  if (months === 0.5) {
+    end.setDate(end.getDate() + 15);
+  } else if (months > 0 && months < 1) {
+    end.setDate(end.getDate() + Math.round(months * 30));
+  } else {
+    const wholeMonths = Math.floor(months);
+    const extraDays = Math.round((months - wholeMonths) * 30);
+    end.setMonth(end.getMonth() + wholeMonths);
+    if (extraDays > 0) {
+      end.setDate(end.getDate() + extraDays);
+    }
+  }
+  return end;
+}
+
 export function formatWarrantyDuration(months?: number): string {
   const m = Number(months) || 0;
   if (m <= 0) return 'No Warranty';
+  if (m === 0.5) return '15 Days';
+  if (m > 0 && m < 1) return `${Math.round(m * 30)} Days`;
   if (m === 12) return '1 Year';
   if (m === 1) return '1 Month';
   return `${m} Months`;
@@ -83,12 +103,122 @@ export function formatWarrantyBadge(months?: number, expiry?: string): string {
   return '';
 }
 
+function parseReceiptDate(input?: string | Date): Date {
+  if (input instanceof Date && !isNaN(input.getTime())) return new Date(input.getTime());
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (trimmed) {
+      const direct = new Date(trimmed);
+      if (!isNaN(direct.getTime())) return direct;
+      // Handle strings like "25 Dec 2026, 01:30 pm" or "25/12/2026"
+      const datePart = trimmed.split(',')[0].trim();
+      const parsedPart = new Date(datePart);
+      if (!isNaN(parsedPart.getTime())) return parsedPart;
+      const dmy = datePart.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+      if (dmy) {
+        const d = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+        if (!isNaN(d.getTime())) return d;
+      }
+    }
+  }
+  return new Date();
+}
+
+function formatWarrantyShortDate(d: Date): string {
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = d.toLocaleString('en-US', { month: 'short' });
+  const year = d.getFullYear();
+  return `${day} ${month} ${year}`;
+}
+
+export function formatWarrantyRange(
+  months?: number,
+  billDate?: string | Date,
+  expiry?: string,
+  lang: 'en' | 'hi' = 'en'
+): string {
+  const m = Number(months) || 0;
+  const cleanExp = (expiry || '').trim();
+  if (m <= 0 && !cleanExp) return '';
+
+  const start = parseReceiptDate(billDate);
+  const startStr = formatWarrantyShortDate(start);
+
+  let endStr = '';
+  if (cleanExp) {
+    const parsedExp = new Date(cleanExp);
+    endStr = !isNaN(parsedExp.getTime()) ? formatWarrantyShortDate(parsedExp) : cleanExp.replace(/,/g, '');
+  } else if (m > 0) {
+    endStr = formatWarrantyShortDate(addWarrantyDuration(start, m));
+  }
+
+  if (lang === 'hi') {
+    if (m > 0 && endStr) {
+      const hiDur =
+        m === 0.5
+          ? '15 दिन'
+          : m > 0 && m < 1
+            ? `${Math.round(m * 30)} दिन`
+            : m === 12
+              ? '1 साल'
+              : m === 1
+                ? '1 माह'
+                : `${m} माह`;
+      return `वारंटी: ${hiDur} (${startStr} – ${endStr})`;
+    }
+    if (endStr) return `वारंटी: ${endStr} तक`;
+    return '';
+  }
+
+  if (m > 0 && endStr) {
+    return `Warranty: ${formatWarrantyDuration(m)} (${startStr} – ${endStr})`;
+  }
+  if (endStr) {
+    return `Warranty: Valid till ${endStr}`;
+  }
+  return `Warranty: ${formatWarrantyDuration(m)}`;
+}
+
 export function computeWarrantyExpiry(months?: number, fromDate: Date = new Date()): string | undefined {
   const m = Number(months) || 0;
   if (m <= 0) return undefined;
-  const d = new Date(fromDate.getTime());
-  d.setMonth(d.getMonth() + m);
+  const d = addWarrantyDuration(fromDate, m);
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+export function extractSerialNumber(notes?: string): string {
+  const raw = (notes || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/(?:\b(?:New\s+)?(?:SN|Serial(?:\s*No)?|IMEI|Batch(?:\s*No)?)\s*[:#=-]\s*)([A-Za-z0-9._/-]+)/i);
+  return match ? match[1].trim() : '';
+}
+
+export function getWarrantyStatus(
+  expiry?: string,
+  months?: number,
+  saleDate?: string
+): { isExpired: boolean; daysRemaining: number; expiryLabel: string } | null {
+  const cleanExp = (expiry || '').trim();
+  const m = Number(months) || 0;
+  if (!cleanExp && m <= 0) return null;
+
+  let expDate: Date;
+  if (cleanExp) {
+    expDate = parseReceiptDate(cleanExp);
+  } else {
+    expDate = addWarrantyDuration(parseReceiptDate(saleDate), m);
+  }
+  expDate.setHours(0, 0, 0, 0);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffTime = expDate.getTime() - today.getTime();
+  const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  return {
+    isExpired: daysRemaining < 0,
+    daysRemaining,
+    expiryLabel: formatWarrantyShortDate(expDate)
+  };
 }
 
 export const MOBILE_BRANDS = [
@@ -528,7 +658,7 @@ export const DEFAULT_SHOP_PROFILE: ShopProfile = {
   shopName: 'SHIVAJI MOBILE',
   tagline: 'Mobile Sales, Repair & Accessories',
   address: 'Chhatarpur Chowk, Main Road Bagdona, Apna Kirana Store ke samne',
-  phone: '9926557638, 8602574148',
+  phone: '9926557638, 8602574418',
   gstin: '',
   upiId: '',
   receiptFooter: 'Thank you for visiting SHIVAJI MOBILE!',

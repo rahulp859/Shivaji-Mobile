@@ -13,9 +13,11 @@ import {
   FrpWorkType,
   BillStatus,
   IdProofType,
+  DEFAULT_SHOP_PROFILE,
   MOBILE_BRANDS,
   REPAIR_COMMON_FAULTS,
-  REPAIR_ACCESSORIES_LIST
+  REPAIR_ACCESSORIES_LIST,
+  formatWarrantyRange
 } from '../types';
 import { logSaleToGoogleSheet } from '../services/sheetBackupSync';
 import { useModalBackHandler } from '../hooks/useModalBackHandler';
@@ -24,7 +26,7 @@ import {
   Plus,
   Minus,
   Search,
-  Printer,
+  Download,
   MessageCircle,
   CheckCircle2,
   Clock,
@@ -60,16 +62,18 @@ import {
   DIRECT_ID_PROOF_TYPES,
   DEALER_ID_PROOF_TYPES
 } from './FrpRegisterView';
-import { printThermalJobSlip, printThermalReceipt, ThermalPaperWidth } from '../utils/thermalPrint';
 import {
   SaleReceiptTextPayload,
+  SaleReceiptTextItem,
   ReceiptLanguage,
+  buildSaleWhatsAppReceipt,
   buildRepairStatusWhatsAppMessage
 } from '../utils/whatsappReceipt';
-import { DigitalReceiptModal, extractTenDigitPhone } from './DigitalReceiptModal';
+import { extractTenDigitPhone } from './DigitalReceiptModal';
 import { BrandedReceiptCard, BrandedReceiptCardData } from './BrandedReceiptCard';
 import {
   buildWhatsAppTextUrl,
+  downloadElementAsPng,
   isValidWhatsAppPhone,
   shareElementAsWhatsAppImage,
   shareElementViaSystemSheet
@@ -243,9 +247,13 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
   const [deliverNotes, setDeliverNotes] = useState('');
   const [deliverSendWhatsApp, setDeliverSendWhatsApp] = useState<boolean>(false);
   const [deliverPhone, setDeliverPhone] = useState<string>('');
-  const [printAfterDeliver, setPrintAfterDeliver] = useState(false);
-  const [deliverPaperWidth, setDeliverPaperWidth] = useState<ThermalPaperWidth>('58mm');
   const [deliverReceipt, setDeliverReceipt] = useState<SaleReceiptTextPayload | null>(null);
+  const [inlineCardData, setInlineCardData] = useState<BrandedReceiptCardData | null>(null);
+  const [inlinePhone, setInlinePhone] = useState<string>('');
+  const [inlinePhoneError, setInlinePhoneError] = useState<string>('');
+  const inlinePhoneInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDownloadingPngId, setIsDownloadingPngId] = useState<string | null>(null);
+  const [pngExportData, setPngExportData] = useState<BrandedReceiptCardData | null>(null);
 
   // WhatsApp Ready Alert Modal State
   const [waJob, setWaJob] = useState<RepairJob | null>(null);
@@ -261,12 +269,8 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     }
   });
 
-  // Print Slip Modal State
-  const [printSlipJob, setPrintSlipJob] = useState<RepairJob | null>(null);
-
   useModalBackHandler(isFormOpen, () => setIsFormOpen(false), 'repair-job-form');
   useModalBackHandler(Boolean(deliverJob), () => setDeliverJob(null), 'repair-deliver-bill');
-  useModalBackHandler(Boolean(printSlipJob), () => setPrintSlipJob(null), 'repair-print-slip');
   useModalBackHandler(Boolean(waJob), () => setWaJob(null), 'repair-wa-alert');
 
   const showBanner = (type: 'success' | 'error', text: string) => {
@@ -683,7 +687,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     }
   };
 
-  const handleSaveJob = (printAfterSave: boolean = false) => {
+  const handleSaveJob = () => {
     if (!customerName.trim()) {
       setFormError('Customer name is required.');
       return;
@@ -776,31 +780,6 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         'success',
         `Job ${editingJob.jobToken} updated${selectedParts.length > 0 ? ` (${selectedParts.length} stock part${selectedParts.length > 1 ? 's' : ''} synced)` : ''}${linkedFrpTokenNo ? ` · ${linkedFrpTokenNo} synced` : ''}.`
       );
-      if (printAfterSave) {
-        printThermalJobSlip(
-          {
-            ...editingJob,
-            customerName: customerName.trim(),
-            customerPhone: customerPhone.trim(),
-            deviceBrand: deviceBrand.trim(),
-            deviceModel: deviceModel.trim(),
-            imeiOrSerial: imeiOrSerial.trim(),
-            passcodeNote: passcodeNote.trim(),
-            problemDescription: problemDescription.trim(),
-            accessoriesReceived,
-            partsUsed: selectedParts,
-            linkedFrpRecordId,
-            linkedFrpTokenNo,
-            estimatedCost: estNum,
-            advancePaid: advNum,
-            expectedDeliveryDate,
-            status: jobStatus
-          },
-          '58mm',
-          'customer',
-          shopProfile
-        );
-      }
     } else {
       const created = onAddRepairJob({
         customerName: customerName.trim(),
@@ -828,9 +807,210 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         'success',
         `Job Card ${created.jobToken} created${selectedParts.length > 0 ? ` & ${selectedParts.length} part${selectedParts.length > 1 ? 's' : ''} deducted from stock` : ''}${linkedFrpTokenNo ? ` · KYC saved (${linkedFrpTokenNo})` : ''}.`
       );
-      if (printAfterSave) {
-        printThermalJobSlip(created, '58mm', 'customer', shopProfile);
+    }
+  };
+
+  const resolvedShop: ShopProfile = useMemo(
+    () => ({
+      ...DEFAULT_SHOP_PROFILE,
+      ...(shopProfile || {}),
+      address: (shopProfile?.address || '').trim() || DEFAULT_SHOP_PROFILE.address,
+      phone: ((shopProfile?.phone || '').trim() || DEFAULT_SHOP_PROFILE.phone).replace(
+        /8602574148/g,
+        '8602574418'
+      ),
+      instagramHandle: (shopProfile?.instagramHandle || '').trim() || DEFAULT_SHOP_PROFILE.instagramHandle,
+      instagramUrl: (shopProfile?.instagramUrl || '').trim() || DEFAULT_SHOP_PROFILE.instagramUrl,
+      upiId: (shopProfile?.upiId || shopUpiId || '').trim()
+    }),
+    [shopProfile, shopUpiId]
+  );
+
+  const cleanIndianTenDigits = (raw?: string): string => {
+    let digits = (raw || '').replace(/\D/g, '');
+    if (digits.startsWith('0091') && digits.length === 14) {
+      digits = digits.slice(4);
+    } else if (digits.startsWith('91') && digits.length === 12) {
+      digits = digits.slice(2);
+    } else if (digits.startsWith('0') && digits.length === 11) {
+      digits = digits.slice(1);
+    }
+    return digits.length === 10 ? digits : '';
+  };
+
+  const buildRepairBillBundle = (
+    job: RepairJob,
+    overrides?: {
+      finalAmount?: number;
+      paidAmount?: number;
+      balanceDue?: number;
+      paymentMode?: string;
+      paidMode?: string;
+      customerPhone?: string;
+      date?: string;
+      notes?: string;
+    }
+  ): { payload: SaleReceiptTextPayload; cardData: BrandedReceiptCardData } => {
+    const totalAmt =
+      overrides?.finalAmount !== undefined
+        ? Math.max(0, Number(overrides.finalAmount) || 0)
+        : Math.max(0, Number(job.finalCost > 0 ? job.finalCost : job.estimatedCost) || 0);
+    const paidAmt =
+      overrides?.paidAmount !== undefined
+        ? Math.max(0, Number(overrides.paidAmount) || 0)
+        : job.status === 'Delivered'
+          ? totalAmt
+          : Math.max(0, Number(job.advancePaid) || 0);
+    const balDue =
+      overrides?.balanceDue !== undefined
+        ? Math.max(0, Number(overrides.balanceDue) || 0)
+        : Math.max(0, totalAmt - paidAmt);
+    const billDate =
+      overrides?.date ||
+      new Date(job.deliveredAt || job.updatedAt || job.createdAt).toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    const deviceLabel = `${job.deviceBrand} ${job.deviceModel}`.trim();
+    const parts = job.partsUsed || [];
+    const partsTotal = parts.reduce(
+      (sum, p) => sum + (Number(p.quantity) || 1) * (Number(p.unitPrice) || 0),
+      0
+    );
+    const laborAmt = Math.max(0, totalAmt - partsTotal);
+
+    const textItems: SaleReceiptTextItem[] =
+      parts.length > 0
+        ? [
+            ...parts.map((p) => {
+              const matchedProd = products.find((prod) => prod.id === p.productId);
+              const wMonths =
+                matchedProd?.warrantyMonths && matchedProd.warrantyMonths > 0
+                  ? matchedProd.warrantyMonths
+                  : undefined;
+              const qty = Number(p.quantity) || 1;
+              const rate = Number(p.unitPrice) || 0;
+              return {
+                productName: p.productName,
+                quantity: qty,
+                unitPrice: rate,
+                totalPrice: qty * rate,
+                warrantyMonths: wMonths
+              };
+            }),
+            ...(laborAmt > 0
+              ? [
+                  {
+                    productName: `Repair / Service (${job.problemDescription})`,
+                    quantity: 1,
+                    unitPrice: laborAmt,
+                    totalPrice: laborAmt
+                  }
+                ]
+              : [])
+          ]
+        : [
+            {
+              productName: `${deviceLabel} — ${job.problemDescription || 'Mobile Repair Service'}`,
+              quantity: 1,
+              unitPrice: totalAmt,
+              totalPrice: totalAmt
+            }
+          ];
+
+    const cardItems = textItems.map((it) => {
+      const warrantyText = formatWarrantyRange(it.warrantyMonths, billDate, it.warrantyExpiry);
+      return {
+        description: it.productName,
+        quantity: it.quantity,
+        rate: it.unitPrice,
+        warrantyText: warrantyText || undefined,
+        subtext:
+          textItems.length === 1 && job.imeiOrSerial ? `IMEI/SN: ${job.imeiOrSerial}` : undefined,
+        amount: Math.round(it.totalPrice * 100) / 100
+      };
+    });
+
+    const hasAnyWarranty = cardItems.some((it) => Boolean(it.warrantyText));
+    const phoneDisplay = (overrides?.customerPhone ?? job.customerPhone ?? '').trim();
+    const paymentLabel = overrides?.paymentMode || job.advanceMode || 'Cash';
+
+    const payload: SaleReceiptTextPayload = {
+      id: job.jobToken,
+      productName: `${deviceLabel} — ${job.problemDescription || 'Repair Service'}`,
+      quantity: 1,
+      unitPrice: totalAmt,
+      totalPrice: totalAmt,
+      paymentMode: paymentLabel,
+      paidAmount: paidAmt,
+      paidMode: overrides?.paidMode || job.advanceMode || 'Cash',
+      balanceDue: balDue,
+      customerName: job.customerName || 'Valued Customer',
+      customerPhone: phoneDisplay,
+      date: billDate,
+      notes: overrides?.notes ?? (job.imeiOrSerial ? `IMEI/SN: ${job.imeiOrSerial}` : undefined),
+      items: textItems
+    };
+
+    const cardData: BrandedReceiptCardData = {
+      documentType: 'REPAIR SLIP',
+      referenceId: job.jobToken,
+      date: billDate,
+      customerName: job.customerName || 'Valued Customer',
+      customerPhone: phoneDisplay,
+      deviceModel: deviceLabel,
+      statusLabel: balDue <= 0 ? 'PAID' : paidAmt > 0 ? 'PARTIAL DUE' : 'DUE',
+      statusTone: balDue <= 0 ? 'paid' : 'due',
+      paymentMode: paymentLabel,
+      items: cardItems,
+      subtotal: cardItems.reduce((sum, i) => sum + i.amount, 0) || totalAmt,
+      totalPayable: totalAmt,
+      paidAmount: paidAmt,
+      balanceDue: balDue,
+      hasWarranty: hasAnyWarranty
+    };
+
+    return { payload, cardData };
+  };
+
+  const handleOpenDirectWhatsApp = (payload: SaleReceiptTextPayload, rawPhone: string): boolean => {
+    const clean10 = cleanIndianTenDigits(rawPhone);
+    if (!clean10) {
+      return false;
+    }
+    const activeLang: ReceiptLanguage = (() => {
+      try {
+        return localStorage.getItem('shivaji_receipt_lang') === 'hi' ? 'hi' : 'en';
+      } catch {
+        return 'en';
       }
+    })();
+    const fullText = buildSaleWhatsAppReceipt(payload, resolvedShop, activeLang);
+    const waUrl = `https://wa.me/91${clean10}?text=${encodeURIComponent(fullText)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    return true;
+  };
+
+  const handleDownloadJobCardPng = async (cardData: BrandedReceiptCardData, busyId: string) => {
+    setIsDownloadingPngId(busyId);
+    setPngExportData(cardData);
+    try {
+      await new Promise((resolve) => window.requestAnimationFrame(() => window.setTimeout(resolve, 120)));
+      const safeId = cardData.referenceId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      await downloadElementAsPng({
+        elementId: 'shivaji-repair-export-card',
+        fileName: `Shivaji_Mobile_${safeId}.png`,
+        pixelRatio: 3,
+        backgroundColor: '#F7F5F0'
+      });
+      showBanner('success', `Bill PNG downloaded for ${cardData.referenceId}.`);
+    } catch (err: any) {
+      showBanner('error', err?.message || 'Could not download repair bill PNG.');
+    } finally {
+      setIsDownloadingPngId(null);
     }
   };
 
@@ -845,8 +1025,6 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     const savedPhone = extractTenDigitPhone(job.customerPhone);
     setDeliverPhone(savedPhone);
     setDeliverSendWhatsApp(Boolean(savedPhone));
-    setPrintAfterDeliver(!savedPhone);
-    setDeliverPaperWidth('58mm');
   };
 
   const handleConfirmDelivery = (e: React.FormEvent) => {
@@ -986,7 +1164,6 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
       });
     }
 
-    const serviceTitle = `${deliverJob.deviceBrand} ${deliverJob.deviceModel} — ${deliverJob.problemDescription}`;
     const receiptNoteParts = [
       partsSummaryStr,
       advPaid > 0 ? `Advance Paid: ₹${advPaid.toLocaleString('en-IN')} (${deliverJob.advanceMode || 'Cash'})` : '',
@@ -994,72 +1171,47 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
     ].filter(Boolean);
     const receiptNote = receiptNoteParts.join(' • ') || undefined;
 
-    if (printAfterDeliver) {
-      printThermalReceipt(
-        {
-          invoiceId: deliverJob.jobToken,
-          date: nowIso,
-          customerName: deliverJob.customerName,
-          customerPhone: finalPhone,
-          paymentMode: displayPaymentLabel,
-          notes: receiptNote,
-          totalAmount: finalAmount,
-          paidAmount: totalPaidOverall,
-          paidMode: isPartialMode ? deliverPartialMode : effectiveTxMode,
-          balanceDue: udhaarBaaki,
-          items: [
-            {
-              name: serviceTitle,
-              quantity: 1,
-              unitPrice: finalAmount
-            }
-          ]
-        },
-        deliverPaperWidth,
-        shopUpiId,
-        shopProfile
-      );
-    }
-
     const doneToken = deliverJob.jobToken;
-    const receiptPayload: SaleReceiptTextPayload = {
-      id: deliverJob.jobToken,
-      productName: serviceTitle,
-      quantity: 1,
-      unitPrice: finalAmount,
-      totalPrice: finalAmount,
-      paymentMode: displayPaymentLabel,
-      paidAmount: totalPaidOverall,
-      paidMode: isPartialMode ? deliverPartialMode : effectiveTxMode,
-      balanceDue: udhaarBaaki,
-      customerName: deliverJob.customerName || 'Valued Customer',
-      customerPhone: finalPhone,
-      date: formattedDate,
-      notes: receiptNote,
-      items: [
-        {
-          productName: serviceTitle,
-          quantity: 1,
-          unitPrice: finalAmount,
-          totalPrice: finalAmount
-        }
-      ]
-    };
+    const { payload: receiptPayload, cardData: receiptCardData } = buildRepairBillBundle(
+      {
+        ...deliverJob,
+        status: 'Delivered',
+        finalCost: finalAmount,
+        deliveredAt: nowIso
+      },
+      {
+        finalAmount,
+        paidAmount: totalPaidOverall,
+        balanceDue: udhaarBaaki,
+        paymentMode: displayPaymentLabel,
+        paidMode: isPartialMode ? deliverPartialMode : effectiveTxMode,
+        customerPhone: finalPhone,
+        date: formattedDate,
+        notes: receiptNote
+      }
+    );
 
     setDeliverJob(null);
+    setDeliverReceipt(receiptPayload);
+    setInlineCardData(receiptCardData);
+    setInlinePhone(extractTenDigitPhone(finalPhone) || finalPhone);
+    setInlinePhoneError('');
+    setPngExportData(receiptCardData);
 
-    if (deliverSendWhatsApp) {
-      setDeliverReceipt(receiptPayload);
-    } else {
-      showBanner(
-        'success',
-        udhaarBaaki > 0 && paidNowAtDelivery > 0
-          ? `${doneToken} delivered! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${deliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
-          : udhaarBaaki > 0
-          ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
-          : `${doneToken} marked Delivered & billed ₹${finalAmount.toLocaleString('en-IN')} to POS Ledger.`
-      );
-    }
+    showBanner(
+      'success',
+      udhaarBaaki > 0 && paidNowAtDelivery > 0
+        ? `${doneToken} delivered! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${deliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
+        : udhaarBaaki > 0
+        ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add hua.`
+        : `${doneToken} marked Delivered & billed ₹${finalAmount.toLocaleString('en-IN')} to POS Ledger.`
+    );
+    window.setTimeout(() => {
+      document.getElementById('repair-inline-receipt-bar')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center'
+      });
+    }, 100);
   };
 
   const openWhatsAppModal = (job: RepairJob) => {
@@ -1132,6 +1284,127 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* COMPACT INLINE POST-DELIVERY ACTION BAR (NO MODAL / NO THERMAL POPUP) */}
+      {deliverReceipt && inlineCardData && (() => {
+        const isDue = (inlineCardData.balanceDue || 0) > 0;
+        const isDownloading = isDownloadingPngId === `inline_${deliverReceipt.id}`;
+        return (
+          <div
+            id="repair-inline-receipt-bar"
+            className="bg-slate-50/95 dark:bg-[#090D16]/90 border border-emerald-200 dark:border-emerald-500/35 rounded-2xl p-3.5 space-y-2.5 animate-fadeIn"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 truncate">
+                  Bill #{deliverReceipt.id} · ₹{Math.round(deliverReceipt.totalPrice).toLocaleString('en-IN')}
+                </span>
+                <span
+                  className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                    isDue
+                      ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                      : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {isDue ? `DUE ₹${Math.round(inlineCardData.balanceDue || 0).toLocaleString('en-IN')}` : 'PAID'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeliverReceipt(null);
+                  setInlineCardData(null);
+                  setInlinePhone('');
+                  setInlinePhoneError('');
+                }}
+                className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white underline cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                Done
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div
+                className={`flex rounded-xl transition-all ${
+                  inlinePhoneError ? 'ring-2 ring-rose-500/40' : ''
+                }`}
+              >
+                <span
+                  className={`bg-white dark:bg-[#111827] border border-r-0 rounded-l-xl px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center ${
+                    inlinePhoneError
+                      ? 'border-rose-500 dark:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  +91
+                </span>
+                <input
+                  ref={inlinePhoneInputRef}
+                  type="tel"
+                  inputMode="numeric"
+                  placeholder="Enter 10-digit WhatsApp number"
+                  value={inlinePhone}
+                  aria-invalid={Boolean(inlinePhoneError)}
+                  onChange={(e) => {
+                    setInlinePhone(e.target.value.replace(/[^\d+\s-]/g, '').slice(0, 16));
+                    if (inlinePhoneError) setInlinePhoneError('');
+                  }}
+                  className={`w-full bg-white dark:bg-[#111827] border rounded-r-xl px-3 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none font-mono ${
+                    inlinePhoneError
+                      ? 'border-rose-500 focus:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-800 focus:border-emerald-500'
+                  }`}
+                />
+              </div>
+              {inlinePhoneError && (
+                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 pl-1">
+                  {inlinePhoneError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = handleOpenDirectWhatsApp(deliverReceipt, inlinePhone);
+                  if (!ok) {
+                    setInlinePhoneError('Enter a 10-digit WhatsApp number to send directly.');
+                    inlinePhoneInputRef.current?.focus();
+                    showBanner('error', 'Please enter a valid 10-digit WhatsApp number first.');
+                  } else {
+                    setInlinePhoneError('');
+                  }
+                }}
+                className="flex-1 bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all shadow-md shadow-emerald-500/15 cursor-pointer"
+              >
+                <MessageCircle size={15} className="shrink-0" />
+                <span>Send WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleDownloadJobCardPng(
+                    { ...inlineCardData, customerPhone: inlinePhone || inlineCardData.customerPhone },
+                    `inline_${deliverReceipt.id}`
+                  )
+                }
+                disabled={isDownloading}
+                title="Download Bill PNG"
+                aria-label="Download Bill PNG"
+                className="w-10 h-10 bg-white dark:bg-[#111827] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl flex items-center justify-center active:scale-95 transition-all disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                {isDownloading ? (
+                  <div className="w-4 h-4 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <Download size={16} />
+                )}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Top 4 KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1245,7 +1518,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
           <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">No Repair Job Cards Found</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
             {repairJobs.length === 0
-              ? 'Create your first repair job card to generate a JOB-1001 token, print 58mm customer slips, and send WhatsApp ready alerts.'
+              ? 'Create your first repair job card to generate a JOB-1001 token, send WhatsApp bills, and download PNG receipts.'
               : 'No jobs match your current filter or search query.'}
           </p>
           {repairJobs.length === 0 && (
@@ -1425,23 +1698,61 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => openWhatsAppModal(job)}
-                      title="WhatsApp Ready / Status Alert"
-                      className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/35 text-emerald-700 dark:text-emerald-400 transition-colors cursor-pointer"
-                    >
-                      <MessageCircle size={14} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPrintSlipJob(job)}
-                      title="Print 58mm / 80mm Job Slip"
-                      className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-slate-200 dark:border-slate-800 hover:border-[#5B8DEF]/35 text-[#8AB4FF] transition-colors cursor-pointer"
-                    >
-                      <Printer size={14} />
-                    </button>
+                    {job.status === 'Delivered' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const bundle = buildRepairBillBundle(job);
+                            const sent = handleOpenDirectWhatsApp(bundle.payload, job.customerPhone);
+                            if (!sent) {
+                              setDeliverReceipt(bundle.payload);
+                              setInlineCardData(bundle.cardData);
+                              setInlinePhone(extractTenDigitPhone(job.customerPhone) || '');
+                              setInlinePhoneError('Enter a 10-digit WhatsApp number to send directly.');
+                              window.setTimeout(() => {
+                                document.getElementById('repair-inline-receipt-bar')?.scrollIntoView({
+                                  behavior: 'smooth',
+                                  block: 'center'
+                                });
+                                inlinePhoneInputRef.current?.focus();
+                              }, 80);
+                            }
+                          }}
+                          title="Send WhatsApp Repair Bill"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] text-[11px] font-extrabold transition-colors cursor-pointer"
+                        >
+                          <MessageCircle size={13} className="shrink-0" />
+                          <span>Send WhatsApp</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDownloadingPngId === job.id}
+                          onClick={() => {
+                            const bundle = buildRepairBillBundle(job);
+                            handleDownloadJobCardPng(bundle.cardData, job.id);
+                          }}
+                          title="Download Bill PNG"
+                          aria-label="Download Bill PNG"
+                          className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isDownloadingPngId === job.id ? (
+                            <div className="w-3.5 h-3.5 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
+                          ) : (
+                            <Download size={14} />
+                          )}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openWhatsAppModal(job)}
+                        title="WhatsApp Ready / Status Alert"
+                        className="p-1.5 rounded-lg bg-slate-100/80 dark:bg-[#090D16] hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/35 text-emerald-700 dark:text-emerald-400 transition-colors cursor-pointer"
+                      >
+                        <MessageCircle size={14} />
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1511,7 +1822,7 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                   {editingJob ? `Edit Job Card — ${editingJob.jobToken}` : 'New Repair Job Card'}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Auto-generates sequential JOB token &amp; printable 58mm/80mm customer receipt.
+                  Auto-generates sequential JOB token with WhatsApp &amp; PNG receipt support.
                 </p>
               </div>
               <button
@@ -2346,18 +2657,10 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleSaveJob(false)}
+                onClick={() => handleSaveJob()}
                 className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
               >
                 {editingJob ? 'Update Job Card' : 'Save Job Card'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSaveJob(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
-              >
-                <Printer size={14} />
-                <span>Save &amp; Print 58mm Slip</span>
               </button>
             </div>
           </div>
@@ -2606,39 +2909,9 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                     </div>
                     <p className="text-[9px] text-slate-500 dark:text-slate-400">
                       {deliverJob.customerPhone
-                        ? 'Job Card se mobile number auto-fill ho gaya hai. Same POS Digital Bill receipt khulega.'
-                        : '10-digit number dalne par same POS Digital Bill WhatsApp receipt khulega.'}
+                        ? 'Job Card se mobile number auto-fill ho gaya hai. Save ke baad inline WhatsApp + PNG row dikhega.'
+                        : '10-digit number dalne par inline WhatsApp + PNG bill action bar milega.'}
                     </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2 bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2">
-                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={printAfterDeliver}
-                    onChange={(e) => setPrintAfterDeliver(e.target.checked)}
-                    className="accent-[#2DD4BF]"
-                  />
-                  <span>Auto-Print Thermal Bill</span>
-                </label>
-                {printAfterDeliver && (
-                  <div className="flex items-center gap-1">
-                    {(['58mm', '80mm'] as const).map((w) => (
-                      <button
-                        key={w}
-                        type="button"
-                        onClick={() => setDeliverPaperWidth(w)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer ${
-                          deliverPaperWidth === w
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-white dark:bg-[#111827] text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {w}
-                      </button>
-                    ))}
                   </div>
                 )}
               </div>
@@ -2656,99 +2929,10 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
                 type="submit"
                 className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
               >
-                {deliverSendWhatsApp ? 'Confirm & Open Bill Receipt' : 'Confirm Delivery & Post Bill'}
+                Confirm Delivery &amp; Post Bill
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* PRINT JOB SLIP CHOOSER MODAL                                      */}
-      {/* ================================================================= */}
-      {printSlipJob && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
-          onClick={() => setPrintSlipJob(null)}
-        >
-          <div
-            className="w-full max-w-sm bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">
-                  Print Thermal Slip — {printSlipJob.jobToken}
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {printSlipJob.deviceBrand} {printSlipJob.deviceModel}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPrintSlipJob(null)}
-                className="p-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-              >
-                <X size={17} />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-2.5">
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Customer Receipt Slip (Hides PIN/Lock)</div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    printThermalJobSlip(printSlipJob, '58mm', 'customer', shopProfile);
-                    setPrintSlipJob(null);
-                  }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer"
-                >
-                  <Printer size={14} />
-                  <span>58mm Slip</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    printThermalJobSlip(printSlipJob, '80mm', 'customer', shopProfile);
-                    setPrintSlipJob(null);
-                  }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100/80 dark:bg-[#090D16] hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/40 text-[#8AB4FF] font-bold text-xs cursor-pointer"
-                >
-                  <Printer size={14} />
-                  <span>80mm Slip</span>
-                </button>
-              </div>
-
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pt-2">
-                Workshop / Device Tag (Includes Lock PIN &amp; IMEI)
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    printThermalJobSlip(printSlipJob, '58mm', 'counter', shopProfile);
-                    setPrintSlipJob(null);
-                  }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-teal-50 dark:bg-teal-500/15 hover:bg-teal-100 dark:hover:bg-teal-500/25 border border-teal-200 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 font-bold text-xs cursor-pointer"
-                >
-                  <Tag size={14} />
-                  <span>58mm Tag</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    printThermalJobSlip(printSlipJob, '80mm', 'counter', shopProfile);
-                    setPrintSlipJob(null);
-                  }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100/80 dark:bg-[#090D16] hover:bg-slate-200/70 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 font-bold text-xs cursor-pointer"
-                >
-                  <Tag size={14} />
-                  <span>80mm Tag</span>
-                </button>
-              </div>
-            </div>
-          </div>
         </div>
       )}
 
@@ -3019,16 +3203,16 @@ export const RepairJobsView: React.FC<RepairJobsViewProps> = ({
         helperText="Scan the IMEI barcode from phone box or back sticker."
       />
 
-      {/* Unified POS Digital Receipt Pop-up for Delivered Repair Bills */}
-      <DigitalReceiptModal
-        receipt={deliverReceipt}
-        shopProfile={shopProfile}
-        brandingSettings={brandingSettings}
-        shopUpiId={shopUpiId}
-        captureId="shivaji-receipt-card"
-        onClose={() => setDeliverReceipt(null)}
-        onSentSuccess={(msg) => showBanner('success', msg)}
-      />
+      {/* Offscreen BrandedReceiptCard for high-res PNG download on delivered/inline repair bills */}
+      {pngExportData && (
+        <BrandedReceiptCard
+          id="shivaji-repair-export-card"
+          data={pngExportData}
+          shopProfile={resolvedShop}
+          brandingSettings={brandingSettings}
+          offscreen
+        />
+      )}
     </div>
   );
 };

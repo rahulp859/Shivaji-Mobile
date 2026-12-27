@@ -3,7 +3,8 @@ import {
   DEFAULT_SHOP_PROFILE,
   ShopBrandingSettings,
   ShopProfile,
-  formatWarrantyBadge
+  formatWarrantyBadge,
+  formatWarrantyRange
 } from '../types';
 import {
   printHtmlViaHiddenIframe,
@@ -160,11 +161,11 @@ export const DigitalReceiptModal: React.FC<DigitalReceiptModalProps> = ({
 
     const itemsSummary = itemsList
       .map((it, idx) => {
-        const wBadge = formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry);
+        const wRange = formatWarrantyRange(it.warrantyMonths, receipt.date, it.warrantyExpiry);
         const base = `${idx + 1}. ${it.productName} (${it.quantity} x ₹${it.unitPrice}) = ₹${(
           it.quantity * it.unitPrice
         ).toLocaleString('en-IN')}`;
-        return wBadge ? `${base}\n   🛡️ ${wBadge}` : base;
+        return wRange ? `${base}\n   🛡️ ${wRange}` : base;
       })
       .join('\n');
 
@@ -189,16 +190,15 @@ export const DigitalReceiptModal: React.FC<DigitalReceiptModalProps> = ({
 
     const deviceLine = receipt.deviceModel ? `\n📱 *Handset:* ${receipt.deviceModel}` : '';
     const hasItemWarranty = itemsList.some((it) =>
-      Boolean(formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry))
+      Boolean(formatWarrantyRange(it.warrantyMonths, receipt.date, it.warrantyExpiry))
     );
-    const topWarrantyBadge = formatWarrantyBadge(receipt.warrantyMonths, receipt.warrantyExpiry);
-    const warrantyLine = [
-      !hasItemWarranty && topWarrantyBadge ? `\n🛡️ *${topWarrantyBadge}*` : '',
-      receipt.notes ? `\n📝 *Note:* ${receipt.notes}` : ''
-    ].join('');
-    const igLine = resolvedShop.instagramHandle
-      ? `\n📸 *Instagram:* ${resolvedShop.instagramHandle}`
+    const warrantyDisclaimer = hasItemWarranty
+      ? `\n_Please show this bill for warranty claim on eligible items above._`
       : '';
+    const notesLine = receipt.notes ? `\n📝 *Note:* ${receipt.notes}` : '';
+    const igLine = `\n📸 *Follow us on Instagram:* ${resolvedShop.instagramHandle || '@shivaji_mobile_'}`;
+    const displayShopPhone = (resolvedShop.phone || DEFAULT_SHOP_PROFILE.phone || '9926557638, 8602574418')
+      .replace(/8602574148/g, '8602574418');
 
     const text = `🧾 *${resolvedShop.shopName.toUpperCase()} — DIGITAL BILL*
 ----------------------------------------
@@ -209,10 +209,10 @@ export const DigitalReceiptModal: React.FC<DigitalReceiptModalProps> = ({
 *Items & Charges:*
 ${itemsSummary}
 ----------------------------------------
-${paymentDetailsLine}${upiLine}${warrantyLine}
+${paymentDetailsLine}${upiLine}${notesLine}${warrantyDisclaimer}
 ----------------------------------------
 📍 ${resolvedShop.address || 'Chhatarpur Chowk, Main Road, Bagdona'}
-📞 ${resolvedShop.phone || ''}${igLine}
+📞 ${displayShopPhone}${igLine}
 🙏 ${resolvedShop.receiptFooter || 'Thank you for visiting SHIVAJI MOBILE!'}`;
 
     setCustomReceiptText(text);
@@ -233,23 +233,18 @@ ${paymentDetailsLine}${upiLine}${warrantyLine}
             }
           ];
 
-    const warrantyBadges: string[] = [];
     const lineItems = rawItems.map((it) => {
-      const subParts: string[] = [];
-      if (it.quantity > 1) {
-        subParts.push(`${it.quantity} × ₹${it.unitPrice.toLocaleString('en-IN')}`);
-      }
-      const wBadge = formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry);
-      if (wBadge) {
-        subParts.push(wBadge);
-        if (!warrantyBadges.includes(wBadge)) warrantyBadges.push(wBadge);
-      }
+      const warrantyText = formatWarrantyRange(it.warrantyMonths, receipt.date, it.warrantyExpiry);
       return {
         description: it.productName,
-        subtext: subParts.length > 0 ? subParts.join(' · ') : undefined,
+        quantity: it.quantity,
+        rate: it.unitPrice,
+        warrantyText: warrantyText || undefined,
         amount: Math.round(it.quantity * it.unitPrice * 100) / 100
       };
     });
+
+    const hasAnyWarranty = lineItems.some((it) => Boolean(it.warrantyText));
 
     const computedSubtotal = lineItems.reduce((sum, item) => sum + item.amount, 0);
     const discount = Math.max(0, Number(receipt.discount) || 0);
@@ -271,12 +266,6 @@ ${paymentDetailsLine}${upiLine}${warrantyLine}
           ? 'PARTIAL DUE'
           : 'DUE');
 
-    const fallbackWarranty = formatWarrantyBadge(receipt.warrantyMonths, receipt.warrantyExpiry);
-    const resolvedWarrantyNote =
-      warrantyBadges.length > 0
-        ? warrantyBadges.join(' | ')
-        : fallbackWarranty || receipt.notes;
-
     return {
       documentType: receipt.documentType || 'INVOICE',
       referenceId: receipt.id,
@@ -293,7 +282,7 @@ ${paymentDetailsLine}${upiLine}${warrantyLine}
       totalPayable,
       paidAmount,
       balanceDue,
-      warrantyNote: resolvedWarrantyNote
+      hasWarranty: hasAnyWarranty
     };
   }, [receipt, modalPhone]);
 

@@ -12,6 +12,9 @@ export const DEFAULT_MASTER_LOGO_SRC =
 export interface BrandedReceiptLineItem {
   description: string;
   subtext?: string;
+  warrantyText?: string;
+  quantity?: number;
+  rate?: number;
   amount: number;
 }
 
@@ -32,6 +35,7 @@ export interface BrandedReceiptCardData {
   paidAmount: number;
   balanceDue: number;
   warrantyNote?: string;
+  hasWarranty?: boolean;
 }
 
 interface BrandedReceiptCardProps {
@@ -134,17 +138,10 @@ function resolveAddressLine(rawAddress?: string): string {
   return addr;
 }
 
-function resolveFooterNote(warrantyNote?: string, receiptFooter?: string): string {
-  const wNote = (warrantyNote || '').trim();
-  const rFooter = (receiptFooter || '').trim();
-  if (wNote) {
-    if (wNote.toLowerCase().includes('thank')) return wNote;
-    return `Thank You for Visiting! ${wNote.replace(/\.$/, '')}. Please visit again!`;
-  }
-  if (rFooter && rFooter.toLowerCase() !== 'thank you for visiting shivaji mobile!') {
-    return rFooter;
-  }
-  return 'Thank You for Visiting! 1 Month Repair Warranty on Display. Please visit again!';
+function resolveInstagramHandle(rawHandle?: string): string {
+  const handle = (rawHandle || DEFAULT_SHOP_PROFILE.instagramHandle || '@shivaji_mobile_').trim();
+  if (!handle) return '@shivaji_mobile_';
+  return handle.startsWith('@') ? handle : `@${handle}`;
 }
 
 /**
@@ -172,7 +169,9 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
 
   const shopTitle = (shop.shopName || 'SHIVAJI MOBILE').trim().toUpperCase();
   const addressText = resolveAddressLine(shop.address);
-  const shopPhoneText = (shop.phone || '+91 99265 57638').trim();
+  const shopPhoneText = ((shop.phone || DEFAULT_SHOP_PROFILE.phone || '9926557638, 8602574418').trim())
+    .replace(/8602574148/g, '8602574418');
+  const instaHandle = resolveInstagramHandle(shop.instagramHandle);
   const badgeTitle = resolveBadgeTitle(data.documentType);
 
   const tone: NonNullable<BrandedReceiptCardData['statusTone']> =
@@ -189,11 +188,18 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
   const safeItems =
     data.items.length > 0
       ? data.items
-      : [{ description: 'Billing Charges', amount: data.totalPayable }];
+      : [{ description: 'Billing Charges', quantity: 1, rate: data.totalPayable, amount: data.totalPayable }];
 
-  const paymentDisplay = resolvePaymentModeLabel(data.paymentMode);
+  const hasAnyItemWarranty =
+    Boolean(data.hasWarranty) ||
+    safeItems.some((item) => Boolean((item.warrantyText || '').trim()));
+
   const paidTag = resolvePaidBracketTag(data.paymentMode, data.balanceDue, data.paidAmount);
-  const footerNote = resolveFooterNote(data.warrantyNote, shop.receiptFooter);
+  const thankYouLine =
+    (shop.receiptFooter || '').trim() &&
+    !(shop.receiptFooter || '').toLowerCase().includes('display')
+      ? (shop.receiptFooter || '').trim()
+      : `Thank you for visiting ${shopTitle}!`;
 
   const cardElement = (
     <div
@@ -476,10 +482,10 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
               >
                 <th
                   style={{
-                    width: '54px',
-                    padding: '11px 10px',
+                    width: '44px',
+                    padding: '11px 6px',
                     textAlign: 'center',
-                    fontSize: '15.5px',
+                    fontSize: '14.5px',
                     fontWeight: 700,
                     borderRight: '1px solid #475569'
                   }}
@@ -488,9 +494,9 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 </th>
                 <th
                   style={{
-                    padding: '11px 14px',
+                    padding: '11px 12px',
                     textAlign: 'left',
-                    fontSize: '15.5px',
+                    fontSize: '14.5px',
                     fontWeight: 700,
                     borderRight: '1px solid #475569'
                   }}
@@ -499,10 +505,35 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 </th>
                 <th
                   style={{
-                    width: '176px',
-                    padding: '11px 16px',
+                    width: '52px',
+                    padding: '11px 6px',
+                    textAlign: 'center',
+                    fontSize: '14.5px',
+                    fontWeight: 700,
+                    borderRight: '1px solid #475569'
+                  }}
+                >
+                  Qty
+                </th>
+                <th
+                  style={{
+                    width: '96px',
+                    padding: '11px 10px',
                     textAlign: 'right',
-                    fontSize: '15.5px',
+                    fontSize: '14.5px',
+                    fontWeight: 700,
+                    borderRight: '1px solid #475569',
+                    fontVariantNumeric: 'tabular-nums'
+                  }}
+                >
+                  Rate
+                </th>
+                <th
+                  style={{
+                    width: '120px',
+                    padding: '11px 12px',
+                    textAlign: 'right',
+                    fontSize: '14.5px',
                     fontWeight: 700,
                     fontVariantNumeric: 'tabular-nums'
                   }}
@@ -513,80 +544,132 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
             </thead>
 
             <tbody>
-              {safeItems.map((item, idx) => (
-                <tr
-                  key={`${idx}_${item.description}`}
-                  style={{
-                    backgroundColor: idx % 2 === 1 ? '#F4F7FA' : '#FFFFFF',
-                    borderTop: '1px solid #CBD5E1'
-                  }}
-                >
-                  <td
+              {safeItems.map((item, idx) => {
+                const qty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+                const rate =
+                  item.rate !== undefined && Number.isFinite(Number(item.rate))
+                    ? Number(item.rate)
+                    : qty > 0
+                      ? item.amount / qty
+                      : item.amount;
+                const warrantyText = (item.warrantyText || '').trim();
+                const nonWarrantySubtext =
+                  item.subtext && !item.subtext.toLowerCase().includes('warranty')
+                    ? item.subtext
+                    : '';
+
+                return (
+                  <tr
+                    key={`${idx}_${item.description}`}
                     style={{
-                      padding: '11px 10px',
-                      textAlign: 'center',
-                      fontSize: '15.5px',
-                      fontWeight: 500,
-                      color: '#0F172A',
-                      borderRight: '1px solid #CBD5E1',
-                      verticalAlign: 'top'
+                      backgroundColor: idx % 2 === 1 ? '#F4F7FA' : '#FFFFFF',
+                      borderTop: '1px solid #CBD5E1'
                     }}
                   >
-                    {idx + 1}.
-                  </td>
-                  <td
-                    style={{
-                      padding: '11px 14px',
-                      textAlign: 'left',
-                      borderRight: '1px solid #CBD5E1',
-                      verticalAlign: 'top'
-                    }}
-                  >
-                    <div
+                    <td
                       style={{
-                        fontSize: '15.5px',
+                        padding: '11px 6px',
+                        textAlign: 'center',
+                        fontSize: '14.5px',
                         fontWeight: 500,
                         color: '#0F172A',
-                        lineHeight: 1.35
+                        borderRight: '1px solid #CBD5E1',
+                        verticalAlign: 'top'
                       }}
                     >
-                      {item.description}
-                    </div>
-                    {item.subtext && (() => {
-                      const isWarranty = item.subtext.toLowerCase().includes('warranty');
-                      return (
+                      {idx + 1}.
+                    </td>
+                    <td
+                      style={{
+                        padding: '11px 12px',
+                        textAlign: 'left',
+                        borderRight: '1px solid #CBD5E1',
+                        verticalAlign: 'top'
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: '14.5px',
+                          fontWeight: 600,
+                          color: '#0F172A',
+                          lineHeight: 1.35
+                        }}
+                      >
+                        {item.description}
+                      </div>
+                      {warrantyText && (
                         <div
                           style={{
-                            fontSize: '12.5px',
-                            fontWeight: isWarranty ? 700 : 400,
-                            color: isWarranty ? '#047857' : '#64748B',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            color: '#047857',
+                            marginTop: '3px',
+                            lineHeight: 1.3
+                          }}
+                        >
+                          {warrantyText}
+                        </div>
+                      )}
+                      {nonWarrantySubtext && (
+                        <div
+                          style={{
+                            fontSize: '11.5px',
+                            fontWeight: 400,
+                            color: '#64748B',
                             marginTop: '2px',
                             lineHeight: 1.3
                           }}
                         >
-                          {isWarranty && !item.subtext.includes('🛡️')
-                            ? `🛡️ ${item.subtext}`
-                            : item.subtext}
+                          {nonWarrantySubtext}
                         </div>
-                      );
-                    })()}
-                  </td>
-                  <td
-                    style={{
-                      padding: '11px 16px',
-                      textAlign: 'right',
-                      fontSize: '15.5px',
-                      fontWeight: 500,
-                      color: '#0F172A',
-                      fontVariantNumeric: 'tabular-nums',
-                      whiteSpace: 'nowrap',
-                      verticalAlign: 'top'
-                    }}
-                  >
-                    {formatInrDecimals(item.amount)}
-                  </td>
-                </tr>
-              ))}
+                      )}
+                    </td>
+                    <td
+                      style={{
+                        padding: '11px 6px',
+                        textAlign: 'center',
+                        fontSize: '14.5px',
+                        fontWeight: 500,
+                        color: '#0F172A',
+                        borderRight: '1px solid #CBD5E1',
+                        fontVariantNumeric: 'tabular-nums',
+                        verticalAlign: 'top'
+                      }}
+                    >
+                      {qty}
+                    </td>
+                    <td
+                      style={{
+                        padding: '11px 10px',
+                        textAlign: 'right',
+                        fontSize: '14px',
+                        fontWeight: 500,
+                        color: '#334155',
+                        borderRight: '1px solid #CBD5E1',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                        verticalAlign: 'top'
+                      }}
+                    >
+                      {formatInrDecimals(rate)}
+                    </td>
+                    <td
+                      style={{
+                        padding: '11px 12px',
+                        textAlign: 'right',
+                        fontSize: '14.5px',
+                        fontWeight: 600,
+                        color: '#0F172A',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                        verticalAlign: 'top'
+                      }}
+                    >
+                      {formatInrDecimals(item.amount)}
+                    </td>
+                  </tr>
+                );
+              })}
 
               {/* SUMMARY ROWS INSIDE TABLE GRID (WITH THICK NAVY TOP DIVIDER) */}
               <tr
@@ -596,11 +679,11 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 }}
               >
                 <td
-                  colSpan={2}
+                  colSpan={4}
                   style={{
-                    padding: '10px 14px',
+                    padding: '10px 12px',
                     textAlign: 'right',
-                    fontSize: '15.5px',
+                    fontSize: '15px',
                     fontWeight: 500,
                     color: '#0F172A',
                     borderRight: '1px solid #CBD5E1'
@@ -610,9 +693,9 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 </td>
                 <td
                   style={{
-                    padding: '10px 16px',
+                    padding: '10px 12px',
                     textAlign: 'right',
-                    fontSize: '15.5px',
+                    fontSize: '15px',
                     fontWeight: 500,
                     color: '#0F172A',
                     fontVariantNumeric: 'tabular-nums',
@@ -631,11 +714,11 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                   }}
                 >
                   <td
-                    colSpan={2}
+                    colSpan={4}
                     style={{
-                      padding: '10px 14px',
+                      padding: '10px 12px',
                       textAlign: 'right',
-                      fontSize: '15.5px',
+                      fontSize: '15px',
                       fontWeight: 500,
                       color: '#0F172A',
                       borderRight: '1px solid #CBD5E1'
@@ -645,9 +728,9 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                   </td>
                   <td
                     style={{
-                      padding: '10px 16px',
+                      padding: '10px 12px',
                       textAlign: 'right',
-                      fontSize: '15.5px',
+                      fontSize: '15px',
                       fontWeight: 500,
                       color: '#0F172A',
                       fontVariantNumeric: 'tabular-nums',
@@ -666,11 +749,11 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 }}
               >
                 <td
-                  colSpan={2}
+                  colSpan={4}
                   style={{
-                    padding: '10px 14px',
+                    padding: '10px 12px',
                     textAlign: 'right',
-                    fontSize: '16px',
+                    fontSize: '15.5px',
                     fontWeight: 800,
                     color: '#0F172A',
                     borderRight: '1px solid #CBD5E1'
@@ -680,9 +763,9 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 </td>
                 <td
                   style={{
-                    padding: '10px 16px',
+                    padding: '10px 12px',
                     textAlign: 'right',
-                    fontSize: '16px',
+                    fontSize: '15.5px',
                     fontWeight: 800,
                     color: '#0F172A',
                     fontVariantNumeric: 'tabular-nums',
@@ -700,11 +783,11 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 }}
               >
                 <td
-                  colSpan={2}
+                  colSpan={4}
                   style={{
-                    padding: '10px 14px',
+                    padding: '10px 12px',
                     textAlign: 'right',
-                    fontSize: '15.5px',
+                    fontSize: '15px',
                     fontWeight: 500,
                     color: '#0F172A',
                     borderRight: '1px solid #CBD5E1',
@@ -715,10 +798,10 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 </td>
                 <td
                   style={{
-                    padding: '10px 14px',
+                    padding: '10px 10px',
                     textAlign: 'right',
-                    fontSize: '14.5px',
-                    fontWeight: 600,
+                    fontSize: '12.5px',
+                    fontWeight: 700,
                     color: '#0F172A',
                     whiteSpace: 'nowrap'
                   }}
@@ -730,49 +813,14 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
           </table>
         </div>
 
-        {/* FLUSH BOTTOM-RIGHT DUE / BALANCE SPLIT CELL + LEFT PAYMENT MODE LABEL */}
+        {/* FLUSH BOTTOM-RIGHT DUE / BALANCE SPLIT CELL */}
         <div
           style={{
             display: 'flex',
             alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: '12px'
+            justifyContent: 'flex-end'
           }}
         >
-          {/* Left: Payment Mode Label */}
-          <div
-            style={{
-              paddingTop: '16px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '7px',
-              fontSize: '15.5px',
-              fontWeight: 800,
-              color: '#0F172A'
-            }}
-          >
-            <span>Payment Mode: {paymentDisplay.label}</span>
-            {paymentDisplay.isUpi && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: '22px',
-                  height: '22px',
-                  borderRadius: '9999px',
-                  backgroundColor: '#5F259F',
-                  color: '#FFFFFF',
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  lineHeight: 1
-                }}
-              >
-                पे
-              </span>
-            )}
-          </div>
-
           {/* Right: Attached Due / Balance Split Box aligned exactly with Amount column */}
           <div
             style={{
@@ -788,7 +836,7 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
                 borderRight: '1px solid #CBD5E1',
                 borderBottomLeftRadius: '10px',
                 padding: '10px 14px',
-                fontSize: '15.5px',
+                fontSize: '15px',
                 fontWeight: 500,
                 color: '#0F172A',
                 whiteSpace: 'nowrap'
@@ -798,15 +846,15 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
             </div>
             <div
               style={{
-                width: '177.5px',
+                width: '121.5px',
                 boxSizing: 'border-box',
                 backgroundColor: '#F4F7FA',
                 border: '1.5px solid #CBD5E1',
                 borderLeft: 'none',
                 borderBottomRightRadius: '10px',
-                padding: '10px 16px',
+                padding: '10px 12px',
                 textAlign: 'right',
-                fontSize: '15.5px',
+                fontSize: '14.5px',
                 fontWeight: 800,
                 color: data.balanceDue > 0 ? '#BE123C' : '#0F172A',
                 fontVariantNumeric: 'tabular-nums',
@@ -993,21 +1041,48 @@ export const BrandedReceiptCard: React.FC<BrandedReceiptCardProps> = ({
           </div>
         </div>
 
-        {/* 5. BOTTOM FOOTER DIVIDER & ITALIC NOTE */}
+        {/* 5. BOTTOM FOOTER DIVIDER & SMART CONDITIONAL NOTE */}
         <div
           style={{
             marginTop: '18px',
             borderTop: '1.5px solid #CBD5E1',
             paddingTop: '13px',
             textAlign: 'center',
-            fontStyle: 'italic',
-            fontSize: '14.5px',
-            fontWeight: 500,
-            color: '#0F172A',
-            lineHeight: 1.45
+            lineHeight: 1.5
           }}
         >
-          {footerNote}
+          {hasAnyItemWarranty && (
+            <div
+              style={{
+                fontSize: '13px',
+                fontWeight: 600,
+                color: '#047857',
+                marginBottom: '4px'
+              }}
+            >
+              Please show this bill for warranty claim on eligible items above.
+            </div>
+          )}
+          <div
+            style={{
+              fontStyle: 'italic',
+              fontSize: '14px',
+              fontWeight: 500,
+              color: '#0F172A'
+            }}
+          >
+            {thankYouLine}
+          </div>
+          <div
+            style={{
+              fontSize: '12.5px',
+              fontWeight: 600,
+              color: '#475569',
+              marginTop: '3px'
+            }}
+          >
+            Follow us on Instagram: {instaHandle}
+          </div>
         </div>
       </div>
     </div>

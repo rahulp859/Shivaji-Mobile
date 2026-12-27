@@ -742,7 +742,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const parsedCost = parseFloat(prodCost) || 0;
     const minPriceValue = prodMinPrice.trim() !== '' ? parseFloat(prodMinPrice) : null;
     const parsedRecPrice = parseFloat(prodRecPrice) || 0;
-    const parsedWarranty = prodWarranty.trim() !== '' ? parseInt(prodWarranty) : 0;
+    const parsedWarranty = prodWarranty.trim() !== '' ? (parseFloat(prodWarranty) || 0) : 0;
 
     const effectiveCategoryKey = isFolder ? 'folder' : prodCategory;
     const showUniversalFields = isUniversalFittingCategory(effectiveCategoryKey);
@@ -2302,7 +2302,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     </option>
                   ))}
                   {prodWarranty &&
-                    parseInt(prodWarranty) > 0 &&
+                    (parseFloat(prodWarranty) || 0) > 0 &&
                     !WARRANTY_OPTIONS.some((o) => String(o.value) === prodWarranty) && (
                       <option value={prodWarranty}>{prodWarranty} Months (Legacy)</option>
                     )}
@@ -2311,15 +2311,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <div className="flex flex-col justify-end">
                 <div
                   className={`text-[10px] font-mono p-2 rounded-xl border flex items-center gap-1.5 h-[36px] ${
-                    parseInt(prodWarranty) > 0
+                    (parseFloat(prodWarranty) || 0) > 0
                       ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-bold'
                       : 'bg-slate-100/80 dark:bg-[#090D16] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   <span>🛡️</span>
                   <span>
-                    {parseInt(prodWarranty) > 0
-                      ? `${formatWarrantyDuration(parseInt(prodWarranty))} Auto-Printed on Bills`
+                    {(parseFloat(prodWarranty) || 0) > 0
+                      ? `${formatWarrantyDuration(parseFloat(prodWarranty))} Auto-Printed on Bills`
                       : 'No Warranty (Standard Sale)'}
                   </span>
                 </div>

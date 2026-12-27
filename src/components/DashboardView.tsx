@@ -14,7 +14,10 @@ import {
   MOBILE_BRANDS,
   formatWarrantyDuration,
   formatWarrantyBadge,
-  computeWarrantyExpiry
+  formatWarrantyRange,
+  computeWarrantyExpiry,
+  extractSerialNumber,
+  getWarrantyStatus
 } from '../types';
 import { CategoryIcon } from './CategoryIcon';
 import { CategoryManagerModal } from './CategoryManagerModal';
@@ -33,6 +36,7 @@ import { extractTenDigitPhone } from './DigitalReceiptModal';
 import { BrandedReceiptCard } from './BrandedReceiptCard';
 import {
   buildWhatsAppTextUrl,
+  downloadElementAsPng,
   isValidWhatsAppPhone,
   shareElementAsWhatsAppImage,
   shareElementViaSystemSheet
@@ -253,7 +257,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ...DEFAULT_SHOP_PROFILE,
       ...(shopProfile || {}),
       address: (shopProfile?.address || '').trim() || DEFAULT_SHOP_PROFILE.address,
-      phone: (shopProfile?.phone || '').trim() || DEFAULT_SHOP_PROFILE.phone,
+      phone: ((shopProfile?.phone || '').trim() || DEFAULT_SHOP_PROFILE.phone).replace(/8602574148/g, '8602574418'),
       instagramHandle: (shopProfile?.instagramHandle || '').trim() || DEFAULT_SHOP_PROFILE.instagramHandle,
       instagramUrl: (shopProfile?.instagramUrl || '').trim() || DEFAULT_SHOP_PROFILE.instagramUrl,
       upiId: (shopProfile?.upiId || shopUpiId || '').trim()
@@ -271,7 +275,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       return 'en';
     }
   });
-  const [showReceiptPreviewBox, setShowReceiptPreviewBox] = useState<boolean>(false);
+  const [isDownloadingReceiptPng, setIsDownloadingReceiptPng] = useState<boolean>(false);
 
   // Active Repair Jobs Summary for Home (Pending, In Progress, Waiting Parts, Ready)
   const [isRepairStripExpanded, setIsRepairStripExpanded] = useState<boolean>(false);
@@ -506,20 +510,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     setHomeDeliverJob(null);
 
+    setReceiptDetails(repairReceipt);
+    setModalPhone(finalPhone.replace(/\D/g, '').slice(-10));
+    setCustomReceiptText(buildSaleWhatsAppReceipt(repairReceipt, resolvedShop, receiptLang));
+    setSaleSuccessMessage(
+      udhaarBaaki > 0 && paidNowAtDelivery > 0
+        ? `${doneToken} billed! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${homeDeliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata me add ho gaya.`
+        : udhaarBaaki > 0
+        ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add ho gaya.`
+        : `${doneToken} delivered & ₹${finalAmount.toLocaleString('en-IN')} bill POS Ledger me post ho gaya!`
+    );
+    window.setTimeout(() => setSaleSuccessMessage(''), 4500);
     if (homeDeliverSendWhatsApp) {
-      setReceiptDetails(repairReceipt);
-      setCustomReceiptText(buildSaleWhatsAppReceipt(repairReceipt, resolvedShop, receiptLang));
-      setShowReceiptPreviewBox(false);
-      setShowReceiptModal(true);
-    } else {
-      setSaleSuccessMessage(
-        udhaarBaaki > 0 && paidNowAtDelivery > 0
-          ? `${doneToken} billed! ₹${paidNowAtDelivery.toLocaleString('en-IN')} Jama (${homeDeliverPartialMode}) & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata me add ho gaya.`
-          : udhaarBaaki > 0
-          ? `${doneToken} delivered & ₹${udhaarBaaki.toLocaleString('en-IN')} Udhaar Khata Book me add ho gaya.`
-          : `${doneToken} delivered & ₹${finalAmount.toLocaleString('en-IN')} bill POS Ledger me post ho gaya!`
-      );
-      window.setTimeout(() => setSaleSuccessMessage(''), 4500);
+      window.setTimeout(() => {
+        document.getElementById('pos-inline-receipt-bar')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
     }
   };
 
@@ -550,6 +555,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [saleQty, setSaleQty] = useState<number>(1);
   const [salePriceInput, setSalePriceInput] = useState<string>('');
   const [saleNotes, setSaleNotes] = useState<string>('');
+  const [saleSerialNumber, setSaleSerialNumber] = useState<string>('');
   const [saleSuccessMessage, setSaleSuccessMessage] = useState<string>('');
   
   // --- CLOUD SYNC LOGIC ---
@@ -570,6 +576,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     unitPrice: number;
     purchaseCost: number;
     warrantyMonths?: number;
+    serialNumber?: string;
     isRepair: boolean;
     frpRecordId?: string;
     frpTokenNo?: string;
@@ -583,7 +590,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [sendWhatsApp, setSendWhatsApp] = useState<boolean>(false);
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [customerName, setCustomerName] = useState<string>('');
-  const [showReceiptModal, setShowReceiptModal] = useState<boolean>(false);
   const [receiptDetails, setReceiptDetails] = useState<{
     id: string;
     productName: string;
@@ -605,6 +611,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       totalPrice: number;
       warrantyMonths?: number;
       warrantyExpiry?: string;
+      serialNumber?: string;
     }[];
     warrantyExpiry?: string;
     warrantyMonths?: number;
@@ -684,8 +691,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         return;
       }
 
-      const existingIdx = cart.findIndex(item => item.productId === selectedProduct.id && item.unitPrice === salePrice);
-      if (existingIdx !== -1) {
+      const cleanSerial =
+        selectedProduct.warrantyMonths && selectedProduct.warrantyMonths > 0
+          ? saleSerialNumber.trim()
+          : '';
+      const existingIdx = cart.findIndex(
+        (item) =>
+          item.productId === selectedProduct.id &&
+          item.unitPrice === salePrice &&
+          (item.serialNumber || '') === cleanSerial
+      );
+      if (existingIdx !== -1 && !cleanSerial) {
         const newCart = [...cart];
         const newQty = newCart[existingIdx].quantity + saleQty;
         if (newQty > selectedProduct.quantity) {
@@ -707,6 +723,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             unitPrice: salePrice,
             purchaseCost: selectedProduct.purchaseCost,
             warrantyMonths: selectedProduct.warrantyMonths,
+            serialNumber: cleanSerial || undefined,
             isRepair: false
           }
         ]);
@@ -716,6 +733,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setSelectedProductId('');
       setSalePriceInput('');
       setSaleQty(1);
+      setSaleSerialNumber('');
     }
   };
 
@@ -753,13 +771,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const costPrice = Math.max(0, Number(variant.costPrice) || 0);
     const displayName = `${getFolderModelLabel(product)} (${brandName} Folder)`;
 
+    const cleanSerial =
+      product.warrantyMonths && product.warrantyMonths > 0
+        ? saleSerialNumber.trim()
+        : '';
+
     setCart((prev) => {
-      const existingIdx = prev.findIndex(
-        (item) =>
-          item.productId === product.id &&
-          item.folderVariantIndex === variantIdx &&
-          item.unitPrice === sellPrice
-      );
+      const existingIdx = !cleanSerial
+        ? prev.findIndex(
+            (item) =>
+              item.productId === product.id &&
+              item.folderVariantIndex === variantIdx &&
+              item.unitPrice === sellPrice &&
+              !item.serialNumber
+          )
+        : -1;
       if (existingIdx !== -1) {
         return prev.map((item, idx) =>
           idx === existingIdx ? { ...item, quantity: item.quantity + 1 } : item
@@ -776,12 +802,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           unitPrice: sellPrice,
           purchaseCost: costPrice,
           warrantyMonths: product.warrantyMonths,
+          serialNumber: cleanSerial || undefined,
           isRepair: false,
           folderVariantIndex: variantIdx,
           folderBrandName: brandName
         }
       ];
     });
+    if (cleanSerial) setSaleSerialNumber('');
 
     window.setTimeout(() => {
       document.getElementById('pos-final-bill-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -801,6 +829,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [claimProductId, setClaimProductId] = useState<string>('');
   const [claimCustomerSearch, setClaimCustomerSearch] = useState<string>('');
   const [claimNotes, setClaimNotes] = useState<string>('Defective replacement');
+  const [claimNewSerial, setClaimNewSerial] = useState<string>('');
   const [claimSuccessMessage, setClaimSuccessMessage] = useState<string>('');
   const [showClaimReceiptModal, setShowClaimReceiptModal] = useState<boolean>(false);
   const [claimReceiptText, setClaimReceiptText] = useState<string>('');
@@ -815,16 +844,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // --- MODAL SPECIFIC EDITABLE PHONE STATE & PRESETS ---
   const [modalPhone, setModalPhone] = useState<string>('');
+  const [inlinePhoneError, setInlinePhoneError] = useState<string>('');
+  const inlinePhoneInputRef = useRef<HTMLInputElement | null>(null);
   const [showAdvancedText, setShowAdvancedText] = useState<boolean>(false);
 
-  useModalBackHandler(
-    showReceiptModal && Boolean(receiptDetails),
-    () => {
-      setShowReceiptModal(false);
-      setReceiptDetails(null);
-    },
-    'pos-receipt-preview'
-  );
   useModalBackHandler(
     showClaimReceiptModal && Boolean(claimReceiptDetails),
     () => {
@@ -839,6 +862,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   useEffect(() => {
     if (receiptDetails) {
       setModalPhone(receiptDetails.customerPhone || '');
+      setInlinePhoneError('');
     }
   }, [receiptDetails]);
 
@@ -1083,10 +1107,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (!searchLower) return true; // Show all recent orders if search is empty
       
       const nameMatch = tx.customerName?.toLowerCase().includes(searchLower);
-      const phoneMatch = tx.customerPhone?.includes(searchLower);
+      const phoneMatch = tx.customerPhone?.toLowerCase().includes(searchLower);
       const txIdMatch = tx.id?.toLowerCase().includes(searchLower);
+      const serialMatch = tx.notes?.toLowerCase().includes(searchLower);
       
-      return nameMatch || phoneMatch || txIdMatch;
+      return nameMatch || phoneMatch || txIdMatch || serialMatch;
     });
   }, [transactions, claimProductId, claimCustomerSearch]);
 
@@ -1105,8 +1130,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     const finalName = customerNameVal.trim() || selectedTx?.customerName || 'Valued Customer';
     const finalPhone = customerPhoneVal.trim() || selectedTx?.customerPhone || '';
+    const oldSerial = extractSerialNumber(selectedTx?.notes);
+    const newSerialClean = claimNewSerial.trim();
+    const serialAuditParts: string[] = [];
+    if (oldSerial) serialAuditParts.push(`Old SN: ${oldSerial} (Replaced)`);
+    if (newSerialClean) serialAuditParts.push(`New SN: ${newSerialClean}`);
+    const serialAuditText = serialAuditParts.length > 0 ? ` | ${serialAuditParts.join(' | ')}` : '';
 
-    // Create the warranty claim transaction
+    // Create the warranty claim transaction (serials safely stored inside notes)
     addTransaction({
       type: 'warranty_claim',
       productId: claimProductId,
@@ -1114,7 +1145,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       categoryKey: targetProduct.categoryKey,
       quantity: 1,
       unitPrice: 0, // Free swap replacement
-      notes: `🛡️ Warranty Replacement: Replaced defective piece. Reason: ${claimNotes.trim()}. ${selectedTx ? `Original Order ID: ${selectedTx.id}` : 'Direct swap (Direct change)'}`,
+      notes: `🛡️ Warranty Replacement: Replaced defective piece. Reason: ${claimNotes.trim()}. ${selectedTx ? `Original Order ID: ${selectedTx.id}` : 'Direct swap (Direct change)'}${serialAuditText}`.slice(0, 480),
       customerName: finalName,
       customerPhone: finalPhone || undefined
     });
@@ -1131,7 +1162,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 📅 *Date of Swap:* ${todayDate}
 
 *Product Swapped / Replaced:*
-📦 *Product Name:* ${targetProduct.name}
+📦 *Product Name:* ${targetProduct.name}${oldSerial ? `\n🔁 *Old Serial:* ${oldSerial} (Replaced)` : ''}${newSerialClean ? `\n🆕 *New Serial:* ${newSerialClean}` : ''}
 🔧 *Reason for Fault:* ${claimNotes.trim()}
 💰 *Charges:* ₹0 (FREE UNDER WARRANTY)
 
@@ -1158,6 +1189,7 @@ _Visit again soon!_`;
     setClaimProductId('');
     setClaimCustomerSearch('');
     setClaimNotes('Defective replacement');
+    setClaimNewSerial('');
     
     // Clear status message after 4 seconds
     setTimeout(() => {
@@ -1797,18 +1829,12 @@ _Visit again soon!_`;
       return;
     }
 
-    // Check if WhatsApp option is enabled and phone is provided
-    if (sendWhatsApp && !customerPhone.trim()) {
-      notify("Please enter a customer mobile number to send the WhatsApp receipt.", 'warning');
-      return;
-    }
-
     const generatedId = `TX-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
     const todayDate = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
     const receiptItems = cart.map((item) => {
       const warrantyMonthsClean =
-        !item.isRepair && item.warrantyMonths && item.warrantyMonths > 0
+        item.warrantyMonths && item.warrantyMonths > 0
           ? item.warrantyMonths
           : undefined;
       const warrantyExpiryDate = warrantyMonthsClean
@@ -1821,7 +1847,8 @@ _Visit again soon!_`;
         unitPrice: item.unitPrice,
         totalPrice: item.quantity * item.unitPrice,
         warrantyMonths: warrantyMonthsClean,
-        warrantyExpiry: warrantyExpiryDate
+        warrantyExpiry: warrantyExpiryDate,
+        serialNumber: item.serialNumber
       };
     });
 
@@ -1874,7 +1901,7 @@ _Visit again soon!_`;
           : '';
 
       const warrantyMonthsClean =
-        !item.isRepair && item.warrantyMonths && item.warrantyMonths > 0
+        item.warrantyMonths && item.warrantyMonths > 0
           ? item.warrantyMonths
           : undefined;
       const warrantyExpiryDate = warrantyMonthsClean
@@ -1884,6 +1911,7 @@ _Visit again soon!_`;
       const baseNote = item.isRepair
         ? `${item.productName} (${displayPaymentLabel})`
         : (saleNotes || `POS Terminal Sale via ${displayPaymentLabel}`);
+      const serialNoteSuffix = item.serialNumber ? ` | SN: ${item.serialNumber}` : '';
 
       const createdTx = addTransaction({
         type: 'sale',
@@ -1892,7 +1920,7 @@ _Visit again soon!_`;
         categoryKey: item.categoryKey,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        notes: `${baseNote}${itemSplitNoteSuffix}`.slice(0, 480),
+        notes: `${baseNote}${serialNoteSuffix}${itemSplitNoteSuffix}`.slice(0, 480),
         paymentMode: effectiveTxPaymentMode,
         customerPhone: customerPhone.trim() || undefined,
         customerName: customerName.trim() || undefined,
@@ -1973,32 +2001,31 @@ _Visit again soon!_`;
     };
 
     setReceiptDetails(receipt);
+    setModalPhone(customerPhone.trim());
     setCustomReceiptText(buildSaleWhatsAppReceipt(receipt, resolvedShop, receiptLang));
-    setShowReceiptPreviewBox(false);
+    setSaleSuccessMessage(
+      balanceDueAmount > 0 && paidNowAmount > 0
+        ? `Bill ₹${grandTotal} saved! ₹${paidNowAmount} Jama (${partialPaidMode}) & ₹${balanceDueAmount} Udhaar Khata Book me add ho gaya.`
+        : balanceDueAmount > 0
+        ? `Bill ₹${grandTotal} saved! ₹${balanceDueAmount} Udhaar Khata Book me add ho gaya.`
+        : `Successfully completed sale of ${cart.length} items for ₹${grandTotal}!`
+    );
+    // Auto-clear toast message after 4.5 seconds (inline action bar stays until 'New Bill' / 'Done')
+    setTimeout(() => {
+      setSaleSuccessMessage('');
+    }, 4500);
 
-    if (sendWhatsApp) {
-      setShowReceiptModal(true);
-    } else {
-      setSaleSuccessMessage(
-        balanceDueAmount > 0 && paidNowAmount > 0
-          ? `Bill ₹${grandTotal} saved! ₹${paidNowAmount} Jama (${partialPaidMode}) & ₹${balanceDueAmount} Udhaar Khata Book me add ho gaya.`
-          : balanceDueAmount > 0
-          ? `Bill ₹${grandTotal} saved! ₹${balanceDueAmount} Udhaar Khata Book me add ho gaya.`
-          : `Successfully completed sale of ${cart.length} items for ₹${grandTotal}!`
-      );
-      // Auto-clear message after 4 seconds
-      setTimeout(() => {
-        setSaleSuccessMessage('');
-      }, 4500);
-    }
-
-    // Clear selections & cart
+    // Clear selections, filters & cart so the next bill starts fresh
     setCart([]);
-    setActiveCategoryKey('');
+    setGlobalSearchQuery('');
+    setSelectedBrand('');
+    setSelectedPosSubTag('all');
+    setActiveCategoryKey(categories[0]?.key || '');
     setSelectedProductId('');
     setSaleQty(1);
     setSalePriceInput('');
     setSaleNotes('');
+    setSaleSerialNumber('');
     setRepairWork('');
     setPaymentMode('Cash');
     setPartialPaidInput('');
@@ -2109,8 +2136,23 @@ _Visit again soon!_`;
           )}
         </div>
 
-        {/* Period Switcher: Aaj / Mahina / All */}
-        <div className="inline-flex items-center bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-0.5">
+        {/* Compact Quick Bill Action + Period Switcher: Aaj / Mahina / All */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              document.getElementById('quick-sales-terminal-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              window.setTimeout(() => {
+                document.getElementById('pos-terminal-search-input')?.focus();
+              }, 350);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#5B8DEF] to-[#2DD4BF] text-[#0F1117] text-[10px] font-bold uppercase tracking-wide shadow-sm hover:opacity-95 active:scale-95 transition-all cursor-pointer shrink-0"
+            title="Jump to Quick Sales Terminal"
+          >
+            <ShoppingBag size={12} />
+            <span>Quick Bill</span>
+          </button>
+          <div className="inline-flex items-center bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-0.5">
           {(
             [
               { id: 'today', label: 'Aaj' },
@@ -2131,6 +2173,7 @@ _Visit again soon!_`;
               {opt.label}
             </button>
           ))}
+          </div>
         </div>
       </div>
 
@@ -2518,7 +2561,7 @@ _Visit again soon!_`;
 
                   <input
                     type="text"
-                    placeholder="Search Customer Name, Phone, or Order ID..."
+                    placeholder="Search Mobile No, Serial No, Name, or Order ID..."
                     value={claimCustomerSearch}
                     onChange={(e) => setClaimCustomerSearch(e.target.value)}
                     className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
@@ -2532,33 +2575,41 @@ _Visit again soon!_`;
                       </div>
                     ) : (
                       matchedSales.map((tx) => {
-                        // Check if warranty is still valid based on transaction date and product warrantyMonths
                         const targetProd = products.find(p => p.id === claimProductId);
-                        let isStillValid = true;
-                        let expiryString = 'N/A';
-                        if (targetProd?.warrantyMonths) {
-                          const saleDate = new Date(tx.date);
-                          const expiryDate = new Date(saleDate);
-                          expiryDate.setMonth(expiryDate.getMonth() + targetProd.warrantyMonths);
-                          isStillValid = new Date() <= expiryDate;
-                          expiryString = expiryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-                        }
+                        const wStatus = getWarrantyStatus(
+                          tx.warrantyExpiry,
+                          tx.warrantyMonths || targetProd?.warrantyMonths,
+                          tx.date
+                        );
+                        const isStillValid = wStatus ? !wStatus.isExpired : true;
+                        const expiryString = wStatus ? wStatus.expiryLabel : 'N/A';
+                        const txSerial = extractSerialNumber(tx.notes);
+                        const statusText = wStatus
+                          ? wStatus.isExpired
+                            ? '❌ EXPIRED'
+                            : `🛡️ ACTIVE · ${wStatus.daysRemaining}d left`
+                          : '🛡️ ACTIVE';
 
                         return (
                           <div 
                             key={tx.id} 
                             className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-2 rounded-lg flex flex-col gap-1 text-[11px]"
                           >
-                            <div className="flex justify-between items-center">
-                              <span className="font-mono font-bold text-slate-900 dark:text-white">{tx.id.toUpperCase()}</span>
-                              <span className={`text-[9px] font-bold font-mono px-1.5 py-0.5 rounded ${isStillValid ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-400'}`}>
-                                {isStillValid ? '🛡️ WARRANTY VALID' : '❌ WARRANTY EXPIRED'}
+                            <div className="flex justify-between items-center gap-2">
+                              <span className="font-mono font-bold text-slate-900 dark:text-white truncate">{tx.id.toUpperCase()}</span>
+                              <span className={`text-[9px] font-bold font-mono px-1.5 py-0.5 rounded shrink-0 ${isStillValid ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-400'}`}>
+                                {statusText}
                               </span>
                             </div>
-                            <div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400">
-                              <span>Customer: {tx.customerName || 'Walk-in'} {tx.customerPhone ? `(${tx.customerPhone})` : ''}</span>
-                              <span className="font-mono text-slate-500 dark:text-slate-400">Expires: {expiryString}</span>
+                            <div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 gap-2">
+                              <span className="truncate">Customer: {tx.customerName || 'Walk-in'} {tx.customerPhone ? `(${tx.customerPhone})` : ''}</span>
+                              <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">Exp: {expiryString}</span>
                             </div>
+                            {txSerial && (
+                              <div className="text-[9.5px] font-mono text-cyan-700 dark:text-cyan-300">
+                                SN: {txSerial}
+                              </div>
+                            )}
                             <button
                               type="button"
                               onClick={async () => {
@@ -2595,6 +2646,18 @@ _Visit again soon!_`;
                       value={claimNotes}
                       onChange={(e) => setClaimNotes(e.target.value)}
                       className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      New Replacement Serial / IMEI No (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Enter new piece Serial / IMEI / Batch No..."
+                      value={claimNewSerial}
+                      onChange={(e) => setClaimNewSerial(e.target.value)}
+                      className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 font-mono"
                     />
                   </div>
 
@@ -3066,7 +3129,7 @@ _Visit again soon!_`;
 
               <div className="flex justify-between items-center">
                 <label className="block text-[10px] font-mono uppercase tracking-wider text-teal-700 dark:text-teal-300 font-semibold">
-                  {globalSearchQuery ? 'Matching Assets' : '2. Choose Stock Asset'}
+                  {globalSearchQuery ? 'Matching Assets' : '3. Choose Stock Asset'}
                 </label>
                 {globalSearchQuery && (
                   <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">Found {terminalProducts.length} items</span>
@@ -3280,19 +3343,33 @@ _Visit again soon!_`;
                 </div>
               )}
 
-              {/* WARRANTY INDICATOR AT POINT OF SALE */}
+              {/* WARRANTY INDICATOR & OPTIONAL SERIAL/IMEI AT POINT OF SALE */}
               {selectedProduct.warrantyMonths && selectedProduct.warrantyMonths > 0 ? (
-                <div className="bg-[#10B981]/15 border border-[#10B981]/35 rounded-xl p-2.5 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-                    <span className="text-sm">🛡️</span>
-                    <div>
-                      <span className="font-semibold block">{formatWarrantyDuration(selectedProduct.warrantyMonths)} Warranty Included</span>
-                      <span className="text-[9px] text-slate-500 dark:text-slate-400 block font-mono">Auto-printed on bill &amp; WhatsApp PNG</span>
+                <div className="space-y-2">
+                  <div className="bg-[#10B981]/15 border border-[#10B981]/35 rounded-xl p-2.5 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                      <span className="text-sm">🛡️</span>
+                      <div>
+                        <span className="font-semibold block">{formatWarrantyDuration(selectedProduct.warrantyMonths)} Warranty Included</span>
+                        <span className="text-[9px] text-slate-500 dark:text-slate-400 block font-mono">Auto-printed on bill &amp; PNG receipt</span>
+                      </div>
                     </div>
+                    <span className="font-mono text-emerald-700 dark:text-emerald-400 font-bold bg-slate-100/80 dark:bg-[#090D16] px-2 py-1 rounded border border-emerald-200 dark:border-emerald-500/35 text-[10px] shrink-0">
+                      Valid till {computeWarrantyExpiry(selectedProduct.warrantyMonths)}
+                    </span>
                   </div>
-                  <span className="font-mono text-emerald-700 dark:text-emerald-400 font-bold bg-slate-100/80 dark:bg-[#090D16] px-2 py-1 rounded border border-emerald-200 dark:border-emerald-500/35 text-[10px] shrink-0">
-                    Valid till {computeWarrantyExpiry(selectedProduct.warrantyMonths)}
-                  </span>
+                  <div>
+                    <label className="block text-[9.5px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1">
+                      Serial / IMEI / Batch No (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. SN123456789 or IMEI (saved for warranty check)"
+                      value={saleSerialNumber}
+                      onChange={(e) => setSaleSerialNumber(e.target.value)}
+                      className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 font-mono"
+                    />
+                  </div>
                 </div>
               ) : null}
 
@@ -3442,7 +3519,8 @@ _Visit again soon!_`;
                       <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{item.productName}</p>
                       <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                         {item.quantity} x {formatCurrency(item.unitPrice)} 
-                        {item.warrantyMonths ? ` | 🛡️ ${item.warrantyMonths}M Warranty` : ''}
+                        {item.warrantyMonths ? ` | 🛡️ ${formatWarrantyDuration(item.warrantyMonths)} Warranty` : ''}
+                        {item.serialNumber ? ` | SN: ${item.serialNumber}` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
@@ -3665,7 +3743,6 @@ _Visit again soon!_`;
                       value={customerPhone}
                       onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                       className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-r-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
-                      required={sendWhatsApp}
                     />
                   </div>
                   <p className="text-[9px] text-slate-500 dark:text-slate-400">
@@ -3691,12 +3768,157 @@ _Visit again soon!_`;
               {/* FINAL SALE SUBMIT BUTTON */}
               <button
                 type="submit"
-                className="w-full bg-gradient-to-r from-[#5B8DEF] to-[#2DD4BF] text-[#0F1117] font-semibold text-xs uppercase tracking-wider py-2.5 rounded-xl transition-all active:scale-[0.98] flex items-center justify-center gap-1.5 shadow-lg shadow-[#2DD4BF]/10"
+                className="w-full bg-gradient-to-r from-[#5B8DEF] to-[#2DD4BF] text-[#0F1117] font-semibold text-xs uppercase tracking-wider py-2.5 rounded-xl transition-all active:scale-[0.98] flex items-center justify-center gap-1.5 shadow-lg shadow-[#2DD4BF]/10 cursor-pointer"
               >
-                <CheckCircle2 size={15} /> Process & Print Final Receipt (₹{cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)})
+                <CheckCircle2 size={15} /> PROCESS BILL (₹{cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)})
               </button>
             </div>
           )}
+
+          {/* COMPACT INLINE POST-BILL ACTION BAR (NO SEPARATE FULL-SCREEN MODAL) */}
+          {cart.length === 0 && receiptDetails && (() => {
+            const isDue = typeof receiptDetails.balanceDue === 'number' && receiptDetails.balanceDue > 0;
+            const handleSendInlineWhatsApp = () => {
+              let cleanDigits = modalPhone.replace(/\D/g, '');
+              if (cleanDigits.startsWith('0091') && cleanDigits.length === 14) {
+                cleanDigits = cleanDigits.slice(4);
+              } else if (cleanDigits.startsWith('91') && cleanDigits.length === 12) {
+                cleanDigits = cleanDigits.slice(2);
+              } else if (cleanDigits.startsWith('0') && cleanDigits.length === 11) {
+                cleanDigits = cleanDigits.slice(1);
+              }
+              if (cleanDigits.length !== 10) {
+                setInlinePhoneError('Enter a 10-digit WhatsApp number to send directly.');
+                inlinePhoneInputRef.current?.focus();
+                notify('Please enter a valid 10-digit WhatsApp number first.', 'warning');
+                return;
+              }
+              setInlinePhoneError('');
+              const fullFormattedBillText = buildSaleWhatsAppReceipt(receiptDetails, resolvedShop, receiptLang);
+              const waUrl = `https://wa.me/91${cleanDigits}?text=${encodeURIComponent(fullFormattedBillText)}`;
+              window.open(waUrl, '_blank', 'noopener,noreferrer');
+            };
+            const handleDownloadReceiptPng = async () => {
+              setIsDownloadingReceiptPng(true);
+              try {
+                const safeId = receiptDetails.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+                await downloadElementAsPng({
+                  elementId: 'shivaji-receipt-card',
+                  fileName: `Shivaji_Mobile_${safeId}.png`,
+                  pixelRatio: 3,
+                  backgroundColor: '#F7F5F0'
+                });
+                notify('Bill PNG downloaded!', 'success');
+              } catch (err: any) {
+                notify(err?.message || 'Could not download bill image.', 'error');
+              } finally {
+                setIsDownloadingReceiptPng(false);
+              }
+            };
+            return (
+              <div
+                id="pos-inline-receipt-bar"
+                className="bg-slate-50/95 dark:bg-[#090D16]/90 border border-emerald-200 dark:border-emerald-500/35 rounded-xl p-3.5 space-y-2.5 animate-fadeIn"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 truncate">
+                      Bill #{receiptDetails.id} · ₹{Math.round(receiptDetails.totalPrice).toLocaleString('en-IN')}
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                        isDue
+                          ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                          : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                      }`}
+                    >
+                      {isDue ? `DUE ₹${Math.round(receiptDetails.balanceDue || 0).toLocaleString('en-IN')}` : 'PAID'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReceiptDetails(null);
+                      setModalPhone('');
+                      setInlinePhoneError('');
+                      setCustomReceiptText('');
+                    }}
+                    className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white underline cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    New Bill / Done
+                  </button>
+                </div>
+
+                {/* Small Inline +91 Phone Input */}
+                <div className="space-y-1">
+                  <div
+                    className={`flex rounded-xl transition-all ${
+                      inlinePhoneError ? 'ring-2 ring-rose-500/40' : ''
+                    }`}
+                  >
+                    <span
+                      className={`bg-white dark:bg-[#111827] border border-r-0 rounded-l-xl px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center ${
+                        inlinePhoneError
+                          ? 'border-rose-500 dark:border-rose-500'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      +91
+                    </span>
+                    <input
+                      ref={inlinePhoneInputRef}
+                      type="tel"
+                      inputMode="numeric"
+                      placeholder="Enter 10-digit WhatsApp number"
+                      value={modalPhone}
+                      aria-invalid={Boolean(inlinePhoneError)}
+                      onChange={(e) => {
+                        setModalPhone(e.target.value.replace(/[^\d+\s-]/g, '').slice(0, 16));
+                        if (inlinePhoneError) setInlinePhoneError('');
+                      }}
+                      className={`w-full bg-white dark:bg-[#111827] border rounded-r-xl px-3 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none font-mono ${
+                        inlinePhoneError
+                          ? 'border-rose-500 focus:border-rose-500'
+                          : 'border-slate-200 dark:border-slate-800 focus:border-emerald-500'
+                      }`}
+                    />
+                  </div>
+                  {inlinePhoneError && (
+                    <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 pl-1">
+                      {inlinePhoneError}
+                    </p>
+                  )}
+                </div>
+
+                {/* Compact Single-Row Action Bar: Send WhatsApp + Download PNG Icon */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSendInlineWhatsApp}
+                    className="flex-1 bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all shadow-md shadow-emerald-500/15 cursor-pointer"
+                  >
+                    <MessageCircle size={15} className="shrink-0" />
+                    <span>Send WhatsApp</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadReceiptPng}
+                    disabled={isDownloadingReceiptPng}
+                    title="Download Bill PNG"
+                    aria-label="Download Bill PNG"
+                    className="w-10 h-10 bg-white dark:bg-[#111827] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl flex items-center justify-center active:scale-95 transition-all disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    {isDownloadingReceiptPng ? (
+                      <div className="w-4 h-4 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <Download size={16} />
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </form>
       </div>
 
@@ -3764,348 +3986,6 @@ _Visit again soon!_`;
         isAdmin={isAdmin}
         formatCurrency={formatCurrency}
       />
-
-      {/* SHIVAJI TECH SOLUTIONS DIGITAL RECEIPT POP-UP */}
-      {showReceiptModal && receiptDetails && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-[#111827] border-2 border-emerald-200 dark:border-emerald-500/35 rounded-2xl w-full max-w-md max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-3.5 shadow-2xl relative animate-fadeIn text-slate-900 dark:text-white">
-            {/* Close button */}
-            <button 
-              onClick={() => {
-                setShowReceiptModal(false);
-                setReceiptDetails(null);
-              }}
-              className="absolute top-4 right-4 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
-            >
-              <X size={18} />
-            </button>
-
-            {/* Header */}
-            <div className="text-center pb-2 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="font-display font-extrabold text-slate-900 dark:text-white text-lg tracking-tight uppercase">{resolvedShop.shopName}</h3>
-              <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono mt-1">✓ Digital Bill Generated Successfully</p>
-            </div>
-
-            {/* Quick Summary Box */}
-            <div className="bg-slate-100/80 dark:bg-[#090D16] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Customer (ग्राहक):</span>
-                <span className="font-semibold text-slate-900 dark:text-white">{receiptDetails.customerName || 'Walk-in Customer'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Product (सामान):</span>
-                <span className="font-semibold text-slate-900 dark:text-white truncate max-w-[180px]">{receiptDetails.productName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Payment Mode (भुगतान):</span>
-                <span className="font-mono bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded text-[10px] font-bold">
-                  {receiptDetails.paymentMode}
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-slate-200 dark:border-slate-800 pt-2.5 text-sm font-extrabold text-teal-700 dark:text-teal-300">
-                <span>Total Amount (कुल राशि):</span>
-                <span className="font-mono text-[15px] tabular-nums">₹{receiptDetails.totalPrice}</span>
-              </div>
-              {typeof receiptDetails.balanceDue === 'number' && receiptDetails.balanceDue > 0 && (
-                <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-1 text-xs">
-                  <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-semibold">
-                    <span>Jama / Paid Now ({receiptDetails.paidMode || 'Cash'}):</span>
-                    <span className="font-mono tabular-nums">₹{receiptDetails.paidAmount || 0}</span>
-                  </div>
-                  <div className="flex justify-between text-rose-700 dark:text-rose-400 font-bold">
-                    <span>Udhaar Baaki (Khata Book):</span>
-                    <span className="font-mono tabular-nums">₹{receiptDetails.balanceDue}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* BILL LANGUAGE SWITCHER (ENGLISH / हिंदी) + MESSAGE PREVIEW */}
-            <div className="bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
-                  🌐 Bill Language (भाषा चुनें)
-                </span>
-                <div className="inline-flex items-center bg-white dark:bg-[#111827] border border-[#2B344D] rounded-lg p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReceiptLang('en');
-                      try { localStorage.setItem('shivaji_receipt_lang', 'en'); } catch {}
-                      setCustomReceiptText(buildSaleWhatsAppReceipt(receiptDetails, resolvedShop, 'en'));
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold transition-all cursor-pointer ${
-                      receiptLang === 'en'
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    English
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReceiptLang('hi');
-                      try { localStorage.setItem('shivaji_receipt_lang', 'hi'); } catch {}
-                      setCustomReceiptText(buildSaleWhatsAppReceipt(receiptDetails, resolvedShop, 'hi'));
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
-                      receiptLang === 'hi'
-                        ? 'bg-orange-500 text-[#0F1117]'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    हिंदी
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-[10px] pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => setShowReceiptPreviewBox((prev) => !prev)}
-                  className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-mono underline cursor-pointer"
-                >
-                  {showReceiptPreviewBox ? 'Hide Bill Preview' : 'Preview / Edit Bill Message'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(customReceiptText).then(() => {
-                      notify(
-                        receiptLang === 'hi'
-                          ? 'हिंदी बिल मैसेज कॉपी हो गया!'
-                          : 'Bill message copied to clipboard!',
-                        'success'
-                      );
-                    });
-                  }}
-                  className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:text-emerald-300 font-mono cursor-pointer"
-                >
-                  <Copy size={11} /> Copy Text
-                </button>
-              </div>
-
-              {showReceiptPreviewBox && (
-                <textarea
-                  rows={8}
-                  value={customReceiptText}
-                  onChange={(e) => setCustomReceiptText(e.target.value)}
-                  className="w-full bg-white dark:bg-[#111827] border border-[#2B344D] rounded-lg p-2.5 text-[11px] font-mono text-slate-800 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 resize-y"
-                />
-              )}
-            </div>
-
-            {/* Editable Phone Input Section inside the Modal */}
-            <div className="space-y-1.5 bg-slate-100/80 dark:bg-[#090D16] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-              <label className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 font-mono uppercase tracking-wider">
-                📱 Customer WhatsApp Number (मोबाइल नंबर)
-              </label>
-              <div className="flex">
-                <span className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 border-r-0 rounded-l-xl px-3 py-2 text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center">
-                  +91
-                </span>
-                <input
-                  type="tel"
-                  placeholder="Enter 10 or 12-digit number"
-                  value={modalPhone}
-                  onChange={(e) => setModalPhone(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                  className="w-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-r-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 font-mono"
-                />
-              </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400">You can edit the customer's phone number here before sending!</p>
-            </div>
-
-            {/* PRIMARY DIRECT WHATSAPP IMAGE SHARE + SECONDARY SHARE FILE + TEXT */}
-            <div className="space-y-2.5 pt-1">
-              <div className="flex items-stretch gap-2">
-                <button
-                  type="button"
-                  disabled={isCopyingImage}
-                  onClick={() => {
-                    const shortBillSummary = `🧾 *${resolvedShop.shopName}* — Bill ${receiptDetails.id}\n👤 ${receiptDetails.customerName || 'Valued Customer'} | Total: ₹${receiptDetails.totalPrice.toLocaleString('en-IN')}${
-                      receiptDetails.balanceDue && receiptDetails.balanceDue > 0
-                        ? ` (Due: ₹${receiptDetails.balanceDue.toLocaleString('en-IN')})`
-                        : ` (${receiptDetails.paymentMode})`
-                    }\nThank you for visiting ${resolvedShop.shopName}!`;
-                    handleCopyReceiptAndWhatsApp(
-                      'shivaji-receipt-card',
-                      modalPhone,
-                      shortBillSummary,
-                      `Shivaji_Mobile_${receiptDetails.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
-                    );
-                  }}
-                  className="flex-1 bg-[#25D366] hover:bg-[#20ba5a] text-[#0F1117] font-extrabold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md shadow-emerald-500/15 disabled:opacity-50 cursor-pointer"
-                >
-                  {isCopyingImage ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-[#0F1117] border-t-transparent rounded-full animate-spin shrink-0"></div>
-                      <span>Preparing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ImageIcon size={14} className="shrink-0" />
-                      <span>Send Bill on WhatsApp</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isCopyingImage}
-                  onClick={() =>
-                    handleSystemShareReceipt(
-                      'shivaji-receipt-card',
-                      customReceiptText,
-                      `Shivaji_Mobile_${receiptDetails.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
-                    )
-                  }
-                  title="Share File via System Share Sheet"
-                  aria-label="Share File"
-                  className="px-3 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 text-[11px] font-bold active:scale-95 transition-all disabled:opacity-50 cursor-pointer shrink-0"
-                >
-                  <Share2 size={14} className="shrink-0" />
-                  <span className="hidden sm:inline">Share File</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  let targetPhone = modalPhone;
-                  if (!isValidWhatsAppPhone(targetPhone)) {
-                    const entered = await promptPhoneNumber({
-                      title: 'Enter Customer WhatsApp Number',
-                      message: 'Enter a valid 10-digit customer mobile number to open their WhatsApp chat directly.',
-                      initialValue: modalPhone,
-                      confirmLabel: 'Open WhatsApp'
-                    });
-                    if (!entered) return;
-                    targetPhone = entered;
-                    setModalPhone(entered);
-                  }
-                  const waUrl = buildWhatsAppTextUrl(targetPhone, customReceiptText);
-                  openSafeUrl(waUrl);
-                  setSaleSuccessMessage(`Successfully launched WhatsApp text receipt!`);
-                  setShowReceiptModal(false);
-                  setReceiptDetails(null);
-                  setTimeout(() => setSaleSuccessMessage(''), 4000);
-                }}
-                className="w-full bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-slate-700 cursor-pointer"
-              >
-                <MessageCircle size={14} className="text-[#25D366] shrink-0" />
-                <span>Send as Text Only</span>
-              </button>
-
-              {/* THERMAL RECEIPT PRINT (58mm & 80mm) */}
-              <div className="grid grid-cols-2 gap-2">
-                {(['58mm', '80mm'] as ThermalPaperWidth[]).map((width) => (
-                  <button
-                    key={width}
-                    type="button"
-                    onClick={() => {
-                      const itemsList =
-                        receiptDetails.items && receiptDetails.items.length > 0
-                          ? receiptDetails.items.map((it) => ({
-                              name: it.productName,
-                              quantity: it.quantity,
-                              unitPrice: it.unitPrice,
-                              warrantyMonths: it.warrantyMonths,
-                              warrantyExpiry: it.warrantyExpiry
-                            }))
-                          : [
-                              {
-                                name: receiptDetails.productName,
-                                quantity: receiptDetails.quantity,
-                                unitPrice: receiptDetails.unitPrice,
-                                warrantyMonths: receiptDetails.warrantyMonths,
-                                warrantyExpiry: receiptDetails.warrantyExpiry
-                              }
-                            ];
-                      printThermalReceipt(
-                        {
-                          invoiceId: receiptDetails.id,
-                          date: receiptDetails.date,
-                          customerName: receiptDetails.customerName,
-                          customerPhone: modalPhone || receiptDetails.customerPhone,
-                          paymentMode: receiptDetails.paymentMode,
-                          totalAmount: receiptDetails.totalPrice,
-                          paidAmount: receiptDetails.paidAmount,
-                          paidMode: receiptDetails.paidMode,
-                          balanceDue: receiptDetails.balanceDue,
-                          items: itemsList
-                        },
-                        width,
-                        resolvedShop.upiId || shopUpiId,
-                        resolvedShop
-                      );
-                    }}
-                    className="bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-[#8AB4FF] border border-blue-200 dark:border-blue-500/40 font-bold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-                  >
-                    <Printer size={13} />
-                    <span>{width} Thermal</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* PRINT PDF */}
-              <button
-                type="button"
-                onClick={() => handlePrintSaleReceipt(receiptDetails)}
-                className="w-full bg-[#1F2937] hover:bg-gray-700 text-gray-300 border border-gray-850 font-bold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 active:scale-95 transition-all"
-              >
-                <Printer size={13} /> Print A4 Invoice (PDF)
-              </button>
-            </div>
-
-            {/* Instruction Toast if successfully copied */}
-            {copySuccessNotification && (
-              <div className="bg-emerald-50 dark:bg-emerald-500/15 border-2 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 p-3 rounded-xl text-[11px] leading-relaxed animate-fadeIn">
-                <strong>💡 Quick Tip:</strong> {copySuccessNotification}
-              </div>
-            )}
-
-            {/* ADVANCED CUSTOMIZATION OPTION (Hidden by default to keep clean) */}
-            <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
-              <button
-                type="button"
-                onClick={() => setShowAdvancedText(!showAdvancedText)}
-                className="text-[10px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 font-mono transition-all"
-              >
-                {showAdvancedText ? '▼ Hide Message Editor' : '▶ Edit WhatsApp Message Text (मेसेज बदलें)'}
-              </button>
-              
-              {showAdvancedText && (
-                <div className="space-y-1.5 mt-2 animate-fadeIn">
-                  <textarea
-                    value={customReceiptText}
-                    onChange={(e) => setCustomReceiptText(e.target.value)}
-                    rows={4}
-                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
-                    placeholder="Customize your receipt template before sending..."
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* SKIP/CLOSE BUTTON */}
-            <div className="text-center pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowReceiptModal(false);
-                  setReceiptDetails(null);
-                  setSaleSuccessMessage(`Sale completed.`);
-                  setTimeout(() => setSaleSuccessMessage(''), 3000);
-                }}
-                className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 underline font-medium transition-colors"
-              >
-                Close & Skip Window
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 🛡️ SHIVAJI TECH SOLUTIONS WARRANTY CLAIM RECEIPT POP-UP */}
       {showClaimReceiptModal && claimReceiptDetails && (
@@ -4320,25 +4200,21 @@ _Visit again soon!_`;
                 }
               ];
         const lineItems = rawItems.map((it) => {
-          const wBadge = formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry);
+          const warrantyText = formatWarrantyRange(
+            it.warrantyMonths,
+            receiptDetails.date,
+            it.warrantyExpiry
+          );
           return {
             description: it.productName,
-            subtext: [
-              it.quantity > 1 ? `${it.quantity} × ₹${it.unitPrice.toLocaleString('en-IN')}` : '',
-              wBadge
-            ]
-              .filter(Boolean)
-              .join(' · ') || undefined,
+            quantity: it.quantity,
+            rate: it.unitPrice,
+            warrantyText: warrantyText || undefined,
+            subtext: it.serialNumber ? `SN: ${it.serialNumber}` : undefined,
             amount: Math.round(it.quantity * it.unitPrice * 100) / 100
           };
         });
-        const warrantedNotes = rawItems
-          .map((it) => formatWarrantyBadge(it.warrantyMonths, it.warrantyExpiry))
-          .filter(Boolean);
-        const topWarrantyNote =
-          warrantedNotes.length > 0
-            ? warrantedNotes.join(' | ')
-            : formatWarrantyBadge(receiptDetails.warrantyMonths, receiptDetails.warrantyExpiry) || receiptDetails.notes;
+        const hasAnyWarranty = lineItems.some((it) => Boolean(it.warrantyText));
         const subtotal = lineItems.reduce((sum, i) => sum + i.amount, 0);
         const paidAmt =
           receiptDetails.paidAmount !== undefined
@@ -4369,7 +4245,7 @@ _Visit again soon!_`;
               totalPayable: receiptDetails.totalPrice,
               paidAmount: paidAmt,
               balanceDue: balDue,
-              warrantyNote: topWarrantyNote
+              hasWarranty: hasAnyWarranty
             }}
           />
         );
