@@ -23,19 +23,41 @@ import {
   PenLine,
   Image as ImageIcon,
   FileSpreadsheet,
-  ExternalLink
+  ExternalLink,
+  Download,
+  ShieldCheck,
+  Clock,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { compressBrandingImage } from '../utils/imageCompress';
 import { DEFAULT_MASTER_LOGO_SRC } from './BrandedReceiptCard';
 import { openSafeUrl } from './AppDialogProvider';
 import { getOpenableFrpSheetUrl } from '../services/frpDriveSync';
 import { useModalBackHandler } from '../hooks/useModalBackHandler';
+import type { LocalSnapshot, RecycleBinItem } from '../lib/localDb';
 
 interface ShopProfileModalProps {
   isOpen: boolean;
   profile: ShopProfile;
   brandingSettings?: ShopBrandingSettings;
   frpRecords?: FrpRecord[];
+  backupSummary?: {
+    products: number;
+    transactions: number;
+    frp: number;
+    khataParties: number;
+    khataEntries: number;
+    repairJobs: number;
+    projectId?: string;
+  };
+  onExportBackup?: () => void;
+  onImportBackup?: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  recycleBin?: RecycleBinItem[];
+  snapshots?: LocalSnapshot[];
+  onRestoreFromRecycleBin?: (binId: string) => void;
+  onRemoveFromRecycleBin?: (binId: string) => void;
+  onRestoreFromSnapshot?: (snapshotId: string) => void;
   onSave: (nextProfile: ShopProfile, nextBranding?: ShopBrandingSettings) => void;
   onClose: () => void;
 }
@@ -45,6 +67,14 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
   profile,
   brandingSettings,
   frpRecords = [],
+  backupSummary,
+  onExportBackup,
+  onImportBackup,
+  recycleBin = [],
+  snapshots = [],
+  onRestoreFromRecycleBin,
+  onRemoveFromRecycleBin,
+  onRestoreFromSnapshot,
   onSave,
   onClose
 }) => {
@@ -54,9 +84,11 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
   );
   const [uploadError, setUploadError] = useState<string>('');
   const [uploadingField, setUploadingField] = useState<'logo' | 'qr' | null>(null);
+  const [showSafetyVault, setShowSafetyVault] = useState<boolean>(false);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const qrInputRef = useRef<HTMLInputElement | null>(null);
+  const backupImportInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -519,6 +551,204 @@ export const ShopProfileModal: React.FC<ShopProfileModalProps> = ({
               </div>
             );
           })()}
+
+          {/* SECTION 5: SAFE JSON BACKUP & RESTORE */}
+          {(onExportBackup || onImportBackup) && (
+            <div className="rounded-xl border border-blue-200 dark:border-blue-500/35 bg-blue-50/70 dark:bg-blue-500/10 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-blue-900 dark:text-blue-200 font-bold text-xs">
+                  <ShieldCheck size={15} />
+                  <span>Full Shop Backup &amp; Restore (JSON)</span>
+                </div>
+                {backupSummary?.projectId && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/80 dark:bg-[#090D16] border border-blue-200 dark:border-blue-500/30 text-blue-700 dark:text-blue-300">
+                    DB: {backupSummary.projectId}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                {backupSummary
+                  ? `Includes ${backupSummary.products} Stock items, ${backupSummary.transactions} Bills, ${backupSummary.frp} FRP entries, ${backupSummary.khataParties} Khata parties (${backupSummary.khataEntries} entries) & ${backupSummary.repairJobs} Repair jobs.`
+                  : 'Download a safe copy of all FRP, Software, Stock, Khata, Quick Bill, and Repair records to your phone or PC anytime.'}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {onExportBackup && (
+                  <button
+                    type="button"
+                    onClick={onExportBackup}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-colors cursor-pointer"
+                  >
+                    <Download size={14} />
+                    <span>Export Backup (JSON)</span>
+                  </button>
+                )}
+                {onImportBackup && (
+                  <>
+                    <input
+                      ref={backupImportInputRef}
+                      type="file"
+                      accept=".json,application/json,text/plain"
+                      onChange={onImportBackup}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => backupImportInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-white dark:bg-[#090D16] hover:bg-slate-100 dark:hover:bg-slate-800 border border-blue-300 dark:border-blue-500/40 text-blue-800 dark:text-blue-200 font-bold text-xs transition-colors cursor-pointer"
+                    >
+                      <Upload size={14} />
+                      <span>Import Backup (JSON)</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 6: RECYCLE BIN & DAILY AUTO-SNAPSHOTS */}
+          {(onRestoreFromRecycleBin || onRestoreFromSnapshot) && (
+            <div className="rounded-xl border border-amber-200 dark:border-amber-500/35 bg-amber-50/70 dark:bg-amber-500/10 p-3.5 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setShowSafetyVault((v) => !v)}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-1.5 text-amber-900 dark:text-amber-200 font-bold text-xs">
+                  <Clock size={15} />
+                  <span>
+                    Recycle Bin ({recycleBin.length}) &amp; Daily Backups ({snapshots.length})
+                  </span>
+                </div>
+                <span className="text-amber-700 dark:text-amber-300">
+                  {showSafetyVault ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </span>
+              </button>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                Manually deleted Stock, Quick Bill, FRP, and Khata items are archived locally so you can restore them anytime. An automatic full local backup saves once every day.
+              </p>
+
+              {showSafetyVault && (
+                <div className="space-y-3 pt-1">
+                  {/* Deleted Items (Recycle Bin) */}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      Deleted Items (Restore Anytime)
+                    </div>
+                    {recycleBin.length === 0 ? (
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-white/70 dark:bg-[#090D16] border border-amber-200/70 dark:border-slate-800 rounded-lg px-3 py-2">
+                        Recycle Bin is empty.
+                      </div>
+                    ) : (
+                      <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
+                        {recycleBin.slice(0, 40).map((item) => {
+                          const colBadge =
+                            item.collection === 'frp_records'
+                              ? 'FRP'
+                              : item.collection === 'products'
+                                ? 'Stock'
+                                : item.collection === 'transactions'
+                                  ? 'Bill'
+                                  : item.collection === 'khata_parties'
+                                    ? 'Party'
+                                    : 'Khata';
+                          return (
+                            <div
+                              key={item.binId}
+                              className="flex items-center justify-between gap-2 bg-white dark:bg-[#090D16] border border-amber-200/80 dark:border-slate-800 rounded-lg px-2.5 py-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="shrink-0 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                                    {colBadge}
+                                  </span>
+                                  <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                                    {item.label}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                  {item.subLabel ? `${item.subLabel} • ` : ''}
+                                  {new Date(item.deletedAt).toLocaleString('en-IN', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  })}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {onRestoreFromRecycleBin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onRestoreFromRecycleBin(item.binId)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    <RotateCcw size={11} />
+                                    Restore
+                                  </button>
+                                )}
+                                {onRemoveFromRecycleBin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onRemoveFromRecycleBin(item.binId)}
+                                    title="Remove from Recycle Bin"
+                                    className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Daily Auto-Snapshots */}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      Daily Local Snapshots (Last 14)
+                    </div>
+                    {snapshots.length === 0 ? (
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-white/70 dark:bg-[#090D16] border border-amber-200/70 dark:border-slate-800 rounded-lg px-3 py-2">
+                        First daily backup will be saved automatically in a few seconds.
+                      </div>
+                    ) : (
+                      <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5">
+                        {snapshots.slice(0, 14).map((snap) => (
+                          <div
+                            key={snap.id}
+                            className="flex items-center justify-between gap-2 bg-white dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                                {snap.label}
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                {snap.productsCount} Stock • {snap.transactionsCount} Bills
+                                {typeof snap.frpCount === 'number' ? ` • ${snap.frpCount} FRP` : ''}
+                                {typeof snap.khataPartiesCount === 'number' ? ` • ${snap.khataPartiesCount} Khata` : ''}
+                              </div>
+                            </div>
+                            {onRestoreFromSnapshot && (
+                              <button
+                                type="button"
+                                onClick={() => onRestoreFromSnapshot(snap.id)}
+                                className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md border border-blue-300 dark:border-blue-500/40 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-500/10 text-[10px] font-bold cursor-pointer"
+                              >
+                                <RotateCcw size={10} />
+                                Restore
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
             <button

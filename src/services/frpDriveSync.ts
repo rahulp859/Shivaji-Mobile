@@ -1100,3 +1100,391 @@ export async function flushFrpDriveQueue(
     isFlushingQueue = false;
   }
 }
+
+// ---------------------------------------------------------------------------
+// PULL / RESTORE EXISTING FRP ROWS FROM GOOGLE SHEET (NON-DESTRUCTIVE)
+// ---------------------------------------------------------------------------
+
+export interface FrpSheetPullResult {
+  ok: boolean;
+  records: FrpRecord[];
+  sheetUrl?: string;
+  message: string;
+  error?: string;
+}
+
+function cleanHttpsDriveUrl(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const cleaned = val.replace(/[\r\n\t]+/g, '').trim();
+  return /^https:\/\/\S+$/i.test(cleaned) ? cleaned.slice(0, 600) : undefined;
+}
+
+function parsePulledDateIso(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return new Date().toISOString();
+  const parsed = Date.parse(s);
+  if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  return s.slice(0, 64);
+}
+
+function splitBrandAndModel(rawPhoneModel: string, rawBrand: string, rawModel: string): {
+  mobileBrand: string;
+  modelName: string;
+} {
+  const brand = rawBrand.trim();
+  const model = rawModel.trim();
+  if (brand && model) {
+    return { mobileBrand: brand.slice(0, 80), modelName: model.slice(0, 120) };
+  }
+  const combined = rawPhoneModel.trim();
+  if (!combined) {
+    return {
+      mobileBrand: (brand || 'Mobile').slice(0, 80),
+      modelName: (model || 'Device').slice(0, 120)
+    };
+  }
+  const parts = combined.split(/\s+/);
+  if (parts.length >= 2 && !brand) {
+    return {
+      mobileBrand: parts[0].slice(0, 80),
+      modelName: parts.slice(1).join(' ').slice(0, 120)
+    };
+  }
+  return {
+    mobileBrand: (brand || parts[0] || 'Mobile').slice(0, 80),
+    modelName: (model || combined).slice(0, 120)
+  };
+}
+
+function parsePaymentAndStatus(rawPayment: string, rawStatus: string): {
+  paymentMode: FrpRecord['paymentMode'];
+  status: FrpRecord['status'];
+} {
+  const pLower = rawPayment.toLowerCase();
+  const sLower = rawStatus.toLowerCase();
+  const paymentMode: FrpRecord['paymentMode'] =
+    pLower.includes('upi') || pLower.includes('gpay') || pLower.includes('phonepe')
+      ? 'UPI'
+      : pLower.includes('card')
+        ? 'Card'
+        : pLower.includes('pending') || pLower.includes('credit') || pLower.includes('udhaar') || pLower.includes('udhar')
+          ? 'Pending'
+          : 'Cash';
+
+  const statusSource = sLower || pLower;
+  const status: FrpRecord['status'] =
+    statusSource.includes('suspicious') || statusSource.includes('rejected')
+      ? 'Suspicious / Rejected'
+      : statusSource.includes('progress') || statusSource.includes('pending work')
+        ? 'In-Progress'
+        : 'Completed';
+
+  return { paymentMode, status };
+}
+
+function isLikelyFrpSheetHeaderRow(cells: unknown[]): boolean {
+  const joined = cells.slice(0, 6).map((c) => String(c ?? '').trim().toLowerCase()).join('|');
+  return (
+    joined.includes('job id') ||
+    joined.includes('token') ||
+    joined.includes('customer name') ||
+    joined.includes('phone model') ||
+    joined.includes('mobile number')
+  );
+}
+
+function mapObjectRowToFrpRecord(obj: Record<string, any>, index: number): FrpRecord | null {
+  const pick = (...keys: string[]): unknown => {
+    for (const k of keys) {
+      if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') {
+        return obj[k];
+      }
+      const foundKey = Object.keys(obj).find((ok) => ok.trim().toLowerCase() === k.toLowerCase());
+      if (foundKey && obj[foundKey] !== undefined && obj[foundKey] !== null && String(obj[foundKey]).trim() !== '') {
+        return obj[foundKey];
+      }
+    }
+    return '';
+  };
+
+  const customerName = String(
+    pick('customerName', 'Customer Name', 'customer', 'shopName', 'Shop Name', 'shopkeeperName')
+  ).trim();
+  const phoneModelCombined = String(
+    pick('phoneModel', 'Phone Model', 'Device Model', 'device', 'model')
+  ).trim();
+  const rawBrand = String(pick('mobileBrand', 'Brand', 'Mobile Brand')).trim();
+  const rawModel = String(pick('modelName', 'Model Name', 'Model')).trim();
+  const imei1 = String(pick('imei1', 'imei', 'IMEI', 'IMEI 1')).trim().slice(0, 128);
+  const imei2 = String(pick('imei2', 'IMEI 2')).trim().slice(0, 128);
+  const rawToken = String(pick('tokenNo', 'jobId', 'Job ID', 'Token No', 'Token')).trim().slice(0, 64);
+  const rawId = String(pick('id', 'recordId', '_id', 'ID')).trim();
+
+  if (!customerName && !phoneModelCombined && !rawModel && !imei1 && !rawToken && !rawId) {
+    return null;
+  }
+
+  // Deterministic Firestore-safe ID (strictly ^[a-zA-Z0-9_-]+$) so repeat pulls merge instead of duplicating
+  const idSeed = rawId || (rawToken ? `frp_sheet_${rawToken}` : '');
+  const safeId = idSeed
+    ? idSeed.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100)
+    : `frp_sheet_${Date.now().toString(36)}_${index}`;
+
+  const bringerRaw = String(pick('customerType', 'bringerType', 'Bringer Type', 'Type')).toLowerCase();
+  const customerType: FrpRecord['customerType'] =
+    bringerRaw.includes('shop') || bringerRaw.includes('dealer') ? 'other_shop' : 'direct_customer';
+
+  const { mobileBrand, modelName } = splitBrandAndModel(phoneModelCombined, rawBrand, rawModel);
+  const rawPayment = String(pick('paymentMode', 'paymentStatus', 'Payment Status', 'Payment Mode', 'Payment'));
+  const rawStatus = String(pick('status', 'Status'));
+  const { paymentMode, status } = parsePaymentAndStatus(rawPayment, rawStatus);
+
+  const rawCharge = String(pick('charge', 'amount', 'Amount', 'Price', 'Fee')).replace(/[₹,\s]/g, '');
+  const chargeNum = Number(rawCharge);
+  const charge = Number.isFinite(chargeNum) && chargeNum >= 0 ? Math.min(10000000, chargeNum) : 0;
+
+  const slipDriveUrl = cleanHttpsDriveUrl(pick('slipDriveUrl', 'slipUrl', 'Slip URL', 'Slip Link', 'Slip Drive URL'));
+  const docDriveUrl = cleanHttpsDriveUrl(
+    pick('docDriveUrl', 'docUrl', 'Document URL', 'Doc URL', 'ID Proof URL', 'ID Doc Link', 'Document Drive URL')
+  );
+  const fileUrl =
+    cleanHttpsDriveUrl(pick('fileUrl', 'driveUrl', 'Drive Link', 'Drive URL', 'File URL', 'Photo URL')) ||
+    slipDriveUrl ||
+    docDriveUrl;
+  const sheetUrl = cleanHttpsDriveUrl(pick('sheetUrl', 'Sheet URL', 'Spreadsheet URL'));
+
+  const docUrlsArr = Array.isArray(obj.docDriveUrls)
+    ? obj.docDriveUrls.map((u: unknown) => cleanHttpsDriveUrl(u)).filter((u: string | undefined): u is string => Boolean(u)).slice(0, 2)
+    : docDriveUrl
+      ? [docDriveUrl]
+      : undefined;
+
+  const rawDocProof = String(pick('documentProofType', 'Document Proof', 'Document Proof Type', 'Doc Type')).trim();
+  const validDocProof = ['Aadhaar Card', 'Mobile Purchase Bill', 'Both (Aadhaar + Bill)', 'No'].includes(rawDocProof)
+    ? (rawDocProof as FrpRecord['documentProofType'])
+    : undefined;
+
+  const mobileNumber = String(
+    pick('customerMobile', 'mobileNumber', 'Mobile Number', 'Mobile', 'Phone', 'shopkeeperMobile')
+  ).trim().slice(0, 40);
+
+  return {
+    id: safeId,
+    tokenNo: rawToken || `FRP-${safeId.slice(-4).toUpperCase()}`,
+    date: parsePulledDateIso(pick('date', 'dateTime', 'Date / Time', 'Date', 'Timestamp', 'createdAt')),
+    customerType,
+    customerName: (customerName || 'Walk-in Customer').slice(0, 150),
+    customerMobile: mobileNumber,
+    customerAadhar: String(pick('customerAadhar', 'Aadhaar', 'Aadhar')).trim().slice(0, 128),
+    customerAddress: String(pick('customerAddress', 'Address')).trim().slice(0, 400),
+    idProofType: String(
+      pick('idProofType', 'ID Proof Type', 'ID Proof') ||
+        (customerType === 'other_shop' ? 'No ID (Shop Dealer)' : 'Aadhaar Card')
+    ).trim().slice(0, 64) as FrpRecord['idProofType'],
+    idProofNumber: String(pick('idProofNumber', 'ID Proof Number', 'ID Number')).trim().slice(0, 128),
+    customerPhotoUrl: cleanHttpsDriveUrl(pick('customerPhotoUrl', 'Customer Photo URL')),
+    fileUrl,
+    slipDriveUrl,
+    docDriveUrl,
+    docDriveUrls: docUrlsArr && docUrlsArr.length > 0 ? docUrlsArr : undefined,
+    sheetUrl,
+    driveSyncStatus: fileUrl || slipDriveUrl || docDriveUrl ? 'synced' : undefined,
+    driveFileName: String(pick('driveFileName', 'File Name')).trim().slice(0, 180) || undefined,
+    shopName: String(pick('shopName', 'Shop Name')).trim().slice(0, 150),
+    shopkeeperName: String(pick('shopkeeperName', 'Shopkeeper Name')).trim().slice(0, 150),
+    shopkeeperMobile: String(pick('shopkeeperMobile', 'Shopkeeper Mobile')).trim().slice(0, 40),
+    mobileBrand,
+    modelName,
+    basebandVersion: String(pick('basebandVersion', 'Baseband')).trim().slice(0, 120),
+    androidVersion: String(pick('androidVersion', 'Android Version')).trim().slice(0, 64),
+    imei1,
+    imei2,
+    serialNumber: String(pick('serialNumber', 'Serial Number', 'SN')).trim().slice(0, 120),
+    billStatus: String(pick('billStatus', 'Bill Status') || 'other').trim().slice(0, 64) as FrpRecord['billStatus'],
+    ...(validDocProof ? { documentProofType: validDocProof } : {}),
+    workType: String(pick('workType', 'Work Type', 'Service') || 'FRP Unlock').trim().slice(0, 120),
+    charge,
+    paymentMode,
+    status,
+    technicianNotes: String(pick('technicianNotes', 'technicalNotes', 'Notes', 'Technical Notes')).trim().slice(0, 1000),
+    declarationAccepted: obj.declarationAccepted === false ? false : true,
+    verifiedBy: String(pick('verifiedBy', 'enteredBy', 'Entered By', 'Verified By') || 'Sheet Import').trim().slice(0, 120)
+  };
+}
+
+function parsePulledFrpPayload(parsed: any): FrpRecord[] {
+  const candidates = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.records)
+      ? parsed.records
+      : Array.isArray(parsed?.frpRecords)
+        ? parsed.frpRecords
+        : Array.isArray(parsed?.frp_records)
+          ? parsed.frp_records
+          : Array.isArray(parsed?.rows)
+            ? parsed.rows
+            : Array.isArray(parsed?.data)
+              ? parsed.data
+              : Array.isArray(parsed?.items)
+                ? parsed.items
+                : [];
+
+  if (candidates.length === 0) return [];
+
+  // Handle 2D spreadsheet array (e.g. from Sheet.getDataRange().getValues())
+  if (Array.isArray(candidates[0])) {
+    const rows = candidates as unknown[][];
+    const hasHeader = isLikelyFrpSheetHeaderRow(rows[0]);
+    const defaultHeaders = [
+      'Date / Time',
+      'Job ID',
+      'Bringer Type',
+      'Customer Name',
+      'Mobile Number',
+      'Phone Model',
+      'IMEI',
+      'Work Type',
+      'ID Proof Type',
+      'Document Proof',
+      'Amount',
+      'Payment Status',
+      'Entered By',
+      'Drive Link',
+      'Slip URL',
+      'Document URL'
+    ];
+    const headers = hasHeader
+      ? rows[0].map((h) => String(h ?? '').trim())
+      : Array.isArray(parsed?.headers)
+        ? (parsed.headers as unknown[]).map((h) => String(h ?? '').trim())
+        : defaultHeaders;
+    const dataRows = hasHeader ? rows.slice(1) : rows;
+    const results: FrpRecord[] = [];
+    dataRows.forEach((rowCells, idx) => {
+      if (!Array.isArray(rowCells) || rowCells.every((c) => String(c ?? '').trim() === '')) return;
+      const obj: Record<string, any> = {};
+      headers.forEach((h, cIdx) => {
+        if (h) obj[h] = rowCells[cIdx];
+      });
+      const rec = mapObjectRowToFrpRecord(obj, idx);
+      if (rec) results.push(rec);
+    });
+    return results;
+  }
+
+  // Handle array of JSON objects
+  const results: FrpRecord[] = [];
+  candidates.forEach((item: unknown, idx: number) => {
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const rec = mapObjectRowToFrpRecord(item as Record<string, any>, idx);
+      if (rec) results.push(rec);
+    }
+  });
+  return results;
+}
+
+/**
+ * Fetches all existing FRP rows from the "Shivaji Mobile FRP Register" Google Sheet
+ * via the existing FRP_APPS_SCRIPT_URL Web App endpoint.
+ */
+export async function pullFrpFromGoogleSheet(): Promise<FrpSheetPullResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      records: [],
+      message: 'You are offline. Connect to internet to pull FRP records from Google Sheet.',
+      error: 'Offline'
+    };
+  }
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 35000);
+
+  try {
+    const response = await fetch(FRP_APPS_SCRIPT_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      redirect: 'follow',
+      body: JSON.stringify({
+        token: FRP_APPS_SCRIPT_TOKEN,
+        action: 'pull_frp_from_sheet'
+      }),
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        records: [],
+        message: `Google Sheet pull failed (HTTP ${response.status}). Check your Apps Script deployment.`,
+        error: `HTTP ${response.status}`
+      };
+    }
+
+    const rawText = (await response.text()).trim();
+    if (!rawText || (!rawText.startsWith('{') && !rawText.startsWith('['))) {
+      const lower = rawText.toLowerCase();
+      if (lower.includes('accounts.google.com') || lower.includes('sign in')) {
+        return {
+          ok: false,
+          records: [],
+          message: 'Apps Script requires sign-in. Redeploy Web App with "Who has access: Anyone".',
+          error: 'Auth required'
+        };
+      }
+      return {
+        ok: false,
+        records: [],
+        message:
+          'Apps Script did not return JSON FRP rows. Make sure your Apps Script handles action "pull_frp_from_sheet" and is deployed with "Anyone" access.',
+        error: 'Non-JSON response'
+      };
+    }
+
+    const parsed = JSON.parse(rawText);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      if (parsed.ok === false || parsed.success === false || parsed.status === 'error' || parsed.error) {
+        const msg = String(parsed.error || parsed.message || 'Apps Script rejected pull_frp_from_sheet');
+        return {
+          ok: false,
+          records: [],
+          message: `Google Sheet pull error: ${msg}`,
+          error: msg
+        };
+      }
+    }
+
+    const sheetUrlCandidate =
+      parsed?.sheetUrl || parsed?.spreadsheetUrl || parsed?.registerUrl || parsed?.sheet_url || '';
+    const sheetUrl = cleanHttpsDriveUrl(sheetUrlCandidate);
+    if (sheetUrl) {
+      saveCachedFrpSheetUrl(sheetUrl);
+    }
+
+    const records = parsePulledFrpPayload(parsed);
+    return {
+      ok: true,
+      records,
+      sheetUrl,
+      message:
+        records.length > 0
+          ? `Fetched ${records.length} FRP record(s) from Google Sheet.`
+          : 'Connected to Google Sheet, but no FRP rows were found.'
+    };
+  } catch (err: any) {
+    const msg =
+      err?.name === 'AbortError'
+        ? 'Request timed out (35s) while pulling from Google Sheet.'
+        : 'Could not read FRP rows from Google Sheet. Check internet and make sure Apps Script supports "pull_frp_from_sheet" with "Anyone" access.';
+    return {
+      ok: false,
+      records: [],
+      message: msg,
+      error: String(err?.message || msg)
+    };
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}

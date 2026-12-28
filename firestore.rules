@@ -600,5 +600,27 @@ service cloud.firestore {
       allow create, update: if isValidId(settingId) && isOwner() && isValidShopSettings(request.resource.data);
       allow delete: if isValidId(settingId) && isOwner();
     }
+
+    // ----------------------------------------------------
+    // MULTI-DEVICE DELETE TOMBSTONES (MANUAL DELETE ONLY)
+    // ----------------------------------------------------
+    function isValidDeletedRecord(data) {
+      return data.keys().hasOnly(['id', 'collection', 'shopId', 'deletedAt']) &&
+        isNonEmptyString(data.id, 160) &&
+        data.collection in [
+          'products', 'transactions', 'frp_records',
+          'khata_parties', 'khata_entries', 'shop_expenses',
+          'galla_closings', 'repair_jobs', 'categories'
+        ] &&
+        isSharedShop(data) &&
+        data.deletedAt is number && data.deletedAt > 0;
+    }
+
+    match /deleted_records/{recordId} {
+      allow get: if isValidId(recordId) && isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow list: if isAuthorizedShopUser() && isSharedShop(resource.data);
+      allow create, update: if isValidId(recordId) && isOwner() && isValidDeletedRecord(request.resource.data);
+      allow delete: if isValidId(recordId) && isOwner();
+    }
   }
 }

@@ -1,13 +1,24 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { useStorage } from './hooks/useStorage';
 import { useFirebase, SHARED_SHOP_ID } from './hooks/useFirebase';
-import { DEFAULT_CATEGORIES } from './types';
+import {
+  DEFAULT_CATEGORIES,
+  Category,
+  Transaction,
+  FrpRecord,
+  KhataParty,
+  KhataEntry,
+  ShopExpense,
+  GallaClosing,
+  RepairJob
+} from './types';
 import { DashboardView } from './components/DashboardView';
 import { PinLockModal } from './components/PinLockModal';
 import { useAppDialog } from './components/AppDialogProvider';
+import { pullFrpFromGoogleSheet } from './services/frpDriveSync';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { LoginScreen, CommercialThemeMode } from './components/LoginScreen';
-import { isTransientOfflineError } from './lib/firebase';
+import { isTransientOfflineError, activeFirebaseProjectId } from './lib/firebase';
 
 const InventoryView = lazy(() =>
   import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
@@ -255,7 +266,10 @@ export default function App() {
     exportLocalBackup,
     exportEncryptedBackup,
     restoreEncryptedBackup,
-    checkDbIntegrity
+    checkDbIntegrity,
+    recycleBin,
+    restoreFromRecycleBin,
+    permanentlyDeleteFromRecycleBin
   } = useStorage(
     user,
     fbCategories,
@@ -1052,36 +1066,416 @@ export default function App() {
 
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
-        const fileContent = event.target?.result as string;
+        const fileContent = String(event.target?.result || '').trim();
         const backup = JSON.parse(fileContent);
-        
-        if (backup && (backup.products || backup.transactions || backup.categories || backup.frpRecords || backup.khataParties || backup.repairJobs)) {
-          restoreDatabase(
-            backup.categories || [],
-            backup.products || [],
-            backup.transactions || [],
-            backup.frpRecords || [],
-            backup.khataParties || [],
-            backup.khataEntries || [],
-            backup.shopExpenses || [],
-            backup.gallaClosings || [],
-            backup.repairJobs || [],
-            backup.shopProfile || null
+
+        const looksLikeFrpItem = (obj: any): boolean => {
+          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+          return Boolean(
+            obj.mobileBrand ||
+              obj.modelName ||
+              obj.imei1 ||
+              obj.workType ||
+              obj.tokenNo ||
+              obj.customerName ||
+              obj.customerMobile ||
+              obj.shopName ||
+              obj.billStatus ||
+              obj.technicianNotes ||
+              obj.technicalNotes
           );
-          notify("System restored successfully from JSON backup! (बैकअप से पूरा डेटा रीस्टोर हो गया)", 'success');
-        } else {
+        };
+
+        const normalizeImportedFrpRecord = (raw: any, index: number): FrpRecord | null => {
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+          const nowIso = new Date().toISOString();
+          const rawId = String(raw.id || raw.recordId || raw._id || '').trim();
+          const safeId = rawId
+            ? rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100)
+            : `frp_imp_${Date.now().toString(36)}_${index}`;
+          const customerType: FrpRecord['customerType'] =
+            raw.customerType === 'other_shop' || raw.customerType === 'shopkeeper' || raw.customerType === 'dealer'
+              ? 'other_shop'
+              : 'direct_customer';
+          const rawPayment = String(raw.paymentMode || raw.paymentStatus || 'Cash').trim();
+          const paymentMode: FrpRecord['paymentMode'] =
+            rawPayment === 'UPI' || rawPayment === 'Card' || rawPayment === 'Pending'
+              ? rawPayment
+              : rawPayment.toLowerCase().includes('credit') || rawPayment.toLowerCase().includes('udhaar')
+                ? 'Pending'
+                : 'Cash';
+          const rawStatus = String(raw.status || 'Completed').trim();
+          const status: FrpRecord['status'] =
+            rawStatus === 'In-Progress' || rawStatus === 'Suspicious / Rejected'
+              ? rawStatus
+              : 'Completed';
+          const chargeVal = Number(raw.charge ?? raw.amount ?? raw.price ?? 0);
+          const dateVal = String(raw.date || raw.createdAt || nowIso).trim();
+          const tokenNo = String(raw.tokenNo || raw.token || `FRP-${safeId.slice(-4).toUpperCase()}`).trim().slice(0, 64);
+
+          const cleanHttps = (v: unknown): string | undefined => {
+            if (typeof v !== 'string') return undefined;
+            const s = v.replace(/[\r\n\t]+/g, '').trim();
+            return /^https:\/\/\S+$/i.test(s) ? s.slice(0, 600) : undefined;
+          };
+
+          const docUrls = Array.isArray(raw.docDriveUrls)
+            ? raw.docDriveUrls.map((u: unknown) => cleanHttps(u)).filter((u: string | undefined): u is string => Boolean(u)).slice(0, 2)
+            : undefined;
+
+          return {
+            id: safeId,
+            tokenNo,
+            date: dateVal.slice(0, 64),
+            customerType,
+            customerName: String(raw.customerName || raw.shopName || raw.shopkeeperName || 'Customer').trim().slice(0, 150),
+            customerMobile: String(raw.customerMobile || raw.phone || raw.mobile || '').trim().slice(0, 40),
+            customerAadhar: String(raw.customerAadhar || raw.aadhar || raw.aadhaar || '').trim().slice(0, 128),
+            customerAddress: String(raw.customerAddress || raw.address || '').trim().slice(0, 400),
+            idProofType: String(raw.idProofType || (customerType === 'other_shop' ? 'No ID (Shop Dealer)' : 'Aadhaar Card')).trim().slice(0, 64) as FrpRecord['idProofType'],
+            idProofNumber: String(raw.idProofNumber || raw.idNumber || '').trim().slice(0, 128),
+            customerPhotoUrl: cleanHttps(raw.customerPhotoUrl),
+            fileUrl: cleanHttps(raw.fileUrl || raw.driveFileUrl),
+            slipDriveUrl: cleanHttps(raw.slipDriveUrl),
+            docDriveUrl: cleanHttps(raw.docDriveUrl),
+            docDriveUrls: docUrls && docUrls.length > 0 ? docUrls : undefined,
+            sheetUrl: cleanHttps(raw.sheetUrl),
+            driveSyncStatus:
+              raw.driveSyncStatus === 'synced' || raw.driveSyncStatus === 'pending' || raw.driveSyncStatus === 'failed'
+                ? raw.driveSyncStatus
+                : undefined,
+            driveSyncError: typeof raw.driveSyncError === 'string' ? raw.driveSyncError.slice(0, 300) : undefined,
+            driveFileName: typeof raw.driveFileName === 'string' ? raw.driveFileName.slice(0, 180) : undefined,
+            shopName: String(raw.shopName || '').trim().slice(0, 150),
+            shopkeeperName: String(raw.shopkeeperName || '').trim().slice(0, 150),
+            shopkeeperMobile: String(raw.shopkeeperMobile || '').trim().slice(0, 40),
+            mobileBrand: String(raw.mobileBrand || raw.brand || 'Mobile').trim().slice(0, 80),
+            modelName: String(raw.modelName || raw.model || 'Device').trim().slice(0, 120),
+            basebandVersion: String(raw.basebandVersion || '').trim().slice(0, 120),
+            androidVersion: String(raw.androidVersion || '').trim().slice(0, 64),
+            imei1: String(raw.imei1 || raw.imei || '').trim().slice(0, 128),
+            imei2: String(raw.imei2 || '').trim().slice(0, 128),
+            serialNumber: String(raw.serialNumber || raw.sn || '').trim().slice(0, 120),
+            billStatus: String(raw.billStatus || 'other').trim().slice(0, 64) as FrpRecord['billStatus'],
+            ...(typeof raw.documentProofType === 'string' && raw.documentProofType.trim()
+              ? { documentProofType: raw.documentProofType.trim() as FrpRecord['documentProofType'] }
+              : {}),
+            workType: String(raw.workType || raw.serviceType || 'FRP Unlock').trim().slice(0, 120),
+            charge: Number.isFinite(chargeVal) && chargeVal >= 0 ? chargeVal : 0,
+            paymentMode,
+            status,
+            technicianNotes: String(raw.technicianNotes ?? raw.technicalNotes ?? raw.notes ?? '').trim().slice(0, 1000),
+            declarationAccepted: Boolean(raw.declarationAccepted),
+            verifiedBy: String(raw.verifiedBy || 'Counter').trim().slice(0, 120),
+            shopId: SHARED_SHOP_ID
+          };
+        };
+
+        // Detect full backup JSON OR standalone FRP JSON (array, keyed list, or single record)
+        let incomingFrpRaw: unknown[] | null = null;
+        if (Array.isArray(backup)) {
+          if (backup.some(looksLikeFrpItem)) {
+            incomingFrpRaw = backup;
+          }
+        } else if (backup && typeof backup === 'object') {
+          if (Array.isArray(backup.frpRecords)) incomingFrpRaw = backup.frpRecords;
+          else if (Array.isArray(backup.frp_records)) incomingFrpRaw = backup.frp_records;
+          else if (Array.isArray(backup.records) && backup.records.some(looksLikeFrpItem)) incomingFrpRaw = backup.records;
+          else if (Array.isArray(backup.entries) && backup.entries.some(looksLikeFrpItem)) incomingFrpRaw = backup.entries;
+          else if (Array.isArray(backup.data) && backup.data.some(looksLikeFrpItem)) incomingFrpRaw = backup.data;
+          else if (Array.isArray(backup.items) && backup.items.some(looksLikeFrpItem)) incomingFrpRaw = backup.items;
+          else if (
+            !Array.isArray(backup.products) &&
+            !Array.isArray(backup.transactions) &&
+            !Array.isArray(backup.khataParties) &&
+            looksLikeFrpItem(backup)
+          ) {
+            incomingFrpRaw = [backup];
+          }
+        }
+
+        const normalizedIncomingFrp = (incomingFrpRaw || [])
+          .map((item, idx) => normalizeImportedFrpRecord(item, idx))
+          .filter((item): item is FrpRecord => Boolean(item));
+
+        const hasFullSections =
+          backup &&
+          !Array.isArray(backup) &&
+          typeof backup === 'object' &&
+          (Array.isArray(backup.products) ||
+            Array.isArray(backup.transactions) ||
+            Array.isArray(backup.categories) ||
+            Array.isArray(backup.khataParties) ||
+            Array.isArray(backup.khataEntries) ||
+            Array.isArray(backup.shopExpenses) ||
+            Array.isArray(backup.gallaClosings) ||
+            Array.isArray(backup.repairJobs));
+
+        if (!hasFullSections && normalizedIncomingFrp.length === 0) {
           notify("Invalid backup file format! (गलत बैकअप फाइल फॉर्मेट है)", 'error');
+          return;
+        }
+
+        // Non-destructive merge by ID so importing a backup NEVER wipes newer local/cloud entries
+        const mergeByKey = <T,>(existing: T[], incoming: unknown, keyField: string): T[] => {
+          const map = new Map<string, T>();
+          existing.forEach((item) => {
+            const k = String((item as Record<string, any>)?.[keyField] || '').trim();
+            if (k) map.set(k, item);
+          });
+          if (Array.isArray(incoming)) {
+            incoming.forEach((item) => {
+              const k = String((item as Record<string, any>)?.[keyField] || '').trim();
+              if (k) map.set(k, item as T);
+            });
+          }
+          return Array.from(map.values());
+        };
+
+        const objBackup = !Array.isArray(backup) && backup && typeof backup === 'object' ? backup : {};
+        const mergedCategories = mergeByKey<Category>(categories as Category[], objBackup.categories, 'key');
+        const mergedProducts = mergeByKey<Product>(products as Product[], objBackup.products, 'id');
+        const mergedTransactions = mergeByKey<Transaction>(transactions as Transaction[], objBackup.transactions, 'id');
+        const mergedFrpRecords = mergeByKey<FrpRecord>(frpRecords as FrpRecord[], normalizedIncomingFrp, 'id');
+        const mergedKhataParties = mergeByKey<KhataParty>(khataParties as KhataParty[], objBackup.khataParties, 'id');
+        const mergedKhataEntries = mergeByKey<KhataEntry>(khataEntries as KhataEntry[], objBackup.khataEntries, 'id');
+        const mergedShopExpenses = mergeByKey<ShopExpense>(shopExpenses as ShopExpense[], objBackup.shopExpenses, 'id');
+        const mergedGallaClosings = mergeByKey<GallaClosing>(gallaClosings as GallaClosing[], objBackup.gallaClosings, 'id');
+        const mergedRepairJobs = mergeByKey<RepairJob>(repairJobs as RepairJob[], objBackup.repairJobs, 'id');
+        const mergedProfile =
+          objBackup.shopProfile && typeof objBackup.shopProfile === 'object' ? objBackup.shopProfile : undefined;
+
+        const restored = restoreDatabase(
+          mergedCategories,
+          mergedProducts,
+          mergedTransactions,
+          mergedFrpRecords,
+          mergedKhataParties,
+          mergedKhataEntries,
+          mergedShopExpenses,
+          mergedGallaClosings,
+          mergedRepairJobs,
+          mergedProfile
+        );
+
+        if (!restored) {
+          notify("Backup restore blocked (Owner account required).", 'error');
+          return;
+        }
+
+        // Immediately push imported records directly to Firestore (bypassing stale tombstones)
+        if (isGoogleAuth && user && isOnline) {
+          setCloudSyncState('syncing');
+          const pushResult = await pushLocalToCloud(
+            mergedCategories,
+            mergedProducts,
+            mergedTransactions,
+            mergedFrpRecords,
+            mergedKhataParties,
+            mergedKhataEntries,
+            mergedShopExpenses,
+            mergedGallaClosings,
+            mergedRepairJobs,
+            isOwner ? mergedProfile || shopProfile : undefined,
+            undefined,
+            () => false,
+            { bypassTombstones: true }
+          );
+          if (pushResult.failedCollections.length > 0) {
+            setCloudSyncState('error');
+            notify(
+              `Backup restored locally, but cloud sync failed for: ${pushResult.failedCollections.join(', ')}`,
+              'warning'
+            );
+          } else {
+            setCloudSyncState('synced');
+            setTimeout(() => setCloudSyncState('idle'), 2000);
+            const frpLabel =
+              normalizedIncomingFrp.length > 0
+                ? `${normalizedIncomingFrp.length} FRP record(s) `
+                : '';
+            notify(
+              `Imported & saved ${frpLabel}directly to Firestore (${activeFirebaseProjectId || 'shivaji-20469'})!`,
+              'success'
+            );
+          }
+        } else {
+          notify(
+            `Backup merged locally${normalizedIncomingFrp.length > 0 ? ` (${normalizedIncomingFrp.length} FRP record(s))` : ''}! Connect online to save directly to Firestore.`,
+            'success'
+          );
         }
       } catch {
         notify("Failed to parse backup file! Check if the JSON is valid.", 'error');
       }
     };
     reader.readAsText(file);
+  };
+
+  const handlePullFrpFromSheet = async (): Promise<{
+    ok: boolean;
+    message: string;
+    sheetUrl?: string;
+    addedCount?: number;
+    updatedCount?: number;
+  }> => {
+    if (!isOwner) {
+      return {
+        ok: false,
+        message: 'Only the Shop Owner can pull & restore FRP records from Google Sheet.'
+      };
+    }
+
+    const res = await pullFrpFromGoogleSheet();
+    if (!res.ok) {
+      return { ok: false, message: res.message, sheetUrl: res.sheetUrl };
+    }
+    if (res.records.length === 0) {
+      return {
+        ok: true,
+        message: res.message,
+        sheetUrl: res.sheetUrl,
+        addedCount: 0,
+        updatedCount: 0
+      };
+    }
+
+    // Non-destructive merge: preserve all existing FRP records & non-empty local fields
+    const byId = new Map<string, FrpRecord>();
+    const idByToken = new Map<string, string>();
+    const idByMobileImei = new Map<string, string>();
+
+    const indexRecord = (rec: FrpRecord) => {
+      byId.set(rec.id, rec);
+      const tok = (rec.tokenNo || '').trim().toLowerCase();
+      if (tok && tok.length >= 4 && !tok.startsWith('test-')) {
+        idByToken.set(tok, rec.id);
+      }
+      const mob = (rec.customerMobile || '').replace(/\D/g, '').slice(-10);
+      const imei = (rec.imei1 || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+      if (mob.length >= 10 && imei.length >= 8) {
+        idByMobileImei.set(`${mob}_${imei}`, rec.id);
+      }
+    };
+
+    frpRecords.forEach(indexRecord);
+
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    res.records.forEach((incoming) => {
+      const tok = (incoming.tokenNo || '').trim().toLowerCase();
+      const mob = (incoming.customerMobile || '').replace(/\D/g, '').slice(-10);
+      const imei = (incoming.imei1 || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+      const matchedId =
+        (byId.has(incoming.id) ? incoming.id : undefined) ||
+        (tok && idByToken.get(tok)) ||
+        (mob.length >= 10 && imei.length >= 8 ? idByMobileImei.get(`${mob}_${imei}`) : undefined);
+
+      if (matchedId) {
+        const existing = byId.get(matchedId)!;
+        const pickText = (loc?: string, rem?: string) => (loc && loc.trim() ? loc : rem || '');
+        const merged: FrpRecord = {
+          ...existing,
+          customerName: pickText(existing.customerName, incoming.customerName) || 'Walk-in Customer',
+          customerMobile: pickText(existing.customerMobile, incoming.customerMobile),
+          customerAadhar: pickText(existing.customerAadhar, incoming.customerAadhar),
+          customerAddress: pickText(existing.customerAddress, incoming.customerAddress),
+          idProofType: (existing.idProofType || incoming.idProofType) as FrpRecord['idProofType'],
+          idProofNumber: pickText(existing.idProofNumber, incoming.idProofNumber),
+          customerPhotoUrl: existing.customerPhotoUrl || incoming.customerPhotoUrl,
+          fileUrl: existing.fileUrl || incoming.fileUrl,
+          slipDriveUrl: existing.slipDriveUrl || incoming.slipDriveUrl,
+          docDriveUrl: existing.docDriveUrl || incoming.docDriveUrl,
+          docDriveUrls:
+            existing.docDriveUrls && existing.docDriveUrls.length > 0
+              ? existing.docDriveUrls
+              : incoming.docDriveUrls,
+          sheetUrl: existing.sheetUrl || incoming.sheetUrl || res.sheetUrl,
+          driveSyncStatus: existing.driveSyncStatus || incoming.driveSyncStatus,
+          mobileBrand: pickText(existing.mobileBrand, incoming.mobileBrand) || 'Mobile',
+          modelName: pickText(existing.modelName, incoming.modelName) || 'Device',
+          imei1: pickText(existing.imei1, incoming.imei1),
+          imei2: pickText(existing.imei2, incoming.imei2),
+          serialNumber: pickText(existing.serialNumber, incoming.serialNumber),
+          workType: pickText(existing.workType, incoming.workType) || 'FRP Unlock',
+          charge: existing.charge > 0 ? existing.charge : incoming.charge,
+          technicianNotes: pickText(existing.technicianNotes, incoming.technicianNotes),
+          shopId: SHARED_SHOP_ID
+        };
+        indexRecord(merged);
+        updatedCount += 1;
+      } else {
+        const toInsert: FrpRecord = {
+          ...incoming,
+          sheetUrl: incoming.sheetUrl || res.sheetUrl,
+          shopId: SHARED_SHOP_ID
+        };
+        indexRecord(toInsert);
+        addedCount += 1;
+      }
+    });
+
+    const mergedFrpList = Array.from(byId.values()).sort(
+      (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0)
+    );
+
+    const savedLocally = restoreDatabase(undefined, undefined, undefined, mergedFrpList);
+    if (!savedLocally) {
+      return { ok: false, message: 'Pull blocked (Owner account required).' };
+    }
+
+    if (isGoogleAuth && user && isOnline) {
+      setCloudSyncState('syncing');
+      const pushResult = await pushLocalToCloud(
+        [],
+        [],
+        [],
+        mergedFrpList,
+        [],
+        [],
+        [],
+        [],
+        [],
+        undefined,
+        undefined,
+        () => false,
+        { bypassTombstones: true }
+      );
+      if (pushResult.failedCollections.length > 0) {
+        setCloudSyncState('error');
+        return {
+          ok: false,
+          sheetUrl: res.sheetUrl,
+          addedCount,
+          updatedCount,
+          message: `Merged locally (${addedCount} new, ${updatedCount} updated), but Firestore save failed for: ${pushResult.failedCollections.join(', ')}`
+        };
+      }
+      setCloudSyncState('synced');
+      setTimeout(() => setCloudSyncState('idle'), 2000);
+      return {
+        ok: true,
+        sheetUrl: res.sheetUrl,
+        addedCount,
+        updatedCount,
+        message: `Pulled ${res.records.length} row(s) (${addedCount} new, ${updatedCount} merged) & saved to Firestore (${activeFirebaseProjectId || 'shivaji-20469'})!`
+      };
+    }
+
+    return {
+      ok: true,
+      sheetUrl: res.sheetUrl,
+      addedCount,
+      updatedCount,
+      message: `Merged ${res.records.length} row(s) locally (${addedCount} new, ${updatedCount} updated). Connect online to save to Firestore.`
+    };
   };
 
   // --- STRICT ZERO-TRUST GOOGLE SIGN-IN AUTH GATE ---
@@ -1916,6 +2310,7 @@ export default function App() {
                   pendingFrpPreviews={pendingFrpPreviews}
                   retryFrpDriveSync={retryFrpDriveSync}
                   uploadFrpSlipToDrive={uploadFrpSlipToDrive}
+                  onPullFrpFromSheet={isOwner ? handlePullFrpFromSheet : undefined}
                   initialSubTab={serviceHubSubTab}
                   autoOpenNewFrpNonce={frpAutoOpenNonce}
                 />
@@ -2087,6 +2482,41 @@ export default function App() {
             profile={shopProfile}
             brandingSettings={brandingSettings}
             frpRecords={frpRecords}
+            backupSummary={{
+              products: products.length,
+              transactions: transactions.length,
+              frp: frpRecords.length,
+              khataParties: khataParties.length,
+              khataEntries: khataEntries.length,
+              repairJobs: repairJobs.length,
+              projectId: activeFirebaseProjectId
+            }}
+            onExportBackup={handleExportBackup}
+            onImportBackup={handleImportBackup}
+            recycleBin={recycleBin}
+            snapshots={snapshots}
+            onRestoreFromRecycleBin={async (binId) => {
+              const res = await restoreFromRecycleBin(binId);
+              if (res.ok) {
+                notify(`Restored "${res.label}" and synced to Firestore!`, 'success');
+              } else {
+                notify('Could not restore item from Recycle Bin.', 'error');
+              }
+            }}
+            onRemoveFromRecycleBin={async (binId) => {
+              const ok = await permanentlyDeleteFromRecycleBin(binId);
+              if (ok) {
+                notify('Removed item from Recycle Bin.', 'info');
+              }
+            }}
+            onRestoreFromSnapshot={async (snapshotId) => {
+              const ok = await restoreFromSnapshot(snapshotId);
+              if (ok) {
+                notify('Restored local backup snapshot!', 'success');
+              } else {
+                notify('Could not restore snapshot.', 'error');
+              }
+            }}
             onSave={(updated, nextBranding) => {
               updateShopProfile(updated);
               if (nextBranding) {

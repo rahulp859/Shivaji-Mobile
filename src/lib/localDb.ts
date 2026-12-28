@@ -8,6 +8,29 @@ const DB_VERSION = 1;
 const STORE_DATA = 'app_data';
 const STORE_SNAPSHOTS = 'snapshots';
 
+export type RecycleBinCollection =
+  | 'products'
+  | 'transactions'
+  | 'frp_records'
+  | 'khata_parties'
+  | 'khata_entries';
+
+export interface RecycleBinItem {
+  binId: string;
+  collection: RecycleBinCollection;
+  id: string;
+  label: string;
+  subLabel?: string;
+  deletedAt: string;
+  data: Record<string, any>;
+  relatedTransactions?: any[];
+  relatedKhataEntries?: any[];
+  linkedFrpRecord?: any;
+}
+
+const RECYCLE_BIN_KEY = 'recycle_bin_v1';
+const MAX_RECYCLE_BIN_ITEMS = 200;
+
 export interface LocalSnapshot {
   id: string;
   timestamp: string;
@@ -15,11 +38,21 @@ export interface LocalSnapshot {
   isAuto: boolean;
   productsCount: number;
   transactionsCount: number;
+  frpCount?: number;
+  khataPartiesCount?: number;
+  khataEntriesCount?: number;
+  repairJobsCount?: number;
   data: {
     categories: any[];
     products: any[];
     transactions: any[];
     frpRecords?: any[];
+    khataParties?: any[];
+    khataEntries?: any[];
+    shopExpenses?: any[];
+    gallaClosings?: any[];
+    repairJobs?: any[];
+    shopProfile?: any;
   };
 }
 
@@ -105,13 +138,28 @@ export async function setIndexedDBItem(key: string, value: any): Promise<boolean
   }
 }
 
+export async function loadRecycleBin(): Promise<RecycleBinItem[]> {
+  try {
+    const stored = await getIndexedDBItem<RecycleBinItem[]>(RECYCLE_BIN_KEY);
+    if (Array.isArray(stored)) {
+      return stored.slice(0, MAX_RECYCLE_BIN_ITEMS);
+    }
+  } catch {}
+  return [];
+}
+
+export async function saveRecycleBin(items: RecycleBinItem[]): Promise<boolean> {
+  const trimmed = (Array.isArray(items) ? items : []).slice(0, MAX_RECYCLE_BIN_ITEMS);
+  return setIndexedDBItem(RECYCLE_BIN_KEY, trimmed);
+}
+
 /**
  * Creates an automatic or manual local backup snapshot in IndexedDB.
- * Keeps the most recent 10 snapshots to save disk space while preserving history.
+ * Keeps the most recent 14 snapshots to preserve ~2 weeks of daily history.
  */
 export async function createLocalSnapshot(
   label: string,
-  data: { categories: any[]; products: any[]; transactions: any[]; frpRecords?: any[] },
+  data: LocalSnapshot['data'],
   isAuto = true
 ): Promise<LocalSnapshot | null> {
   try {
@@ -123,6 +171,10 @@ export async function createLocalSnapshot(
       isAuto,
       productsCount: data.products?.length || 0,
       transactionsCount: data.transactions?.length || 0,
+      frpCount: data.frpRecords?.length || 0,
+      khataPartiesCount: data.khataParties?.length || 0,
+      khataEntriesCount: data.khataEntries?.length || 0,
+      repairJobsCount: data.repairJobs?.length || 0,
       data
     };
 
@@ -134,10 +186,10 @@ export async function createLocalSnapshot(
       tx.onerror = () => reject(tx.error);
     });
 
-    // Cleanup: keep last 10 snapshots
+    // Cleanup: keep last 14 snapshots
     const allSnaps = await getLocalSnapshots();
-    if (allSnaps.length > 10) {
-      const snapsToDelete = allSnaps.slice(10);
+    if (allSnaps.length > 14) {
+      const snapsToDelete = allSnaps.slice(14);
       const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
       const store = tx.objectStore(STORE_SNAPSHOTS);
       snapsToDelete.forEach((s) => store.delete(s.id));

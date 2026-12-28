@@ -136,6 +136,13 @@ interface FrpRegisterViewProps {
     sheetUrl?: string;
     error?: string;
   }>;
+  onPullFrpFromSheet?: () => Promise<{
+    ok: boolean;
+    message: string;
+    sheetUrl?: string;
+    addedCount?: number;
+    updatedCount?: number;
+  }>;
   formatCurrency?: (val: number) => string;
   shopProfile?: ShopProfile;
   brandingSettings?: ShopBrandingSettings;
@@ -480,6 +487,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   pendingFrpPreviews = {},
   retryFrpDriveSync,
   uploadFrpSlipToDrive,
+  onPullFrpFromSheet,
   formatCurrency = (val) => `₹${val.toLocaleString('en-IN')}`,
   shopProfile,
   brandingSettings,
@@ -489,6 +497,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const lastHandledAutoOpenNonceRef = useRef<number>(0);
   const [retryingDriveId, setRetryingDriveId] = useState<string | null>(null);
   const [testingDriveSync, setTestingDriveSync] = useState<boolean>(false);
+  const [pullingFromSheet, setPullingFromSheet] = useState<boolean>(false);
   const [driveTestResult, setDriveTestResult] = useState<FrpDriveTestResult | null>(null);
   const [localAssetsMap, setLocalAssetsMap] = useState<Record<string, FrpLocalAssetBundle>>({});
   const [slipActionBusy, setSlipActionBusy] = useState<'whatsapp' | 'system-share' | 'download' | 'drive' | null>(null);
@@ -673,6 +682,36 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       notify(`Sync Failed: ${errMsg}`, 'error');
     } finally {
       setTestingDriveSync(false);
+    }
+  };
+
+  const handlePullFromSheetClick = async () => {
+    if (!onPullFrpFromSheet || pullingFromSheet) return;
+    setPullingFromSheet(true);
+    setDriveTestResult(null);
+    try {
+      const result = await onPullFrpFromSheet();
+      setDriveTestResult({
+        ok: result.ok,
+        mode: result.ok ? 'cors' : 'error',
+        sheetUrl: result.sheetUrl,
+        message: result.message,
+        error: result.ok ? undefined : result.message,
+        latencyMs: 0
+      });
+      notify(result.message, result.ok ? 'success' : 'error');
+    } catch (err: any) {
+      const errMsg = err?.message || 'Failed to pull FRP rows from Google Sheet';
+      setDriveTestResult({
+        ok: false,
+        mode: 'error',
+        message: errMsg,
+        error: errMsg,
+        latencyMs: 0
+      });
+      notify(errMsg, 'error');
+    } finally {
+      setPullingFromSheet(false);
     }
   };
 
@@ -2404,6 +2443,19 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               <RefreshCw size={13} className={testingDriveSync ? 'animate-spin' : ''} />
               <span>{testingDriveSync ? 'TESTING SYNC...' : 'TEST DRIVE SYNC'}</span>
             </button>
+
+            {onPullFrpFromSheet && (
+              <button
+                type="button"
+                disabled={pullingFromSheet}
+                onClick={handlePullFromSheetClick}
+                className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs font-mono shadow-sm transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+                title="Fetch all existing rows from Shivaji Mobile FRP Register Google Sheet, merge safely without deleting anything, and save straight to Firestore"
+              >
+                <Download size={13} className={pullingFromSheet ? 'animate-bounce' : ''} />
+                <span>{pullingFromSheet ? 'PULLING...' : 'PULL FROM SHEET'}</span>
+              </button>
+            )}
 
             <button
               type="button"

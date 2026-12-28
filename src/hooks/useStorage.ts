@@ -33,7 +33,11 @@ import {
   createLocalSnapshot,
   getLocalSnapshots,
   deleteLocalSnapshot,
-  LocalSnapshot
+  loadRecycleBin,
+  saveRecycleBin,
+  LocalSnapshot,
+  RecycleBinItem,
+  RecycleBinCollection
 } from '../lib/localDb';
 import { DbRepository, AutoBackupConfig } from '../services/dbRepository';
 import { sqliteDb, DatabaseStats } from '../services/sqliteDb';
@@ -492,6 +496,41 @@ export function useStorage(
   const pendingDeletesRef = useRef<PendingDeleteEntry[]>(pendingDeletes);
   pendingDeletesRef.current = pendingDeletes;
 
+  const [recycleBin, setRecycleBin] = useState<RecycleBinItem[]>([]);
+  const recycleBinRef = useRef<RecycleBinItem[]>([]);
+  recycleBinRef.current = recycleBin;
+
+  useEffect(() => {
+    let active = true;
+    loadRecycleBin().then((items) => {
+      if (active && Array.isArray(items)) {
+        recycleBinRef.current = items;
+        setRecycleBin(items);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const archiveToRecycleBin = useCallback(
+    (entry: Omit<RecycleBinItem, 'binId' | 'deletedAt'>) => {
+      const nextItem: RecycleBinItem = {
+        ...entry,
+        binId: `bin_${entry.collection}_${entry.id}_${Date.now()}`,
+        deletedAt: new Date().toISOString()
+      };
+      const filtered = recycleBinRef.current.filter(
+        (existing) => !(existing.collection === entry.collection && existing.id === entry.id)
+      );
+      const nextList = [nextItem, ...filtered].slice(0, 200);
+      recycleBinRef.current = nextList;
+      setRecycleBin(nextList);
+      saveRecycleBin(nextList).catch(console.error);
+    },
+    []
+  );
+
   const [pendingWrites, setPendingWrites] = useState<PendingWriteEntry[]>(() =>
     loadPendingWritesFromStorage()
   );
@@ -649,7 +688,7 @@ export function useStorage(
       }
     }
     const primaryDocId = `${SHARED_SHOP_ID}_${rawId}`;
-    const validIdRe = /^[A-Za-z0-9_.-]{1,128}$/;
+    const validIdRe = /^[A-Za-z0-9_-]{1,128}$/;
     const candidates = new Set<string>();
     const addCandidate = (id: string) => {
       if (id && validIdRe.test(id)) candidates.add(id);
@@ -1800,41 +1839,19 @@ export function useStorage(
 
     const cloudCats = Array.isArray(fbCategories) ? fbCategories : [];
 
-    // 1. Merge all saved Firestore categories with local & default categories so custom categories never vanish on reload
+    // 1. Merge all saved Firestore categories with local & default categories so custom categories never vanish on reload.
+    // Never auto-delete local categories based on missing keys in a snapshot; deletions happen only on explicit user Delete clicks.
     if (cloudCats.length > 0) {
-      const currentCloudKeys = new Set(
-        cloudCats
-          .filter((fc) => fc?.key && fc?.name && !isDeprecatedLegacyCategory(fc))
-          .map((fc) => fc.key)
-      );
-      const remotelyDeletedKeys: string[] = [];
-      everSeenCloudCatKeysRef.current.forEach((prevKey) => {
-        if (!currentCloudKeys.has(prevKey)) {
-          remotelyDeletedKeys.push(prevKey);
+      cloudCats.forEach((fc) => {
+        if (fc?.key && fc?.name && !isDeprecatedLegacyCategory(fc)) {
+          everSeenCloudCatKeysRef.current.add(fc.key);
         }
       });
-      currentCloudKeys.forEach((k) => everSeenCloudCatKeysRef.current.add(k));
-      remotelyDeletedKeys.forEach((rk) => {
-        everSeenCloudCatKeysRef.current.delete(rk);
-        deletedKeys.add(rk);
-      });
-      if (remotelyDeletedKeys.length > 0) {
-        try {
-          window.localStorage.setItem('ap_deleted_category_keys', JSON.stringify(Array.from(deletedKeys)));
-        } catch {}
-        remotelyDeletedKeys.forEach((rk) => DbRepository.deleteCategory(rk, 'other').catch(console.error));
-      }
 
       const catsToSaveLocally: Category[] = [];
       setCategories((prev) => {
         let changed = false;
         let nextCategories = [...prev];
-
-        if (remotelyDeletedKeys.length > 0) {
-          const beforeLen = nextCategories.length;
-          nextCategories = nextCategories.filter((c) => !remotelyDeletedKeys.includes(c.key));
-          if (nextCategories.length !== beforeLen) changed = true;
-        }
 
         cloudCats.forEach((fc) => {
           if (!fc?.key || !fc?.name || deletedKeys.has(fc.key) || isDeprecatedLegacyCategory(fc)) return;
@@ -2186,275 +2203,20 @@ export function useStorage(
     });
   };
 
-  // Re-enforce pending local deletion tombstones & pending_deletes queue, and reconcile remote deletions
+  // Flush ONLY explicit user-initiated pending deletes & queued Google Sheets syncs when online.
+  // NO automatic background tombstone creation or missing-ID local/cloud wipes are ever performed here.
   useEffect(() => {
     const cloudUser = getActiveCloudUser();
     const online = isOnlineParam !== false && (typeof navigator === 'undefined' || navigator.onLine);
     if (!cloudUser || !db || !dbLoaded || !isDbInitialized || !online) return;
 
-    // 0. Flush any queued offline deletes & Google Sheets syncs now that we're online
-    if (!isStaffRestricted && (pendingDeletesRef.current.length > 0 || pendingSheetSyncsRef.current.khata || pendingSheetSyncsRef.current.inventory)) {
+    if (
+      !isStaffRestricted &&
+      (pendingDeletesRef.current.length > 0 ||
+        pendingSheetSyncsRef.current.khata ||
+        pendingSheetSyncsRef.current.inventory)
+    ) {
       flushPendingOfflineWork().catch(console.error);
-    }
-
-    // 1. Re-enforce local deletion tombstones in Firestore if a deleted doc still lingers in cloud
-    if (!isStaffRestricted) {
-      const retryDeleteIfNeeded = (colName: string, id: string) => {
-        const key = `${colName}:${id}`;
-        if (retriedCloudDeletesRef.current.has(key)) return;
-        retriedCloudDeletesRef.current.add(key);
-        removeFromFirestoreRef.current(colName, id);
-      };
-
-      (fbProducts || []).forEach((p) => {
-        if (deletedProductIdsRef.current.has(p.id)) retryDeleteIfNeeded('products', p.id);
-      });
-      (fbFrpRecords || []).forEach((r) => {
-        if (deletedFrpIdsRef.current.has(r.id)) retryDeleteIfNeeded('frp_records', r.id);
-      });
-      (fbTransactions || []).forEach((t) => {
-        const linkedFrpId =
-          t.frpRecordId || (t.id.startsWith('tx_frp_') ? t.id.slice('tx_frp_'.length) : '');
-        if (deletedTxIdsRef.current.has(t.id) || (linkedFrpId && deletedFrpIdsRef.current.has(linkedFrpId))) {
-          retryDeleteIfNeeded('transactions', t.id);
-        }
-      });
-      (fbKhataParties || []).forEach((p) => {
-        if (deletedKhataPartyIdsRef.current.has(p.id)) retryDeleteIfNeeded('khata_parties', p.id);
-      });
-      (fbKhataEntries || []).forEach((e) => {
-        if (deletedKhataEntryIdsRef.current.has(e.id) || deletedKhataPartyIdsRef.current.has(e.partyId)) {
-          retryDeleteIfNeeded('khata_entries', e.id);
-        }
-      });
-      (fbShopExpenses || []).forEach((ex) => {
-        if (deletedExpenseIdsRef.current.has(ex.id)) retryDeleteIfNeeded('shop_expenses', ex.id);
-      });
-      (fbRepairJobs || []).forEach((rj) => {
-        if (deletedRepairJobIdsRef.current.has(rj.id)) retryDeleteIfNeeded('repair_jobs', rj.id);
-      });
-    }
-
-    // 2. Apply remote server-confirmed deletions locally so another device's deleteDoc never gets re-pushed
-    if (fbFromCache !== false || fbHasPendingWrites === true) return;
-
-    const cloudProducts = fbProducts || [];
-    if (cloudProducts.length < 1500) {
-      const liveProdIds = new Set(
-        cloudProducts.filter((p) => !deletedProductIdsRef.current.has(p.id)).map((p) => p.id)
-      );
-      const remotelyDeletedProdIds = Array.from<string>(confirmedCloudProductIdsRef.current).filter(
-        (id) => !liveProdIds.has(id)
-      );
-      if (remotelyDeletedProdIds.length > 0) {
-        const deletedSet = new Set(remotelyDeletedProdIds);
-        markDeletedIds(
-          deletedProductIdsRef,
-          'ap_deleted_product_ids',
-          remotelyDeletedProdIds,
-          confirmedCloudProductIdsRef,
-          'ap_confirmed_cloud_product_ids'
-        );
-        const nextProds = productsRef.current.filter((p) => !deletedSet.has(p.id));
-        if (nextProds.length !== productsRef.current.length) {
-          productsRef.current = nextProds;
-          mirrorLocalState('accessories_products', nextProds);
-          setProducts(nextProds);
-        }
-        remotelyDeletedProdIds.forEach((pid) => {
-          DbRepository.deleteProduct(pid).catch(console.error);
-        });
-      }
-      liveProdIds.forEach((id) => confirmedCloudProductIdsRef.current.add(id));
-      persistIdSetToStorage(confirmedCloudProductIdsRef, 'ap_confirmed_cloud_product_ids', 3000);
-    }
-
-    const cloudFrps = fbFrpRecords || [];
-    if (cloudFrps.length < 1500) {
-      const liveFrpIds = new Set(cloudFrps.filter((r) => !deletedFrpIdsRef.current.has(r.id)).map((r) => r.id));
-      const remotelyDeletedFrpIds = Array.from<string>(confirmedCloudFrpIdsRef.current).filter(
-        (id) => !liveFrpIds.has(id)
-      );
-      if (remotelyDeletedFrpIds.length > 0) {
-        const deletedSet = new Set(remotelyDeletedFrpIds);
-        markDeletedIds(
-          deletedFrpIdsRef,
-          'ap_deleted_frp_ids',
-          remotelyDeletedFrpIds,
-          confirmedCloudFrpIdsRef,
-          'ap_confirmed_cloud_frp_ids'
-        );
-        const nextFrps = frpRecordsRef.current.filter((r) => !deletedSet.has(r.id));
-        if (nextFrps.length !== frpRecordsRef.current.length) {
-          frpRecordsRef.current = nextFrps;
-          setFrpRecords(nextFrps);
-        }
-        remotelyDeletedFrpIds.forEach((fid) => {
-          DbRepository.deleteFrpRecord(fid).catch(console.error);
-          deleteFrpLocalAssets(fid).catch(() => {});
-        });
-      }
-      liveFrpIds.forEach((id) => confirmedCloudFrpIdsRef.current.add(id));
-      persistIdSetToStorage(confirmedCloudFrpIdsRef, 'ap_confirmed_cloud_frp_ids', 3000);
-    }
-
-    const cloudTxs = fbTransactions || [];
-    if (cloudTxs.length < 2000) {
-      const liveTxIds = new Set(cloudTxs.filter((t) => !deletedTxIdsRef.current.has(t.id)).map((t) => t.id));
-      const remotelyDeletedTxIds = Array.from<string>(confirmedCloudTxIdsRef.current).filter(
-        (id) => !liveTxIds.has(id)
-      );
-      if (remotelyDeletedTxIds.length > 0) {
-        const deletedSet = new Set(remotelyDeletedTxIds);
-        markDeletedIds(
-          deletedTxIdsRef,
-          'ap_deleted_tx_ids',
-          remotelyDeletedTxIds,
-          confirmedCloudTxIdsRef,
-          'ap_confirmed_cloud_tx_ids'
-        );
-        const nextTxs = transactionsRef.current.filter((t) => !deletedSet.has(t.id));
-        if (nextTxs.length !== transactionsRef.current.length) {
-          transactionsRef.current = nextTxs;
-          mirrorLocalState('accessories_transactions', nextTxs);
-          setTransactions(nextTxs);
-        }
-        remotelyDeletedTxIds.forEach((tid) => {
-          DbRepository.deleteTransaction(tid).catch(console.error);
-        });
-      }
-      liveTxIds.forEach((id) => confirmedCloudTxIdsRef.current.add(id));
-      persistIdSetToStorage(confirmedCloudTxIdsRef, 'ap_confirmed_cloud_tx_ids', 3000);
-    }
-
-    const cloudParties = fbKhataParties || [];
-    if (cloudParties.length < 1000) {
-      const livePartyIds = new Set(
-        cloudParties.filter((p) => !deletedKhataPartyIdsRef.current.has(p.id)).map((p) => p.id)
-      );
-      const remotelyDeletedPartyIds = Array.from<string>(confirmedCloudKhataPartyIdsRef.current).filter(
-        (id) => !livePartyIds.has(id)
-      );
-      if (remotelyDeletedPartyIds.length > 0) {
-        const deletedSet = new Set(remotelyDeletedPartyIds);
-        markDeletedIds(
-          deletedKhataPartyIdsRef,
-          'ap_deleted_khata_party_ids',
-          remotelyDeletedPartyIds,
-          confirmedCloudKhataPartyIdsRef,
-          'ap_confirmed_cloud_khata_party_ids'
-        );
-        const nextParties = khataPartiesRef.current.filter((p) => !deletedSet.has(p.id));
-        if (nextParties.length !== khataPartiesRef.current.length) {
-          khataPartiesRef.current = nextParties;
-          mirrorLocalState('accessories_khata_parties', nextParties);
-          setKhataParties(nextParties);
-        }
-        remotelyDeletedPartyIds.forEach((pid) => {
-          DbRepository.deleteKhataParty(pid).catch(console.error);
-        });
-      }
-      livePartyIds.forEach((id) => confirmedCloudKhataPartyIdsRef.current.add(id));
-      persistIdSetToStorage(confirmedCloudKhataPartyIdsRef, 'ap_confirmed_cloud_khata_party_ids', 3000);
-    }
-
-    const cloudEntries = fbKhataEntries || [];
-    if (cloudEntries.length < 2500) {
-      const liveEntryIds = new Set(
-        cloudEntries
-          .filter(
-            (e) =>
-              !deletedKhataEntryIdsRef.current.has(e.id) &&
-              !deletedKhataPartyIdsRef.current.has(e.partyId)
-          )
-          .map((e) => e.id)
-      );
-      const remotelyDeletedEntryIds = Array.from<string>(confirmedCloudKhataEntryIdsRef.current).filter(
-        (id) => !liveEntryIds.has(id)
-      );
-      if (remotelyDeletedEntryIds.length > 0) {
-        const deletedSet = new Set(remotelyDeletedEntryIds);
-        markDeletedIds(
-          deletedKhataEntryIdsRef,
-          'ap_deleted_khata_entry_ids',
-          remotelyDeletedEntryIds,
-          confirmedCloudKhataEntryIdsRef,
-          'ap_confirmed_cloud_khata_entry_ids'
-        );
-        const nextEntries = khataEntriesRef.current.filter((e) => !deletedSet.has(e.id));
-        if (nextEntries.length !== khataEntriesRef.current.length) {
-          khataEntriesRef.current = nextEntries;
-          mirrorLocalState('accessories_khata_entries', nextEntries);
-          setKhataEntries(nextEntries);
-        }
-        remotelyDeletedEntryIds.forEach((eid) => {
-          DbRepository.deleteKhataEntry(eid).catch(console.error);
-        });
-      }
-      liveEntryIds.forEach((id) => confirmedCloudKhataEntryIdsRef.current.add(id));
-      persistIdSetToStorage(confirmedCloudKhataEntryIdsRef, 'ap_confirmed_cloud_khata_entry_ids', 3000);
-    }
-
-    const cloudExpenses = fbShopExpenses || [];
-    if (cloudExpenses.length < 1500) {
-      const liveExpIds = new Set(
-        cloudExpenses.filter((e) => !deletedExpenseIdsRef.current.has(e.id)).map((e) => e.id)
-      );
-      const remotelyDeletedExpIds = Array.from<string>(confirmedCloudExpenseIdsRef.current).filter(
-        (id) => !liveExpIds.has(id)
-      );
-      if (remotelyDeletedExpIds.length > 0) {
-        const deletedSet = new Set(remotelyDeletedExpIds);
-        markDeletedIds(
-          deletedExpenseIdsRef,
-          'ap_deleted_expense_ids',
-          remotelyDeletedExpIds,
-          confirmedCloudExpenseIdsRef,
-          'ap_confirmed_cloud_expense_ids'
-        );
-        const nextExps = shopExpensesRef.current.filter((e) => !deletedSet.has(e.id));
-        if (nextExps.length !== shopExpensesRef.current.length) {
-          shopExpensesRef.current = nextExps;
-          mirrorLocalState('accessories_shop_expenses', nextExps);
-          setShopExpenses(nextExps);
-        }
-        remotelyDeletedExpIds.forEach((eid) => {
-          DbRepository.deleteShopExpense(eid).catch(console.error);
-        });
-      }
-      liveExpIds.forEach((id) => confirmedCloudExpenseIdsRef.current.add(id));
-      persistIdSetToStorage(confirmedCloudExpenseIdsRef, 'ap_confirmed_cloud_expense_ids', 3000);
-    }
-
-    const cloudJobs = fbRepairJobs || [];
-    if (cloudJobs.length < 1500) {
-      const liveJobIds = new Set(
-        cloudJobs.filter((j) => !deletedRepairJobIdsRef.current.has(j.id)).map((j) => j.id)
-      );
-      const remotelyDeletedJobIds = Array.from<string>(confirmedCloudRepairJobIdsRef.current).filter(
-        (id) => !liveJobIds.has(id)
-      );
-      if (remotelyDeletedJobIds.length > 0) {
-        const deletedSet = new Set(remotelyDeletedJobIds);
-        markDeletedIds(
-          deletedRepairJobIdsRef,
-          'ap_deleted_repair_job_ids',
-          remotelyDeletedJobIds,
-          confirmedCloudRepairJobIdsRef,
-          'ap_confirmed_cloud_repair_job_ids'
-        );
-        const nextJobs = repairJobsRef.current.filter((j) => !deletedSet.has(j.id));
-        if (nextJobs.length !== repairJobsRef.current.length) {
-          repairJobsRef.current = nextJobs;
-          mirrorLocalState('accessories_repair_jobs', nextJobs);
-          setRepairJobs(nextJobs);
-        }
-        remotelyDeletedJobIds.forEach((jid) => {
-          DbRepository.deleteRepairJob(jid).catch(console.error);
-        });
-      }
-      liveJobIds.forEach((id) => confirmedCloudRepairJobIdsRef.current.add(id));
-      persistIdSetToStorage(confirmedCloudRepairJobIdsRef, 'ap_confirmed_cloud_repair_job_ids', 3000);
     }
   }, [
     user?.uid,
@@ -2462,21 +2224,14 @@ export function useStorage(
     isDbInitialized,
     isStaffRestricted,
     isOnlineParam,
-    fbFromCache,
-    fbHasPendingWrites,
-    fbProducts,
-    fbFrpRecords,
-    fbTransactions,
-    fbKhataParties,
-    fbKhataEntries,
-    fbShopExpenses,
-    fbRepairJobs,
     flushPendingOfflineWork
   ]);
 
-  // 3. Real-Time Multi-Device Tombstone & `change.type === 'removed'` Instant Local Deletion
+  // 3. Apply explicit multi-device tombstones created by a manual user Delete click on another device.
+  // Never writes to `deleted_records` and never reacts to empty snapshots or listener errors.
   useEffect(() => {
     if (!isDbInitialized) return;
+    if (!fbDeletedRecords || fbDeletedRecords.length === 0) return;
     const byCol = new Map<string, Set<string>>();
     const addTarget = (col: string, id: string) => {
       if (!col || !id) return;
@@ -2488,14 +2243,9 @@ export function useStorage(
       set.add(id);
     };
 
-    (fbDeletedRecords || []).forEach((rec) => {
+    fbDeletedRecords.forEach((rec) => {
       if (rec?.collection && rec?.id) {
         addTarget(rec.collection, rec.id);
-      }
-    });
-    (fbRemovedEvents || []).forEach((evt) => {
-      if (evt?.collection && evt?.docId) {
-        addTarget(evt.collection, evt.docId);
       }
     });
 
@@ -3018,6 +2768,17 @@ export function useStorage(
       commit: () => {
         stagingDeletedProductIdsRef.current.delete(id);
         relatedTxIds.forEach((txId) => stagingDeletedTxIdsRef.current.delete(txId));
+
+        if (prodToDelete) {
+          archiveToRecycleBin({
+            collection: 'products',
+            id: prodToDelete.id,
+            label: prodToDelete.name || 'Stock Item',
+            subLabel: `Qty ${prodToDelete.quantity} • ₹${prodToDelete.recommendedSellPrice}`,
+            data: prodToDelete,
+            relatedTransactions: relatedTxs
+          });
+        }
 
         markDeletedIds(
           deletedProductIdsRef,
@@ -3914,6 +3675,18 @@ export function useStorage(
         if (linkedFrpId) stagingDeletedFrpIdsRef.current.delete(linkedFrpId);
         linkedKhataIds.forEach((eid) => stagingDeletedKhataEntryIdsRef.current.delete(eid));
 
+        if (txToDelete) {
+          archiveToRecycleBin({
+            collection: 'transactions',
+            id: txToDelete.id,
+            label: txToDelete.productName || txToDelete.customerName || 'Quick Bill',
+            subLabel: `₹${(Number(txToDelete.unitPrice) || 0) * (Number(txToDelete.quantity) || 1)} • ${txToDelete.paymentMode || 'Cash'}`,
+            data: txToDelete,
+            linkedFrpRecord: linkedFrpRecord || undefined,
+            relatedKhataEntries: linkedKhataEntries.length > 0 ? linkedKhataEntries : undefined
+          });
+        }
+
         markDeletedIds(
           deletedTxIdsRef,
           'ap_deleted_tx_ids',
@@ -4660,6 +4433,18 @@ export function useStorage(
         linkedTxIds.forEach((txId) => stagingDeletedTxIdsRef.current.delete(txId));
         linkedKhataIds.forEach((entryId) => stagingDeletedKhataEntryIdsRef.current.delete(entryId));
 
+        if (frpToDelete) {
+          archiveToRecycleBin({
+            collection: 'frp_records',
+            id: frpToDelete.id,
+            label: `${frpToDelete.customerName || 'Customer'} — ${frpToDelete.mobileBrand || ''} ${frpToDelete.modelName || ''}`.trim(),
+            subLabel: `${frpToDelete.tokenNo || ''} • ₹${frpToDelete.charge || 0}`.trim(),
+            data: frpToDelete,
+            relatedTransactions: linkedTxs.length > 0 ? linkedTxs : undefined,
+            relatedKhataEntries: linkedKhataEntries.length > 0 ? linkedKhataEntries : undefined
+          });
+        }
+
         markDeletedIds(
           deletedFrpIdsRef,
           'ap_deleted_frp_ids',
@@ -4835,6 +4620,17 @@ export function useStorage(
       commit: () => {
         stagingDeletedKhataPartyIdsRef.current.delete(id);
         relatedEntryIds.forEach((eid) => stagingDeletedKhataEntryIdsRef.current.delete(eid));
+
+        if (partyToDelete) {
+          archiveToRecycleBin({
+            collection: 'khata_parties',
+            id: partyToDelete.id,
+            label: partyToDelete.name || 'Khata Party',
+            subLabel: `${partyToDelete.partyType === 'dealer' ? 'Dealer' : 'Customer'} • ${relatedEntries.length} entries`,
+            data: partyToDelete,
+            relatedKhataEntries: relatedEntries.length > 0 ? relatedEntries : undefined
+          });
+        }
 
         markDeletedIds(
           deletedKhataPartyIdsRef,
@@ -5141,6 +4937,16 @@ export function useStorage(
       },
       commit: () => {
         stagingDeletedKhataEntryIdsRef.current.delete(id);
+
+        if (targetEntry) {
+          archiveToRecycleBin({
+            collection: 'khata_entries',
+            id: targetEntry.id,
+            label: `${targetEntry.partyName || 'Party'} — ${targetEntry.entryType === 'payment' ? 'Payment' : 'Udhaar / Maal'}`,
+            subLabel: `₹${targetEntry.amount || 0} • ${targetEntry.description ? targetEntry.description.slice(0, 48) : targetEntry.date?.slice(0, 10) || ''}`,
+            data: targetEntry
+          });
+        }
 
         markDeletedIds(
           deletedKhataEntryIdsRef,
@@ -5725,19 +5531,317 @@ export function useStorage(
 
   const createManualSnapshot = async (label?: string) => {
     const snap = await createLocalSnapshot(
-      label || `Manual SQLite Snapshot - ${new Date().toLocaleTimeString('en-IN')}`,
-      { categories, products, transactions, frpRecords },
+      label || `Manual Local Snapshot - ${new Date().toLocaleTimeString('en-IN')}`,
+      {
+        categories,
+        products,
+        transactions,
+        frpRecords,
+        khataParties,
+        khataEntries,
+        shopExpenses,
+        gallaClosings,
+        repairJobs,
+        shopProfile
+      },
       false
     );
     await refreshDbStats();
     return snap;
   };
 
+  // Automatic Daily Local Snapshot in IndexedDB (runs once per local calendar day when non-empty)
+  useEffect(() => {
+    if (!isDbInitialized) return;
+    const totalRecords =
+      products.length +
+      transactions.length +
+      frpRecords.length +
+      khataParties.length +
+      khataEntries.length +
+      repairJobs.length;
+    if (totalRecords === 0) return;
+
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const storageKey = 'shivaji_last_daily_snapshot_date';
+    try {
+      if (window.localStorage?.getItem(storageKey) === todayKey) return;
+    } catch {}
+
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage?.setItem(storageKey, todayKey);
+      } catch {}
+      createLocalSnapshot(
+        `Daily Auto Backup (${todayKey})`,
+        {
+          categories: categories,
+          products: productsRef.current,
+          transactions: transactionsRef.current,
+          frpRecords: frpRecordsRef.current,
+          khataParties: khataPartiesRef.current,
+          khataEntries: khataEntriesRef.current,
+          shopExpenses: shopExpensesRef.current,
+          gallaClosings: gallaClosings,
+          repairJobs: repairJobsRef.current,
+          shopProfile
+        },
+        true
+      )
+        .then(() => refreshDbStats())
+        .catch(() => {});
+    }, 4500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    isDbInitialized,
+    products.length,
+    transactions.length,
+    frpRecords.length,
+    khataParties.length,
+    khataEntries.length,
+    repairJobs.length,
+    categories,
+    gallaClosings,
+    shopProfile,
+    refreshDbStats
+  ]);
+
   const restoreFromSnapshot = async (snapshotId: string) => {
     if (isStaffRestricted) return false;
     const snap = snapshots.find((s) => s.id === snapshotId);
     if (!snap) return false;
-    restoreDatabase(snap.data.categories, snap.data.products, snap.data.transactions, snap.data.frpRecords);
+    restoreDatabase(
+      snap.data.categories,
+      snap.data.products,
+      snap.data.transactions,
+      snap.data.frpRecords,
+      snap.data.khataParties,
+      snap.data.khataEntries,
+      snap.data.shopExpenses,
+      snap.data.gallaClosings,
+      snap.data.repairJobs,
+      snap.data.shopProfile
+    );
+    return true;
+  };
+
+  const restoreFromRecycleBin = async (
+    binId: string
+  ): Promise<{ ok: boolean; label: string; collection?: RecycleBinCollection }> => {
+    if (isStaffRestricted || !binId) return { ok: false, label: '' };
+    const item = recycleBinRef.current.find((r) => r.binId === binId);
+    if (!item) return { ok: false, label: '' };
+
+    const cloudUser = getActiveCloudUser();
+    const clearCloudTombstone = async (colName: string, rawId: string) => {
+      if (!db || !cloudUser || !rawId) return;
+      const validTombstoneId = /^[a-zA-Z0-9_-]{1,150}$/.test(rawId)
+        ? rawId
+        : `${colName}_${rawId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 150);
+      try {
+        await deleteDoc(doc(db, 'deleted_records', validTombstoneId));
+      } catch {}
+    };
+
+    try {
+      if (item.collection === 'products') {
+        const prod = item.data as Product;
+        unmarkDeletedIds(deletedProductIdsRef, 'ap_deleted_product_ids', [prod.id]);
+        const nextProds = [prod, ...productsRef.current.filter((p) => p.id !== prod.id)];
+        productsRef.current = nextProds;
+        mirrorLocalState('accessories_products', nextProds);
+        setProducts(nextProds);
+        await DbRepository.saveProduct(prod).catch(console.error);
+        await clearCloudTombstone('products', prod.id);
+        writeProductToFirestore(prod, OperationType.WRITE);
+
+        if (item.relatedTransactions && item.relatedTransactions.length > 0) {
+          const relTxs = item.relatedTransactions as Transaction[];
+          unmarkDeletedIds(deletedTxIdsRef, 'ap_deleted_tx_ids', relTxs.map((t) => t.id));
+          const existingIds = new Set(transactionsRef.current.map((t) => t.id));
+          const toAdd = relTxs.filter((t) => !existingIds.has(t.id));
+          if (toAdd.length > 0) {
+            const nextTxs = [...toAdd, ...transactionsRef.current].sort(
+              (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+            );
+            transactionsRef.current = nextTxs;
+            mirrorLocalState('accessories_transactions', nextTxs);
+            setTransactions(nextTxs);
+            for (const tx of toAdd) {
+              if (tx.type === 'sale' || tx.type === 'warranty_claim') {
+                DbRepository.recordSaleTransaction(tx, undefined, false).catch(console.error);
+              } else {
+                DbRepository.recordProcurementTransaction(tx, false).catch(console.error);
+              }
+              await clearCloudTombstone('transactions', tx.id);
+              syncToFirestore('transactions', tx.id, tx, OperationType.WRITE);
+            }
+          }
+        }
+      } else if (item.collection === 'transactions') {
+        const tx = item.data as Transaction;
+        unmarkDeletedIds(deletedTxIdsRef, 'ap_deleted_tx_ids', [tx.id]);
+        const nextTxs = [tx, ...transactionsRef.current.filter((t) => t.id !== tx.id)].sort(
+          (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+        );
+        transactionsRef.current = nextTxs;
+        mirrorLocalState('accessories_transactions', nextTxs);
+        setTransactions(nextTxs);
+        if (tx.type === 'sale' || tx.type === 'warranty_claim') {
+          DbRepository.recordSaleTransaction(tx, undefined, false).catch(console.error);
+        } else {
+          DbRepository.recordProcurementTransaction(tx, false).catch(console.error);
+        }
+        await clearCloudTombstone('transactions', tx.id);
+        syncToFirestore('transactions', tx.id, tx, OperationType.WRITE);
+
+        if (item.linkedFrpRecord) {
+          const frp = item.linkedFrpRecord as FrpRecord;
+          unmarkDeletedIds(deletedFrpIdsRef, 'ap_deleted_frp_ids', [frp.id]);
+          const nextFrps = [frp, ...frpRecordsRef.current.filter((r) => r.id !== frp.id)].sort(
+            (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+          );
+          frpRecordsRef.current = nextFrps;
+          setFrpRecords(nextFrps);
+          DbRepository.saveFrpRecord(frp, false).catch(console.error);
+          await clearCloudTombstone('frp_records', frp.id);
+          syncToFirestore('frp_records', frp.id, frp, OperationType.WRITE);
+        }
+        if (item.relatedKhataEntries && item.relatedKhataEntries.length > 0) {
+          const entries = item.relatedKhataEntries as KhataEntry[];
+          unmarkDeletedIds(deletedKhataEntryIdsRef, 'ap_deleted_khata_entry_ids', entries.map((e) => e.id));
+          const existingIds = new Set(khataEntriesRef.current.map((e) => e.id));
+          const toAdd = entries.filter((e) => !existingIds.has(e.id));
+          if (toAdd.length > 0) {
+            const nextEntries = [...toAdd, ...khataEntriesRef.current].sort(
+              (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+            );
+            khataEntriesRef.current = nextEntries;
+            mirrorLocalState('accessories_khata_entries', nextEntries);
+            setKhataEntries(nextEntries);
+            for (const ke of toAdd) {
+              DbRepository.saveKhataEntry(ke).catch(console.error);
+              await clearCloudTombstone('khata_entries', ke.id);
+              syncToFirestore('khata_entries', ke.id, ke, OperationType.WRITE);
+            }
+          }
+        }
+      } else if (item.collection === 'frp_records') {
+        const frp = item.data as FrpRecord;
+        unmarkDeletedIds(deletedFrpIdsRef, 'ap_deleted_frp_ids', [frp.id]);
+        const nextFrps = [frp, ...frpRecordsRef.current.filter((r) => r.id !== frp.id)].sort(
+          (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+        );
+        frpRecordsRef.current = nextFrps;
+        setFrpRecords(nextFrps);
+        DbRepository.saveFrpRecord(frp, false).catch(console.error);
+        await clearCloudTombstone('frp_records', frp.id);
+        syncToFirestore('frp_records', frp.id, frp, OperationType.WRITE);
+
+        if (item.relatedTransactions && item.relatedTransactions.length > 0) {
+          const relTxs = item.relatedTransactions as Transaction[];
+          unmarkDeletedIds(deletedTxIdsRef, 'ap_deleted_tx_ids', relTxs.map((t) => t.id));
+          const existingIds = new Set(transactionsRef.current.map((t) => t.id));
+          const toAdd = relTxs.filter((t) => !existingIds.has(t.id));
+          if (toAdd.length > 0) {
+            const nextTxs = [...toAdd, ...transactionsRef.current].sort(
+              (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+            );
+            transactionsRef.current = nextTxs;
+            mirrorLocalState('accessories_transactions', nextTxs);
+            setTransactions(nextTxs);
+            for (const tx of toAdd) {
+              DbRepository.recordSaleTransaction(tx, undefined, false).catch(console.error);
+              await clearCloudTombstone('transactions', tx.id);
+              syncToFirestore('transactions', tx.id, tx, OperationType.WRITE);
+            }
+          }
+        }
+        if (item.relatedKhataEntries && item.relatedKhataEntries.length > 0) {
+          const entries = item.relatedKhataEntries as KhataEntry[];
+          unmarkDeletedIds(deletedKhataEntryIdsRef, 'ap_deleted_khata_entry_ids', entries.map((e) => e.id));
+          const existingIds = new Set(khataEntriesRef.current.map((e) => e.id));
+          const toAdd = entries.filter((e) => !existingIds.has(e.id));
+          if (toAdd.length > 0) {
+            const nextEntries = [...toAdd, ...khataEntriesRef.current].sort(
+              (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+            );
+            khataEntriesRef.current = nextEntries;
+            mirrorLocalState('accessories_khata_entries', nextEntries);
+            setKhataEntries(nextEntries);
+            for (const ke of toAdd) {
+              DbRepository.saveKhataEntry(ke).catch(console.error);
+              await clearCloudTombstone('khata_entries', ke.id);
+              syncToFirestore('khata_entries', ke.id, ke, OperationType.WRITE);
+            }
+          }
+        }
+      } else if (item.collection === 'khata_parties') {
+        const party = item.data as KhataParty;
+        unmarkDeletedIds(deletedKhataPartyIdsRef, 'ap_deleted_khata_party_ids', [party.id]);
+        const nextParties = [party, ...khataPartiesRef.current.filter((p) => p.id !== party.id)].sort(
+          (a, b) => parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt)
+        );
+        khataPartiesRef.current = nextParties;
+        mirrorLocalState('accessories_khata_parties', nextParties);
+        setKhataParties(nextParties);
+        DbRepository.saveKhataParty(party).catch(console.error);
+        await clearCloudTombstone('khata_parties', party.id);
+        syncToFirestore('khata_parties', party.id, party, OperationType.WRITE);
+
+        if (item.relatedKhataEntries && item.relatedKhataEntries.length > 0) {
+          const entries = item.relatedKhataEntries as KhataEntry[];
+          unmarkDeletedIds(deletedKhataEntryIdsRef, 'ap_deleted_khata_entry_ids', entries.map((e) => e.id));
+          const existingIds = new Set(khataEntriesRef.current.map((e) => e.id));
+          const toAdd = entries.filter((e) => !existingIds.has(e.id));
+          if (toAdd.length > 0) {
+            const nextEntries = [...toAdd, ...khataEntriesRef.current].sort(
+              (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+            );
+            khataEntriesRef.current = nextEntries;
+            mirrorLocalState('accessories_khata_entries', nextEntries);
+            setKhataEntries(nextEntries);
+            for (const ke of toAdd) {
+              DbRepository.saveKhataEntry(ke).catch(console.error);
+              await clearCloudTombstone('khata_entries', ke.id);
+              syncToFirestore('khata_entries', ke.id, ke, OperationType.WRITE);
+            }
+          }
+        }
+      } else if (item.collection === 'khata_entries') {
+        const entry = item.data as KhataEntry;
+        unmarkDeletedIds(deletedKhataEntryIdsRef, 'ap_deleted_khata_entry_ids', [entry.id]);
+        const nextEntries = [entry, ...khataEntriesRef.current.filter((e) => e.id !== entry.id)].sort(
+          (a, b) => parseTimestampMs(b.date) - parseTimestampMs(a.date)
+        );
+        khataEntriesRef.current = nextEntries;
+        mirrorLocalState('accessories_khata_entries', nextEntries);
+        setKhataEntries(nextEntries);
+        DbRepository.saveKhataEntry(entry).catch(console.error);
+        await clearCloudTombstone('khata_entries', entry.id);
+        syncToFirestore('khata_entries', entry.id, entry, OperationType.WRITE);
+      }
+
+      const nextBin = recycleBinRef.current.filter((r) => r.binId !== binId);
+      recycleBinRef.current = nextBin;
+      setRecycleBin(nextBin);
+      await saveRecycleBin(nextBin);
+      refreshDbStats();
+      return { ok: true, label: item.label, collection: item.collection };
+    } catch (err) {
+      console.error('Recycle bin restore error:', err);
+      return { ok: false, label: item.label, collection: item.collection };
+    }
+  };
+
+  const permanentlyDeleteFromRecycleBin = async (binId: string) => {
+    if (isStaffRestricted || !binId) return false;
+    const nextBin = recycleBinRef.current.filter((r) => r.binId !== binId);
+    recycleBinRef.current = nextBin;
+    setRecycleBin(nextBin);
+    await saveRecycleBin(nextBin);
     return true;
   };
 
@@ -5810,9 +5914,9 @@ export function useStorage(
   };
 
   const restoreDatabase = (
-    newCategories: Category[], 
-    newProducts: Product[], 
-    newTransactions: Transaction[],
+    newCategories?: Category[], 
+    newProducts?: Product[], 
+    newTransactions?: Transaction[],
     newFrpRecords?: FrpRecord[],
     newKhataParties?: KhataParty[],
     newKhataEntries?: KhataEntry[],
@@ -6358,6 +6462,9 @@ export function useStorage(
     restoreEncryptedBackup,
     checkDbIntegrity,
     updateAutoBackupSchedule,
-    refreshSnapshots: refreshDbStats
+    refreshSnapshots: refreshDbStats,
+    recycleBin,
+    restoreFromRecycleBin,
+    permanentlyDeleteFromRecycleBin
   };
 }

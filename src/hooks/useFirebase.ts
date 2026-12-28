@@ -1006,6 +1006,8 @@ export function useFirebase() {
       let legacyLoaded = false;
       let sharedPending = false;
       let legacyPending = false;
+      let sharedErrored = false;
+      let legacyErrored = false;
 
       const emitMerged = (removedCandidates?: string[]) => {
         const merged = new Map<string, T>();
@@ -1027,27 +1029,19 @@ export function useFirebase() {
         recordDocIds(sharedDocIds);
         cloudDocIdsRef.current[colName] = combinedDocIds;
 
-        const fromCache = !sharedLoaded || !legacyLoaded || sharedFromCache || legacyFromCache;
+        // If the primary shared listener errored, keep fromCache=true so downstream
+        // reconciliation NEVER mistakes an errored/empty response for deleted cloud data.
+        const fromCache =
+          sharedErrored || !sharedLoaded || !legacyLoaded || sharedFromCache || legacyFromCache;
         const hasPendingWrites = sharedPending || legacyPending;
         syncMeta[metaKey].fromCache = fromCache;
         syncMeta[metaKey].hasPendingWrites = hasPendingWrites;
         updateAggregatedSyncMeta();
         onMerged(Array.from(merged.values()), { fromCache, hasPendingWrites });
 
-        if (removedCandidates && removedCandidates.length > 0 && !hasPendingWrites) {
-          const trulyRemoved = removedCandidates.filter((id) => !merged.has(id));
-          if (trulyRemoved.length > 0) {
-            const nowTs = Date.now();
-            setFbRemovedEvents((prev) => [
-              ...prev.slice(-200),
-              ...trulyRemoved.map((docId) => ({
-                collection: colName,
-                docId,
-                removedAt: nowTs
-              }))
-            ]);
-          }
-        }
+        // Do NOT emit automatic removal events from snapshot diffs — deletions only happen
+        // via explicit user Delete clicks recorded in `deleted_records`.
+        void removedCandidates;
       };
 
       const sharedQuery = query(collection(db, colName), where('shopId', '==', SHARED_SHOP_ID), limit(maxDocs));
@@ -1058,6 +1052,7 @@ export function useFirebase() {
         { includeMetadataChanges: true },
         (snapshot) => {
           sharedLoaded = true;
+          sharedErrored = false;
           sharedFromCache = snapshot.metadata.fromCache;
           sharedPending = snapshot.metadata.hasPendingWrites;
           const removedCandidates: string[] = [];
@@ -1089,8 +1084,10 @@ export function useFirebase() {
         },
         (error) => {
           sharedLoaded = true;
-          sharedFromCache = false;
-          emitMerged();
+          sharedErrored = true;
+          sharedFromCache = true;
+          syncMeta[metaKey].fromCache = true;
+          updateAggregatedSyncMeta();
           reportListenerError(colName, OperationType.LIST, error);
           setLoadedQueries((prev) => ({ ...prev, [loadedKey]: true }));
         }
@@ -1101,6 +1098,7 @@ export function useFirebase() {
         { includeMetadataChanges: true },
         (snapshot) => {
           legacyLoaded = true;
+          legacyErrored = false;
           legacyFromCache = snapshot.metadata.fromCache;
           legacyPending = snapshot.metadata.hasPendingWrites;
           const removedCandidates: string[] = [];
@@ -1130,13 +1128,21 @@ export function useFirebase() {
               set.add(docSnap.id);
             }
           });
-          emitMerged(removedCandidates);
+          if (!sharedErrored) {
+            emitMerged(removedCandidates);
+          }
         },
         (error) => {
           legacyLoaded = true;
+          legacyErrored = true;
           legacyFromCache = false;
-          // Emit immediately so a denied/unavailable legacy fallback query never traps fbFromCache === true
-          emitMerged();
+          // Only re-emit merged data when the primary shared listener is healthy
+          if (!sharedErrored && sharedLoaded) {
+            emitMerged();
+          } else {
+            syncMeta[metaKey].fromCache = true;
+            updateAggregatedSyncMeta();
+          }
           if (isTransientOfflineError(error)) {
             setFbOfflineDegraded(true);
             return;
@@ -1788,7 +1794,8 @@ export function useFirebase() {
     localRepairJobs?: RepairJob[],
     localShopProfile?: ShopProfile,
     localBrandingSettings?: ShopBrandingSettings,
-    isLocallyDeleted?: (collection: string, docId: string) => boolean
+    isLocallyDeleted?: (collection: string, docId: string) => boolean,
+    options?: { bypassTombstones?: boolean }
   ): Promise<PushSyncResult> => {
     const activeUser =
       user && !user.isAnonymous
@@ -1806,8 +1813,11 @@ export function useFirebase() {
       };
     }
 
-    // Refresh cloud deleted_records tombstones before pushing so deleted IDs NEVER resurrect
-    if (typeof navigator === 'undefined' || navigator.onLine) {
+    const bypassTombstones = Boolean(options?.bypassTombstones);
+
+    // Refresh cloud deleted_records tombstones before normal background pushes so deleted IDs do not resurrect.
+    // Skip when the user explicitly imports a backup JSON file (`bypassTombstones: true`).
+    if (!bypassTombstones && (typeof navigator === 'undefined' || navigator.onLine)) {
       try {
         const delSnap = await getDocs(
           query(collection(db, 'deleted_records'), where('shopId', '==', SHARED_SHOP_ID), limit(2500))
@@ -1845,6 +1855,7 @@ export function useFirebase() {
 
     const activeUserId = activeUser.uid;
     const isTombstoned = (colName: string, docId: string): boolean => {
+      if (bypassTombstones) return false;
       if (!docId) return true;
       if (isLocallyDeleted?.(colName, docId)) return true;
       const stripped = stripDocPrefix(docId, activeUserId);
