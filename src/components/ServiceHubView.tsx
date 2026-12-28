@@ -68,6 +68,8 @@ interface ServiceHubViewProps {
     addedCount?: number;
     updatedCount?: number;
   }>;
+  missingFrpSalesCount?: number;
+  onSyncMissingFrpSales?: () => Promise<{ ok: boolean; message: string; createdCount: number }>;
   formatCurrency?: (val: number) => string;
   initialSubTab?: 'jobs' | 'frp';
   autoOpenNewFrpNonce?: number;
@@ -98,6 +100,8 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
   retryFrpDriveSync,
   uploadFrpSlipToDrive,
   onPullFrpFromSheet,
+  missingFrpSalesCount = 0,
+  onSyncMissingFrpSales,
   formatCurrency,
   initialSubTab = 'jobs',
   autoOpenNewFrpNonce = 0
@@ -219,6 +223,8 @@ export const ServiceHubView: React.FC<ServiceHubViewProps> = ({
           retryFrpDriveSync={retryFrpDriveSync}
           uploadFrpSlipToDrive={uploadFrpSlipToDrive}
           onPullFrpFromSheet={onPullFrpFromSheet}
+          missingFrpSalesCount={missingFrpSalesCount}
+          onSyncMissingFrpSales={onSyncMissingFrpSales}
           formatCurrency={formatCurrency}
           shopProfile={shopProfile}
           brandingSettings={brandingSettings}

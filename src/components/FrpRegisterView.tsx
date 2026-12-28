@@ -143,6 +143,8 @@ interface FrpRegisterViewProps {
     addedCount?: number;
     updatedCount?: number;
   }>;
+  missingFrpSalesCount?: number;
+  onSyncMissingFrpSales?: () => Promise<{ ok: boolean; message: string; createdCount: number }>;
   formatCurrency?: (val: number) => string;
   shopProfile?: ShopProfile;
   brandingSettings?: ShopBrandingSettings;
@@ -488,6 +490,8 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   retryFrpDriveSync,
   uploadFrpSlipToDrive,
   onPullFrpFromSheet,
+  missingFrpSalesCount = 0,
+  onSyncMissingFrpSales,
   formatCurrency = (val) => `₹${val.toLocaleString('en-IN')}`,
   shopProfile,
   brandingSettings,
@@ -498,6 +502,7 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
   const [retryingDriveId, setRetryingDriveId] = useState<string | null>(null);
   const [testingDriveSync, setTestingDriveSync] = useState<boolean>(false);
   const [pullingFromSheet, setPullingFromSheet] = useState<boolean>(false);
+  const [syncingMissingSales, setSyncingMissingSales] = useState<boolean>(false);
   const [driveTestResult, setDriveTestResult] = useState<FrpDriveTestResult | null>(null);
   const [localAssetsMap, setLocalAssetsMap] = useState<Record<string, FrpLocalAssetBundle>>({});
   const [slipActionBusy, setSlipActionBusy] = useState<'whatsapp' | 'system-share' | 'download' | 'drive' | null>(null);
@@ -712,6 +717,35 @@ export const FrpRegisterView: React.FC<FrpRegisterViewProps> = ({
       notify(errMsg, 'error');
     } finally {
       setPullingFromSheet(false);
+    }
+  };
+
+  const handleSyncMissingSalesClick = async () => {
+    if (!onSyncMissingFrpSales || syncingMissingSales) return;
+    setSyncingMissingSales(true);
+    setDriveTestResult(null);
+    try {
+      const result = await onSyncMissingFrpSales();
+      setDriveTestResult({
+        ok: result.ok,
+        mode: result.ok ? 'cors' : 'error',
+        message: result.message,
+        error: result.ok ? undefined : result.message,
+        latencyMs: 0
+      });
+      notify(result.message, result.ok ? 'success' : 'error');
+    } catch (err: any) {
+      const errMsg = err?.message || 'Failed to sync missing FRP sales';
+      setDriveTestResult({
+        ok: false,
+        mode: 'error',
+        message: errMsg,
+        error: errMsg,
+        latencyMs: 0
+      });
+      notify(errMsg, 'error');
+    } finally {
+      setSyncingMissingSales(false);
     }
   };
 
@@ -2454,6 +2488,19 @@ Verified By: ${record.verifiedBy || `${resolvedShop.shopName} Team`}
               >
                 <Download size={13} className={pullingFromSheet ? 'animate-bounce' : ''} />
                 <span>{pullingFromSheet ? 'PULLING...' : 'PULL FROM SHEET'}</span>
+              </button>
+            )}
+
+            {missingFrpSalesCount > 0 && onSyncMissingFrpSales && (
+              <button
+                type="button"
+                disabled={syncingMissingSales}
+                onClick={handleSyncMissingSalesClick}
+                className="flex items-center gap-1.5 px-3 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs font-mono shadow-sm transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+                title="Create missing linked tx_frp_<id> sale transactions in Dashboard/POS & Firestore without double-counting"
+              >
+                <CheckCircle2 size={13} className={syncingMissingSales ? 'animate-pulse' : ''} />
+                <span>{syncingMissingSales ? 'SYNCING SALES...' : `SYNC MISSING SALES (${missingFrpSalesCount})`}</span>
               </button>
             )}
 

@@ -19,6 +19,7 @@ import { pullFrpFromGoogleSheet } from './services/frpDriveSync';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { LoginScreen, CommercialThemeMode } from './components/LoginScreen';
 import { isTransientOfflineError, activeFirebaseProjectId } from './lib/firebase';
+import { maskImei } from './utils/security';
 
 const InventoryView = lazy(() =>
   import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
@@ -1241,8 +1242,19 @@ export default function App() {
         const objBackup = !Array.isArray(backup) && backup && typeof backup === 'object' ? backup : {};
         const mergedCategories = mergeByKey<Category>(categories as Category[], objBackup.categories, 'key');
         const mergedProducts = mergeByKey<Product>(products as Product[], objBackup.products, 'id');
-        const mergedTransactions = mergeByKey<Transaction>(transactions as Transaction[], objBackup.transactions, 'id');
+        const mergedTransactionsBase = mergeByKey<Transaction>(transactions as Transaction[], objBackup.transactions, 'id');
         const mergedFrpRecords = mergeByKey<FrpRecord>(frpRecords as FrpRecord[], normalizedIncomingFrp, 'id');
+        const missingFrpTxs = buildMissingFrpTransactions(
+          mergedFrpRecords,
+          mergedTransactionsBase,
+          user?.email || 'Owner'
+        );
+        const mergedTransactions =
+          missingFrpTxs.length > 0
+            ? [...missingFrpTxs, ...mergedTransactionsBase].sort(
+                (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0)
+              )
+            : mergedTransactionsBase;
         const mergedKhataParties = mergeByKey<KhataParty>(khataParties as KhataParty[], objBackup.khataParties, 'id');
         const mergedKhataEntries = mergeByKey<KhataEntry>(khataEntries as KhataEntry[], objBackup.khataEntries, 'id');
         const mergedShopExpenses = mergeByKey<ShopExpense>(shopExpenses as ShopExpense[], objBackup.shopExpenses, 'id');
@@ -1316,6 +1328,152 @@ export default function App() {
       }
     };
     reader.readAsText(file);
+  };
+
+  const buildMissingFrpTransactions = useCallback(
+    (frpList: FrpRecord[], existingTxs: Transaction[], actorEmail: string): Transaction[] => {
+      const existingTxIds = new Set<string>();
+      const existingFrpIds = new Set<string>();
+      const existingFrpTokens = new Set<string>();
+
+      existingTxs.forEach((t) => {
+        if (t?.id) existingTxIds.add(t.id);
+        if (t?.frpRecordId) existingFrpIds.add(t.frpRecordId);
+        if (t?.id?.startsWith('tx_frp_')) {
+          existingFrpIds.add(t.id.slice('tx_frp_'.length));
+        }
+        const tok = (t?.frpTokenNo || '').trim().toUpperCase();
+        if (tok) existingFrpTokens.add(tok);
+      });
+
+      const created: Transaction[] = [];
+      frpList.forEach((frp) => {
+        if (!frp || !frp.id) return;
+        const charge = Number(frp.charge) || 0;
+        if (charge <= 0 || frp.status === 'Suspicious / Rejected') return;
+
+        const txId = `tx_frp_${frp.id}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+        const normToken = (frp.tokenNo || '').trim().toUpperCase();
+        if (
+          existingTxIds.has(txId) ||
+          existingFrpIds.has(frp.id) ||
+          (normToken && existingFrpTokens.has(normToken))
+        ) {
+          return;
+        }
+
+        const displayCustomerName =
+          frp.customerType === 'other_shop'
+            ? frp.shopName &&
+              frp.customerName &&
+              frp.shopName.trim().toLowerCase() !== frp.customerName.trim().toLowerCase()
+              ? `${frp.shopName} (${frp.customerName})`
+              : frp.shopName || frp.customerName
+            : frp.customerName;
+        const displayCustomerPhone = frp.customerMobile || frp.shopkeeperMobile || '';
+        const isPendingUdhaar =
+          frp.paymentMode === 'Pending' || (frp.paymentMode as string) === 'Store Credit';
+
+        created.push({
+          id: txId,
+          type: 'sale',
+          productId: 'repairing_frp_service',
+          productName: `FRP/Unlock: ${frp.mobileBrand} ${frp.modelName} (${frp.workType})`.slice(0, 250),
+          categoryKey: 'repairing',
+          quantity: 1,
+          unitPrice: Math.min(100000000, charge),
+          date: frp.date || new Date().toISOString(),
+          customerName: (displayCustomerName || 'Walk-in Customer').slice(0, 150),
+          customerPhone: displayCustomerPhone.slice(0, 40),
+          paymentMode: (isPendingUdhaar ? 'Store Credit' : frp.paymentMode || 'Cash').slice(0, 64),
+          notes: `IMEI: ${maskImei(frp.imei1)}${frp.imei2 ? ' / ' + maskImei(frp.imei2) : ''} • Token: ${frp.tokenNo} • Baseband: ${frp.basebandVersion || 'N/A'}${isPendingUdhaar ? ` | Full Udhaar: ₹${charge}` : ''}`.slice(0, 1000),
+          frpRecordId: frp.id,
+          frpTokenNo: (frp.tokenNo || '').slice(0, 64),
+          shopId: SHARED_SHOP_ID,
+          createdBy: actorEmail
+        });
+
+        existingTxIds.add(txId);
+        existingFrpIds.add(frp.id);
+        if (normToken) existingFrpTokens.add(normToken);
+      });
+
+      return created;
+    },
+    []
+  );
+
+  const missingFrpSalesList = buildMissingFrpTransactions(
+    frpRecords as FrpRecord[],
+    transactions as Transaction[],
+    user?.email || 'Owner'
+  );
+
+  const handleSyncMissingFrpSales = async (): Promise<{ ok: boolean; message: string; createdCount: number }> => {
+    if (!isOwner) {
+      return { ok: false, createdCount: 0, message: 'Only the Shop Owner can sync missing FRP sales.' };
+    }
+    const missing = buildMissingFrpTransactions(
+      frpRecords as FrpRecord[],
+      transactions as Transaction[],
+      user?.email || 'Owner'
+    );
+    if (missing.length === 0) {
+      return {
+        ok: true,
+        createdCount: 0,
+        message: 'All FRP records with charges already have linked Dashboard/POS sales transactions.'
+      };
+    }
+
+    const mergedTxs = [...missing, ...(transactions as Transaction[])].sort(
+      (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0)
+    );
+    const totalAdded = missing.reduce((sum, t) => sum + (Number(t.unitPrice) || 0), 0);
+    const saved = restoreDatabase(undefined, undefined, mergedTxs);
+    if (!saved) {
+      return { ok: false, createdCount: 0, message: 'Could not save transactions locally.' };
+    }
+
+    if (isGoogleAuth && user && isOnline) {
+      setCloudSyncState('syncing');
+      const pushResult = await pushLocalToCloud(
+        [],
+        [],
+        missing,
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        undefined,
+        undefined,
+        () => false,
+        { bypassTombstones: true }
+      );
+      if (pushResult.failedCollections.length > 0) {
+        setCloudSyncState('error');
+        return {
+          ok: false,
+          createdCount: missing.length,
+          message: `Created ${missing.length} transaction(s) locally (₹${totalAdded.toLocaleString('en-IN')}), but Firestore sync failed for: ${pushResult.failedCollections.join(', ')}`
+        };
+      }
+      setCloudSyncState('synced');
+      setTimeout(() => setCloudSyncState('idle'), 2000);
+      return {
+        ok: true,
+        createdCount: missing.length,
+        message: `Created ${missing.length} missing FRP sale transaction(s) (₹${totalAdded.toLocaleString('en-IN')}) & saved to Firestore (${activeFirebaseProjectId || 'shivaji-20469'})!`
+      };
+    }
+
+    return {
+      ok: true,
+      createdCount: missing.length,
+      message: `Created ${missing.length} missing FRP sale transaction(s) locally (₹${totalAdded.toLocaleString('en-IN')}). Connect online to save to Firestore.`
+    };
   };
 
   const handlePullFrpFromSheet = async (): Promise<{
@@ -1426,7 +1584,19 @@ export default function App() {
       (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0)
     );
 
-    const savedLocally = restoreDatabase(undefined, undefined, undefined, mergedFrpList);
+    const missingFromPull = buildMissingFrpTransactions(
+      mergedFrpList,
+      transactions as Transaction[],
+      user?.email || 'Owner'
+    );
+    const mergedTxsForPull =
+      missingFromPull.length > 0
+        ? [...missingFromPull, ...(transactions as Transaction[])].sort(
+            (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0)
+          )
+        : undefined;
+
+    const savedLocally = restoreDatabase(undefined, undefined, mergedTxsForPull, mergedFrpList);
     if (!savedLocally) {
       return { ok: false, message: 'Pull blocked (Owner account required).' };
     }
@@ -1436,7 +1606,7 @@ export default function App() {
       const pushResult = await pushLocalToCloud(
         [],
         [],
-        [],
+        missingFromPull,
         mergedFrpList,
         [],
         [],
@@ -1460,12 +1630,13 @@ export default function App() {
       }
       setCloudSyncState('synced');
       setTimeout(() => setCloudSyncState('idle'), 2000);
+      const txNote = missingFromPull.length > 0 ? ` + ${missingFromPull.length} linked sale(s)` : '';
       return {
         ok: true,
         sheetUrl: res.sheetUrl,
         addedCount,
         updatedCount,
-        message: `Pulled ${res.records.length} row(s) (${addedCount} new, ${updatedCount} merged) & saved to Firestore (${activeFirebaseProjectId || 'shivaji-20469'})!`
+        message: `Pulled ${res.records.length} row(s) (${addedCount} new, ${updatedCount} merged${txNote}) & saved to Firestore (${activeFirebaseProjectId || 'shivaji-20469'})!`
       };
     }
 
@@ -2311,6 +2482,8 @@ export default function App() {
                   retryFrpDriveSync={retryFrpDriveSync}
                   uploadFrpSlipToDrive={uploadFrpSlipToDrive}
                   onPullFrpFromSheet={isOwner ? handlePullFrpFromSheet : undefined}
+                  missingFrpSalesCount={isOwner ? missingFrpSalesList.length : 0}
+                  onSyncMissingFrpSales={isOwner ? handleSyncMissingFrpSales : undefined}
                   initialSubTab={serviceHubSubTab}
                   autoOpenNewFrpNonce={frpAutoOpenNonce}
                 />
