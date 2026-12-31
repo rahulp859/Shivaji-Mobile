@@ -1445,6 +1445,16 @@ export function useFirebase() {
         updateAggregatedSyncMeta();
         if (docSnap.exists()) {
           const data = docSnap.data() as any;
+          const parsedQuickItems = Array.isArray(data.quickRepairItems)
+            ? Array.from(
+                new Set(
+                  data.quickRepairItems
+                    .filter((item: unknown): item is string => typeof item === 'string')
+                    .map((item: string) => item.trim().slice(0, 60))
+                    .filter((item: string) => item.length > 0)
+                )
+              ).slice(0, 40)
+            : undefined;
           setFbShopBranding({
             customLogoDataUrl: typeof data.customLogoDataUrl === 'string' ? data.customLogoDataUrl : '',
             upiQrImageDataUrl: typeof data.upiQrImageDataUrl === 'string' ? data.upiQrImageDataUrl : '',
@@ -1452,6 +1462,7 @@ export function useFirebase() {
               typeof data.authorizedSignatureName === 'string' && data.authorizedSignatureName.trim()
                 ? data.authorizedSignatureName.trim()
                 : DEFAULT_SHOP_BRANDING.authorizedSignatureName,
+            ...(parsedQuickItems !== undefined ? { quickRepairItems: parsedQuickItems } : {}),
             updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
             shopId: SHARED_SHOP_ID,
             userId: typeof data.userId === 'string' ? data.userId : undefined,
@@ -2065,6 +2076,15 @@ export function useFirebase() {
               100,
               DEFAULT_SHOP_BRANDING.authorizedSignatureName
             ),
+            ...(Array.isArray(localBrandingSettings.quickRepairItems)
+              ? {
+                  quickRepairItems: localBrandingSettings.quickRepairItems
+                    .filter((item): item is string => typeof item === 'string')
+                    .map((item) => item.trim().slice(0, 60))
+                    .filter((item) => item.length > 0)
+                    .slice(0, 40)
+                }
+              : {}),
             updatedAt: new Date().toISOString(),
             shopId: SHARED_SHOP_ID,
             userId: activeUserId,

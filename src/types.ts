@@ -666,10 +666,22 @@ export const DEFAULT_SHOP_PROFILE: ShopProfile = {
   instagramUrl: 'https://www.instagram.com/shivaji_mobile_?gwpx=aGQwbmF6ZnYyaXZ0'
 };
 
+export const DEFAULT_QUICK_REPAIR_ITEMS: string[] = [
+  'Charging PCB',
+  'Middle',
+  'On-Off Patta',
+  'Supply Patta',
+  'Labour Charge',
+  'IC Change',
+  'Mic & Speaker',
+  'Battery Change'
+];
+
 export interface ShopBrandingSettings {
   customLogoDataUrl: string;
   upiQrImageDataUrl: string;
   authorizedSignatureName: string;
+  quickRepairItems?: string[];
   updatedAt?: string;
   shopId?: string;
   userId?: string;

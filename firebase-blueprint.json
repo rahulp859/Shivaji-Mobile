@@ -263,6 +263,7 @@
         "customLogoDataUrl": { "type": "string", "maxLength": 180000 },
         "upiQrImageDataUrl": { "type": "string", "maxLength": 260000 },
         "authorizedSignatureName": { "type": "string", "maxLength": 100 },
+        "quickRepairItems": { "type": "array", "description": "Customizable quick repair service charge preset names (max 40 items, 60 chars each)" },
         "updatedAt": { "type": "string", "maxLength": 64 },
         "shopId": { "type": "string", "maxLength": 80 },
         "userId": { "type": "string", "maxLength": 128 },

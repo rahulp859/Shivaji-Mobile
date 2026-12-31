@@ -433,7 +433,7 @@ service cloud.firestore {
     function isValidShopSettings(data) {
       return data.keys().hasOnly([
         'customLogoDataUrl', 'upiQrImageDataUrl', 'authorizedSignatureName',
-        'updatedAt', 'userId', 'shopId', 'createdBy'
+        'quickRepairItems', 'updatedAt', 'userId', 'shopId', 'createdBy'
       ]) &&
         (!('customLogoDataUrl' in data) || data.customLogoDataUrl == null || data.customLogoDataUrl == '' || (
           data.customLogoDataUrl is string &&
@@ -444,6 +444,9 @@ service cloud.firestore {
           data.upiQrImageDataUrl is string &&
           data.upiQrImageDataUrl.size() <= 260000 &&
           data.upiQrImageDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        )) &&
+        (!('quickRepairItems' in data) || data.quickRepairItems == null || (
+          data.quickRepairItems is list && data.quickRepairItems.size() <= 40
         )) &&
         isNonEmptyString(data.authorizedSignatureName, 100) &&
         isOptionalString(data, 'updatedAt', 64) &&

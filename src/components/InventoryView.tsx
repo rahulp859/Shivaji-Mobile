@@ -402,6 +402,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   // --- UNIVERSAL COMBO COMPATIBILITY MATCHING LOGIC ---
   const [comboSearchQuery, setComboSearchQuery] = useState<string>('');
+  const [isComboMatcherOpen, setIsComboMatcherOpen] = useState<boolean>(false);
   const [scannerTarget, setScannerTarget] = useState<null | 'search' | 'sku'>(null);
 
   const matchedCombos = useMemo(() => {
@@ -920,6 +921,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     [categories, selectedCategoryKey]
   );
 
+  const showComboMatcher = useMemo(() => {
+    if (!activeSelectedCategory) return false;
+    const key = activeSelectedCategory.key.toLowerCase();
+    const name = activeSelectedCategory.name.toLowerCase().trim();
+    return (
+      key === 'folder' ||
+      key === 'tempered_glass' ||
+      name === 'folder & display' ||
+      name === 'tempered glass'
+    );
+  }, [activeSelectedCategory]);
+
+  useEffect(() => {
+    if (!showComboMatcher) {
+      setIsComboMatcherOpen(false);
+    }
+  }, [showComboMatcher]);
+
   const activeFormCategory = useMemo(
     () => categories.find((c) => c.key === (isFolder ? 'folder' : prodCategory)) || null,
     [categories, isFolder, prodCategory]
@@ -932,6 +951,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
     return products.filter((p) => {
       const matchCategory = selectedCategoryKey === 'all' || p.categoryKey === selectedCategoryKey;
       if (!matchCategory) return false;
@@ -940,21 +960,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           return false;
         }
       }
-      if (!q) return true;
+      if (tokens.length === 0) return true;
 
-      const matchQuery =
-        p.name.toLowerCase().includes(q) ||
-        (p.sku || '').toLowerCase().includes(q) ||
-        (p.subTag || '').toLowerCase().includes(q) ||
-        (p.boxCode || '').toLowerCase().includes(q) ||
-        (p.glassType || '').toLowerCase().includes(q) ||
-        (p.brand || '').toLowerCase().includes(q) ||
-        (p.primaryModel || '').toLowerCase().includes(q) ||
-        (p.compatibleModels || '').toLowerCase().includes(q) ||
-        Boolean(p.variants?.some((v) => v.quality.toLowerCase().includes(q))) ||
-        !!findMatchingUniversalModel(q, p.compatibleModels, p.compatibility);
+      const haystack = [
+        p.name,
+        p.sku,
+        p.subTag,
+        p.boxCode,
+        p.glassType,
+        p.brand,
+        p.primaryModel,
+        p.compatibleModels,
+        ...(p.variants?.map((v) => v.quality) || [])
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
 
-      return matchQuery;
+      const matchFullUniversal = !!findMatchingUniversalModel(q, p.compatibleModels, p.compatibility);
+      if (matchFullUniversal) return true;
+
+      return tokens.every(
+        (tok) =>
+          haystack.includes(tok) ||
+          !!findMatchingUniversalModel(tok, p.compatibleModels, p.compatibility)
+      );
     });
   }, [products, searchQuery, selectedCategoryKey, selectedSubTag]);
 
@@ -1033,7 +1063,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       {/* STATUS NOTIFICATION ACCENT */}
       {statusMessage && (
         <div className="bg-blue-50 dark:bg-blue-500/15 border border-[#5B8DEF] text-slate-900 dark:text-white p-3 rounded-xl flex items-center gap-2 animate-bounce">
@@ -2365,204 +2395,219 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       )}
 
-      {/* UNIVERSAL COMBO MATCH FINDER TOOL */}
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl space-y-4 shadow-xl">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#5B8DEF] to-[#2DD4BF]/80 flex items-center justify-center">
-            <Sparkles size={14} className="text-[#0F1117] stroke-[2.5]" />
-          </div>
-          <div>
-            <h4 className="font-display font-bold text-slate-900 dark:text-white text-xs uppercase tracking-wide">
-              Universal Combo Matcher (कम्बो मॉडल मिलाएँ)
-            </h4>
-            <p className="text-[9px] text-slate-500 dark:text-slate-400">Instant check universal display fits & add directly to stock</p>
-          </div>
-        </div>
-
-        {/* Search input field + Offline OCR Lens */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
-            <input
-              type="text"
-              placeholder="Type or scan model (e.g., C30s, Y16, Samsung A15, Realme 5...)"
-              value={comboSearchQuery}
-              onChange={(e) => setComboSearchQuery(e.target.value)}
-              className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
-            />
-            {comboSearchQuery && (
-              <button
-                type="button"
-                onClick={() => setComboSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-          <OcrLensButton
-            compact
-            label="Scan Box"
-            title="Scan Box / OCR Lens to match universal tempered glass or folder models offline"
-            onResult={(res) => {
-              if (res.models.length > 0) {
-                setComboSearchQuery(res.models[0]);
-                notify(
-                  res.models.length > 1
-                    ? `Searching universal fit for "${res.models[0]}" (found: ${res.formatted})`
-                    : `Searching universal fit for "${res.models[0]}"`,
-                  'success'
-                );
-              } else {
-                notify('No model text detected from image. Try a clearer close-up shot.', 'warning');
-              }
-            }}
-            onError={(msg) => notify(msg, 'error')}
-          />
-        </div>
-
-        {/* Match results list */}
-        {comboSearchQuery.trim() ? (
-          <div className="space-y-3 max-h-60 overflow-y-auto pr-1 no-scrollbar animate-fadeIn">
-            {matchedCombos.length === 0 ? (
-              <div className="p-4 text-center bg-slate-100/80 dark:bg-[#090D16] rounded-xl border border-slate-200 dark:border-slate-800">
-                <p className="text-slate-500 dark:text-slate-400 font-mono text-[9px] uppercase">No matching combos in database</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    // Pre-fill brand-new folder with searched model name
-                    handleAddComboToInventory(
-                      'Other',
-                      comboSearchQuery,
-                      `${comboSearchQuery} Custom Combo`,
-                      []
-                    );
-                  }}
-                  className="mt-2 text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  + Add Custom Combo For "{comboSearchQuery}" Instead
-                </button>
+      {/* UNIVERSAL COMBO MATCH FINDER TOOL (Folder & Display / Tempered Glass only, collapsible) */}
+      {showComboMatcher && (
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setIsComboMatcherOpen((prev) => !prev)}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+            aria-expanded={isComboMatcherOpen}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-6 h-6 rounded-md bg-gradient-to-tr from-[#5B8DEF] to-[#2DD4BF]/80 flex items-center justify-center shrink-0">
+                <Sparkles size={12} className="text-[#0F1117] stroke-[2.5]" />
               </div>
+              <span className="font-display font-bold text-slate-900 dark:text-white text-[11px] uppercase tracking-wide truncate">
+                Universal Combo Matcher
+                {!isComboMatcherOpen && (
+                  <span className="font-sans font-normal normal-case tracking-normal text-slate-500 dark:text-slate-400">
+                    {' '}— Click to open
+                  </span>
+                )}
+              </span>
+            </div>
+            {isComboMatcherOpen ? (
+              <ChevronUp size={15} className="text-slate-500 dark:text-slate-400 shrink-0" />
             ) : (
-              matchedCombos.map((match, idx) => (
-                <div
-                  key={idx}
-                  className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2.5 hover:border-slate-300 dark:hover:border-slate-600 transition-all"
-                >
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <span className="text-[8px] font-mono font-bold bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-teal-700 dark:text-teal-300 border border-[#2B344D]">
-                        {match.brand.toUpperCase()}
-                      </span>
-                      <h5 className="text-[10px] font-bold text-slate-900 dark:text-white mt-1">{match.comboName}</h5>
-                    </div>
+              <ChevronDown size={15} className="text-slate-500 dark:text-slate-400 shrink-0" />
+            )}
+          </button>
 
-                    {match.existingProduct ? (
-                      <span className="text-[8px] font-mono font-bold bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/20 px-1.5 py-0.5 rounded">
-                        📦 {match.existingProduct.quantity} IN STOCK
-                      </span>
-                    ) : (
-                      <span className="text-[8px] font-mono font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-500 border border-amber-200 dark:border-amber-500/35 px-1.5 py-0.5 rounded">
-                        ⚠️ NOT IN STOCK
-                      </span>
-                    )}
-                  </div>
+          {isComboMatcherOpen && (
+            <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              {/* Search input field + Offline OCR Lens */}
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" size={14} />
+                  <input
+                    type="text"
+                    placeholder="Type or scan model (e.g., C30s, Y16, Samsung A15, Realme 5...)"
+                    value={comboSearchQuery}
+                    onChange={(e) => setComboSearchQuery(e.target.value)}
+                    className="w-full bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 font-mono"
+                  />
+                  {comboSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setComboSearchQuery('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+                <OcrLensButton
+                  compact
+                  label="Scan Box"
+                  title="Scan Box / OCR Lens to match universal tempered glass or folder models offline"
+                  onResult={(res) => {
+                    if (res.models.length > 0) {
+                      setComboSearchQuery(res.models[0]);
+                      notify(
+                        res.models.length > 1
+                          ? `Searching universal fit for "${res.models[0]}" (found: ${res.formatted})`
+                          : `Searching universal fit for "${res.models[0]}"`,
+                        'success'
+                      );
+                    } else {
+                      notify('No model text detected from image. Try a clearer close-up shot.', 'warning');
+                    }
+                  }}
+                  onError={(msg) => notify(msg, 'error')}
+                />
+              </div>
 
-                  {/* Interchangeable models list */}
-                  <div>
-                    <span className="block text-[8px] font-mono uppercase text-slate-500 dark:text-slate-400 tracking-wider mb-1">
-                      Interchangeable Models (कम्बो फिट मॉडल्स)
-                    </span>
-                    <div className="flex flex-wrap gap-1">
-                      <span className="text-[8.5px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800">
-                        {match.brand} {match.primaryModel} (Primary)
-                      </span>
-                      {match.compatibleModels.map((m, i) => (
-                        <span
-                          key={i}
-                          className="text-[8.5px] font-mono text-slate-500 dark:text-slate-400 bg-white dark:bg-[#111827] px-2 py-0.5 rounded border border-dashed border-slate-200 dark:border-slate-800"
-                        >
-                          {m.startsWith(match.brand) ? m : `${match.brand} ${m}`}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Action buttons */}
-                  <div className="flex justify-end gap-1.5 pt-1 border-t border-dashed border-gray-900">
-                    {match.existingProduct ? (
-                      <>
-                        {canManage && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenRestock(match.existingProduct!)}
-                              className="text-[9px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-500/35 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
-                            >
-                              <PlusCircle size={10} />
-                              <span>Restock</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleEditClick(match.existingProduct!)}
-                              className="text-[9px] font-bold text-[#8AB4FF] hover:text-slate-900 dark:hover:text-white bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-500/40 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
-                            >
-                              <Edit3 size={10} />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteClick(match.existingProduct!.id, match.existingProduct!.name)}
-                              className="text-[9px] font-bold text-rose-700 dark:text-rose-400 hover:text-rose-300 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-500/35 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
-                              title="Delete Combo from Inventory"
-                            >
-                              <Trash2 size={10} />
-                              <span>Delete</span>
-                            </button>
-                          </>
-                        )}
-                      </>
-                    ) : (
+              {/* Match results list (only shown when a query is entered) */}
+              {comboSearchQuery.trim() && (
+                <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1 no-scrollbar animate-fadeIn">
+                  {matchedCombos.length === 0 ? (
+                    <div className="p-3 text-center bg-slate-100/80 dark:bg-[#090D16] rounded-xl border border-slate-200 dark:border-slate-800">
+                      <p className="text-slate-500 dark:text-slate-400 font-mono text-[9px] uppercase">No matching combos in database</p>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           handleAddComboToInventory(
-                            match.brand,
-                            match.primaryModel,
-                            match.comboName,
-                            match.compatibleModels
-                          )
-                        }
-                        className="text-[9px] font-bold text-[#0F1117] bg-[#2DD4BF] hover:bg-[#2DD4BF]/80 px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-[0_2px_8px_rgba(45,212,191,0.2)]"
+                            'Other',
+                            comboSearchQuery,
+                            `${comboSearchQuery} Custom Combo`,
+                            []
+                          );
+                        }}
+                        className="mt-1.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                       >
-                        <PlusCircle size={10} />
-                        <span>Add Combo to Stock (स्टॉक में जोड़ें)</span>
+                        + Add Custom Combo For "{comboSearchQuery}" Instead
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    matchedCombos.map((match, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-slate-100/80 dark:bg-[#090D16] border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2.5 hover:border-slate-300 dark:hover:border-slate-600 transition-all"
+                      >
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <span className="text-[8px] font-mono font-bold bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-teal-700 dark:text-teal-300 border border-[#2B344D]">
+                              {match.brand.toUpperCase()}
+                            </span>
+                            <h5 className="text-[10px] font-bold text-slate-900 dark:text-white mt-1">{match.comboName}</h5>
+                          </div>
+
+                          {match.existingProduct ? (
+                            <span className="text-[8px] font-mono font-bold bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/20 px-1.5 py-0.5 rounded">
+                              📦 {match.existingProduct.quantity} IN STOCK
+                            </span>
+                          ) : (
+                            <span className="text-[8px] font-mono font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-500 border border-amber-200 dark:border-amber-500/35 px-1.5 py-0.5 rounded">
+                              ⚠️ NOT IN STOCK
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Interchangeable models list */}
+                        <div>
+                          <span className="block text-[8px] font-mono uppercase text-slate-500 dark:text-slate-400 tracking-wider mb-1">
+                            Interchangeable Models (कम्बो फिट मॉडल्स)
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            <span className="text-[8.5px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800">
+                              {match.brand} {match.primaryModel} (Primary)
+                            </span>
+                            {match.compatibleModels.map((m, i) => (
+                              <span
+                                key={i}
+                                className="text-[8.5px] font-mono text-slate-500 dark:text-slate-400 bg-white dark:bg-[#111827] px-2 py-0.5 rounded border border-dashed border-slate-200 dark:border-slate-800"
+                              >
+                                {m.startsWith(match.brand) ? m : `${match.brand} ${m}`}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Action buttons */}
+                        <div className="flex justify-end gap-1.5 pt-1 border-t border-dashed border-gray-900">
+                          {match.existingProduct ? (
+                            <>
+                              {canManage && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenRestock(match.existingProduct!)}
+                                    className="text-[9px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-500/35 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                                  >
+                                    <PlusCircle size={10} />
+                                    <span>Restock</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditClick(match.existingProduct!)}
+                                    className="text-[9px] font-bold text-[#8AB4FF] hover:text-slate-900 dark:hover:text-white bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-500/40 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                                  >
+                                    <Edit3 size={10} />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteClick(match.existingProduct!.id, match.existingProduct!.name)}
+                                    className="text-[9px] font-bold text-rose-700 dark:text-rose-400 hover:text-rose-300 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-500/35 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                                    title="Delete Combo from Inventory"
+                                  >
+                                    <Trash2 size={10} />
+                                    <span>Delete</span>
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAddComboToInventory(
+                                  match.brand,
+                                  match.primaryModel,
+                                  match.comboName,
+                                  match.compatibleModels
+                                )
+                              }
+                              className="text-[9px] font-bold text-[#0F1117] bg-[#2DD4BF] hover:bg-[#2DD4BF]/80 px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-[0_2px_8px_rgba(45,212,191,0.2)] cursor-pointer"
+                            >
+                              <PlusCircle size={10} />
+                              <span>Add Combo to Stock (स्टॉक में जोड़ें)</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
-              ))
-            )}
-          </div>
-        ) : (
-          <div className="bg-slate-100/80 dark:bg-[#090D16] rounded-xl p-3 border border-dashed border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center py-5 text-center">
-            <span className="text-xl">🔍</span>
-            <p className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
-              Type any model (e.g. <span className="text-teal-700 dark:text-teal-300 font-bold">A15</span>, <span className="text-teal-700 dark:text-teal-300 font-bold">Realme 5</span>, or <span className="text-teal-700 dark:text-teal-300 font-bold">M12</span>)<br />
-              to discover all alternative combos that can be fitted!
-            </p>
-          </div>
-        )}
-      </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* DYNAMIC ASSET REPOSITORY (MOBILE-OPTIMIZED) */}
       <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
-        <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-100 dark:bg-slate-800">
-          <div className="flex items-center gap-2">
-            <Database size={12} className="text-blue-600 dark:text-blue-400" />
-            <span className="text-[10px] font-mono text-slate-700 dark:text-slate-300 font-bold uppercase tracking-widest">Active Ledger</span>
+        <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center gap-2 bg-slate-100 dark:bg-slate-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <Database size={12} className="text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="text-[10px] font-mono text-slate-700 dark:text-slate-300 font-bold uppercase tracking-widest truncate">
+              {activeSelectedCategory
+                ? `${activeSelectedCategory.name}${selectedSubTag !== 'all' ? ` / ${selectedSubTag}` : ''}`
+                : 'Active Ledger'}
+            </span>
           </div>
-          <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-[#090D16] px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-800">
+          <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-[#090D16] px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-800 shrink-0">
             {filteredProducts.length} ASSETS
           </span>
         </div>

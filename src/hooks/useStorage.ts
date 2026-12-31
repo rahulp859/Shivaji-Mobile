@@ -261,8 +261,47 @@ function readMirroredArray<T>(storageKey: string): T[] {
   return [];
 }
 
+const QUICK_REPAIR_ITEMS_STORAGE_KEY = 'shivaji_quick_repair_items';
+
+function sanitizeQuickRepairItems(input: unknown): string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().slice(0, 60);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+    if (cleaned.length >= 40) break;
+  }
+  return cleaned;
+}
+
+function readMirroredQuickRepairItems(): string[] | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const sources = [
+    () => window.localStorage?.getItem(QUICK_REPAIR_ITEMS_STORAGE_KEY),
+    () => window.sessionStorage?.getItem(`session_mirror_${QUICK_REPAIR_ITEMS_STORAGE_KEY}`)
+  ];
+  for (const getRaw of sources) {
+    try {
+      const raw = getRaw();
+      if (raw !== null && raw !== undefined) {
+        const parsed = JSON.parse(raw);
+        const cleaned = sanitizeQuickRepairItems(parsed);
+        if (cleaned !== undefined) return cleaned;
+      }
+    } catch {}
+  }
+  return undefined;
+}
+
 function readMirroredShopBranding(): ShopBrandingSettings {
   if (typeof window === 'undefined') return DEFAULT_SHOP_BRANDING;
+  const dedicatedQuickItems = readMirroredQuickRepairItems();
   const sources = [
     () => window.localStorage?.getItem('shivaji_shop_branding_settings'),
     () => window.sessionStorage?.getItem('session_mirror_shivaji_shop_branding_settings')
@@ -273,6 +312,10 @@ function readMirroredShopBranding(): ShopBrandingSettings {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
+          const resolvedQuickItems =
+            dedicatedQuickItems !== undefined
+              ? dedicatedQuickItems
+              : sanitizeQuickRepairItems(parsed.quickRepairItems);
           return {
             ...DEFAULT_SHOP_BRANDING,
             customLogoDataUrl: typeof parsed.customLogoDataUrl === 'string' ? parsed.customLogoDataUrl : '',
@@ -281,13 +324,16 @@ function readMirroredShopBranding(): ShopBrandingSettings {
               typeof parsed.authorizedSignatureName === 'string' && parsed.authorizedSignatureName.trim()
                 ? parsed.authorizedSignatureName.trim()
                 : DEFAULT_SHOP_BRANDING.authorizedSignatureName,
+            ...(resolvedQuickItems !== undefined ? { quickRepairItems: resolvedQuickItems } : {}),
             updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined
           };
         }
       }
     } catch {}
   }
-  return DEFAULT_SHOP_BRANDING;
+  return dedicatedQuickItems !== undefined
+    ? { ...DEFAULT_SHOP_BRANDING, quickRepairItems: dedicatedQuickItems }
+    : DEFAULT_SHOP_BRANDING;
 }
 
 function readMirroredShopProfile(): ShopProfile {
@@ -2062,24 +2108,40 @@ export function useStorage(
     }
 
     if (fbShopBranding) {
+      const cloudQuickItems = sanitizeQuickRepairItems(fbShopBranding.quickRepairItems);
+      const localQuickItems = brandingSettings.quickRepairItems;
+      const cloudTs = Date.parse(fbShopBranding.updatedAt || '') || 0;
+      const localTs = Date.parse(brandingSettings.updatedAt || '') || 0;
+      const shouldAdoptCloudQuick =
+        cloudQuickItems !== undefined &&
+        (localQuickItems === undefined || cloudTs >= localTs);
+      const mergedQuickItems = shouldAdoptCloudQuick ? cloudQuickItems : localQuickItems;
       const mergedCloudBranding: ShopBrandingSettings = {
         customLogoDataUrl: (fbShopBranding.customLogoDataUrl || '').trim(),
         upiQrImageDataUrl: (fbShopBranding.upiQrImageDataUrl || '').trim(),
         authorizedSignatureName:
           (fbShopBranding.authorizedSignatureName || '').trim() ||
           DEFAULT_SHOP_BRANDING.authorizedSignatureName,
-        updatedAt: fbShopBranding.updatedAt,
+        ...(mergedQuickItems !== undefined ? { quickRepairItems: mergedQuickItems } : {}),
+        updatedAt: shouldAdoptCloudQuick || cloudTs >= localTs ? fbShopBranding.updatedAt : brandingSettings.updatedAt,
         shopId: SHARED_SHOP_ID,
         createdBy: fbShopBranding.createdBy
       };
+      const isQuickItemsDifferent =
+        shouldAdoptCloudQuick &&
+        JSON.stringify(cloudQuickItems) !== JSON.stringify(localQuickItems);
       const isBrandingDifferent =
         mergedCloudBranding.customLogoDataUrl !== brandingSettings.customLogoDataUrl ||
         mergedCloudBranding.upiQrImageDataUrl !== brandingSettings.upiQrImageDataUrl ||
-        mergedCloudBranding.authorizedSignatureName !== brandingSettings.authorizedSignatureName;
+        mergedCloudBranding.authorizedSignatureName !== brandingSettings.authorizedSignatureName ||
+        isQuickItemsDifferent;
 
       if (isBrandingDifferent) {
         setBrandingSettingsState(mergedCloudBranding);
         mirrorLocalState('shivaji_shop_branding_settings', mergedCloudBranding);
+        if (shouldAdoptCloudQuick && cloudQuickItems !== undefined) {
+          mirrorLocalState(QUICK_REPAIR_ITEMS_STORAGE_KEY, cloudQuickItems);
+        }
       }
     }
   }, [
@@ -5221,18 +5283,25 @@ export function useStorage(
 
   const updateBrandingSettings = (nextBranding: ShopBrandingSettings) => {
     if (isStaffRestricted) return;
+    const preservedQuickItems =
+      sanitizeQuickRepairItems(nextBranding.quickRepairItems) ??
+      brandingSettings.quickRepairItems;
     const cleaned: ShopBrandingSettings = {
       customLogoDataUrl: (nextBranding.customLogoDataUrl || '').trim().slice(0, 180000),
       upiQrImageDataUrl: (nextBranding.upiQrImageDataUrl || '').trim().slice(0, 260000),
       authorizedSignatureName:
         (nextBranding.authorizedSignatureName || '').trim().slice(0, 100) ||
         DEFAULT_SHOP_BRANDING.authorizedSignatureName,
+      ...(preservedQuickItems !== undefined ? { quickRepairItems: preservedQuickItems } : {}),
       updatedAt: new Date().toISOString(),
       shopId: SHARED_SHOP_ID,
       createdBy: getActorEmail()
     };
     setBrandingSettingsState(cleaned);
     mirrorLocalState('shivaji_shop_branding_settings', cleaned);
+    if (preservedQuickItems !== undefined) {
+      mirrorLocalState(QUICK_REPAIR_ITEMS_STORAGE_KEY, preservedQuickItems);
+    }
     const cloudUser = getActiveCloudUser();
     if (cloudUser && db) {
       syncToFirestore(
@@ -5248,6 +5317,61 @@ export function useStorage(
         },
         OperationType.WRITE
       );
+    }
+  };
+
+  const updateQuickRepairItems = async (
+    nextItems: string[]
+  ): Promise<{ cloudSynced: boolean; errorMessage?: string }> => {
+    const cleanedList = sanitizeQuickRepairItems(nextItems) ?? [];
+    const nowIso = new Date().toISOString();
+    const actorEmail = getActorEmail();
+
+    mirrorLocalState(QUICK_REPAIR_ITEMS_STORAGE_KEY, cleanedList);
+    setBrandingSettingsState((prev) => {
+      const updated: ShopBrandingSettings = {
+        ...prev,
+        quickRepairItems: cleanedList,
+        updatedAt: nowIso
+      };
+      mirrorLocalState('shivaji_shop_branding_settings', updated);
+      return updated;
+    });
+
+    const cloudUser = getActiveCloudUser();
+    if (isStaffRestricted || !cloudUser || !db || !authRole) {
+      return { cloudSynced: false };
+    }
+
+    try {
+      const sigName =
+        (brandingSettings.authorizedSignatureName || '').trim().slice(0, 100) ||
+        DEFAULT_SHOP_BRANDING.authorizedSignatureName;
+      await setDoc(
+        doc(db, 'shop_settings', SHARED_SHOP_ID),
+        cleanFirestoreData({
+          authorizedSignatureName: sigName,
+          quickRepairItems: cleanedList,
+          updatedAt: nowIso,
+          shopId: SHARED_SHOP_ID,
+          userId: cloudUser.uid,
+          createdBy: actorEmail
+        }),
+        { merge: true }
+      );
+      return { cloudSynced: true };
+    } catch (err: any) {
+      const code = String(err?.code || '').toLowerCase();
+      if (code === 'permission-denied') {
+        return {
+          cloudSynced: false,
+          errorMessage: 'Saved on this device. Publish updated Firestore Rules to sync quick items across devices.'
+        };
+      }
+      return {
+        cloudSynced: false,
+        errorMessage: 'Saved on this device (cloud sync will retry when online).'
+      };
     }
   };
 
@@ -6437,6 +6561,7 @@ export function useStorage(
     updateShopUpiId,
     updateShopProfile,
     updateBrandingSettings,
+    updateQuickRepairItems,
     restoreDatabase,
     mergeCloudData,
     isSynced,

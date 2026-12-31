@@ -247,6 +247,7 @@ export default function App() {
     updateShopUpiId,
     updateShopProfile,
     updateBrandingSettings,
+    updateQuickRepairItems,
     addRepairJob,
     updateRepairJob,
     deleteRepairJob,
@@ -2399,6 +2400,7 @@ export default function App() {
                 shopUpiId={shopUpiId}
                 shopProfile={shopProfile}
                 brandingSettings={brandingSettings}
+                onUpdateQuickRepairItems={updateQuickRepairItems}
                 onExportFullBackup={handleExportBackup}
                 onImportFullBackup={handleImportBackup}
                 // Phase 2 Ready Repair Jobs on Home

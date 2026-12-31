@@ -11,6 +11,7 @@ import {
   ShopProfile,
   ShopBrandingSettings,
   DEFAULT_SHOP_PROFILE,
+  DEFAULT_QUICK_REPAIR_ITEMS,
   MOBILE_BRANDS,
   formatWarrantyDuration,
   formatWarrantyBadge,
@@ -84,7 +85,9 @@ import {
   Image as ImageIcon,
   Layers,
   Tag,
-  ExternalLink
+  ExternalLink,
+  Settings2,
+  Plus
 } from 'lucide-react';
 
 interface DashboardViewProps {
@@ -165,6 +168,7 @@ interface DashboardViewProps {
   shopUpiId?: string;
   shopProfile?: ShopProfile;
   brandingSettings?: ShopBrandingSettings;
+  onUpdateQuickRepairItems?: (items: string[]) => Promise<{ cloudSynced: boolean; errorMessage?: string }>;
   onExportFullBackup?: () => void;
   onImportFullBackup?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   repairJobs?: RepairJob[];
@@ -236,6 +240,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   shopUpiId,
   shopProfile,
   brandingSettings,
+  onUpdateQuickRepairItems,
   onExportFullBackup,
   onImportFullBackup,
   repairJobs = [],
@@ -624,6 +629,86 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState<string>('');
   const [customReceiptText, setCustomReceiptText] = useState<string>('');
   const [repairWork, setRepairWork] = useState<string>('');
+  const [isManagingQuickItems, setIsManagingQuickItems] = useState<boolean>(false);
+  const [newQuickItemName, setNewQuickItemName] = useState<string>('');
+  const [savingQuickItems, setSavingQuickItems] = useState<boolean>(false);
+  const [fallbackQuickItems, setFallbackQuickItems] = useState<string[] | undefined>(() => {
+    try {
+      const raw = window.localStorage?.getItem('shivaji_quick_repair_items');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        }
+      }
+    } catch {}
+    return undefined;
+  });
+
+  const activeQuickRepairItems = useMemo<string[]>(() => {
+    if (Array.isArray(brandingSettings?.quickRepairItems)) {
+      return brandingSettings.quickRepairItems;
+    }
+    if (fallbackQuickItems !== undefined) return fallbackQuickItems;
+    return DEFAULT_QUICK_REPAIR_ITEMS;
+  }, [brandingSettings?.quickRepairItems, fallbackQuickItems]);
+
+  const isDefaultQuickList = useMemo(() => {
+    if (activeQuickRepairItems.length !== DEFAULT_QUICK_REPAIR_ITEMS.length) return false;
+    return activeQuickRepairItems.every((item, idx) => item === DEFAULT_QUICK_REPAIR_ITEMS[idx]);
+  }, [activeQuickRepairItems]);
+
+  const persistQuickRepairItems = async (nextItems: string[], successMsg: string) => {
+    setSavingQuickItems(true);
+    try {
+      if (onUpdateQuickRepairItems) {
+        const res = await onUpdateQuickRepairItems(nextItems);
+        if (res.errorMessage) {
+          notify(res.errorMessage, 'warning');
+        } else {
+          notify(
+            res.cloudSynced ? `${successMsg} (Synced)` : successMsg,
+            'success'
+          );
+        }
+      } else {
+        setFallbackQuickItems(nextItems);
+        try {
+          window.localStorage?.setItem('shivaji_quick_repair_items', JSON.stringify(nextItems));
+        } catch {}
+        notify(successMsg, 'success');
+      }
+    } finally {
+      setSavingQuickItems(false);
+    }
+  };
+
+  const handleAddQuickRepairItem = async () => {
+    const trimmed = newQuickItemName.trim().slice(0, 60);
+    if (!trimmed) {
+      notify('Enter a quick repair item name first.', 'warning');
+      return;
+    }
+    if (activeQuickRepairItems.length >= 40) {
+      notify('Maximum 40 quick repair items allowed.', 'warning');
+      return;
+    }
+    if (activeQuickRepairItems.some((item) => item.toLowerCase() === trimmed.toLowerCase())) {
+      notify(`"${trimmed}" is already in Quick Items.`, 'warning');
+      return;
+    }
+    setNewQuickItemName('');
+    await persistQuickRepairItems([...activeQuickRepairItems, trimmed], `Added "${trimmed}"`);
+  };
+
+  const handleDeleteQuickRepairItem = async (itemToRemove: string) => {
+    const next = activeQuickRepairItems.filter((item) => item !== itemToRemove);
+    await persistQuickRepairItems(next, `Removed "${itemToRemove}"`);
+  };
+
+  const handleResetQuickRepairItems = async () => {
+    await persistQuickRepairItems([...DEFAULT_QUICK_REPAIR_ITEMS], 'Restored default Quick Items');
+  };
   const [oneOffCostInput, setOneOffCostInput] = useState<string>('');
   const [oneOffDealerId, setOneOffDealerId] = useState<string>('');
   const [folderOneOffMode, setFolderOneOffMode] = useState<boolean>(false);
@@ -3135,36 +3220,113 @@ _Visit again soon!_`;
                     />
                   </div>
 
-                  {/* Quick item chips */}
-                  <div>
-                    <span className="block text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400 mb-1.5">
-                      ⚡ Quick Items
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'Charging PCB',
-                        'Middle',
-                        'On-Off Patta',
-                        'Supply Patta',
-                        'Labour Charge',
-                        'IC Change',
-                        'Mic & Speaker',
-                        'Battery Change'
-                      ].map((preset) => (
+                  {/* Quick item chips + Manage button */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9px] font-mono uppercase text-slate-500 dark:text-slate-400">
+                        ⚡ Quick Items
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {isManagingQuickItems && !isDefaultQuickList && (
+                          <button
+                            type="button"
+                            disabled={savingQuickItems}
+                            onClick={handleResetQuickRepairItems}
+                            className="px-2 py-0.5 text-[9px] font-mono font-semibold rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                            title="Restore default quick repair items"
+                          >
+                            <RotateCcw size={9} />
+                            <span>Reset</span>
+                          </button>
+                        )}
                         <button
-                          key={preset}
                           type="button"
-                          onClick={() => setRepairWork(preset)}
-                          className={`px-2.5 py-1 text-[10px] rounded-lg transition-all border cursor-pointer ${
-                            repairWork === preset
-                              ? 'bg-teal-50 dark:bg-teal-500/15 border-[#2DD4BF] text-teal-700 dark:text-teal-300 font-semibold'
-                              : 'bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                          onClick={() => {
+                            setIsManagingQuickItems((prev) => !prev);
+                            setNewQuickItemName('');
+                          }}
+                          className={`px-2 py-0.5 text-[9px] font-mono font-bold rounded-md border transition-all cursor-pointer inline-flex items-center gap-1 ${
+                            isManagingQuickItems
+                              ? 'bg-teal-600 border-teal-600 text-white shadow-xs'
+                              : 'border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:border-blue-400 hover:text-blue-600 dark:hover:text-blue-300'
                           }`}
+                          title={isManagingQuickItems ? 'Finish editing quick items' : 'Add or remove quick repair items'}
                         >
-                          {preset}
+                          <Settings2 size={10} />
+                          <span>{isManagingQuickItems ? 'Done' : 'Manage'}</span>
                         </button>
-                      ))}
+                      </div>
                     </div>
+
+                    {isManagingQuickItems && (
+                      <div className="flex items-center gap-1.5 bg-white dark:bg-[#111827] border border-blue-200 dark:border-blue-500/30 rounded-lg p-1.5">
+                        <input
+                          type="text"
+                          value={newQuickItemName}
+                          onChange={(e) => setNewQuickItemName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddQuickRepairItem();
+                            }
+                          }}
+                          maxLength={60}
+                          placeholder="Add item (e.g. Mic Change, Charging Jack, Speaker)"
+                          className="flex-1 min-w-0 bg-slate-50 dark:bg-[#090D16] border border-slate-200 dark:border-slate-700 rounded-md px-2.5 py-1.5 text-[11px] text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingQuickItems || !newQuickItemName.trim()}
+                          onClick={handleAddQuickRepairItem}
+                          className="px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
+                        >
+                          <Plus size={11} />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {activeQuickRepairItems.length === 0 ? (
+                      <p className="text-[10px] text-slate-400 dark:text-slate-500 italic py-1">
+                        No quick items saved. Click <strong>Manage</strong> to add your common repair charges.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeQuickRepairItems.map((preset) =>
+                          isManagingQuickItems ? (
+                            <span
+                              key={preset}
+                              className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 text-[10px] rounded-lg border bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700"
+                            >
+                              <span>{preset}</span>
+                              <button
+                                type="button"
+                                disabled={savingQuickItems}
+                                onClick={() => handleDeleteQuickRepairItem(preset)}
+                                className="p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-500/20 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer disabled:opacity-40"
+                                title={`Remove ${preset}`}
+                                aria-label={`Remove ${preset}`}
+                              >
+                                <X size={11} />
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setRepairWork(preset)}
+                              className={`px-2.5 py-1 text-[10px] rounded-lg transition-all border cursor-pointer ${
+                                repairWork === preset
+                                  ? 'bg-teal-50 dark:bg-teal-500/15 border-[#2DD4BF] text-teal-700 dark:text-teal-300 font-semibold'
+                                  : 'bg-white dark:bg-[#111827] hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-slate-200 dark:border-slate-800">
